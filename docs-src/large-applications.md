@@ -1,0 +1,197 @@
+# Large applications
+
+Cylinder is a small framework. That says nothing about the size of what you can build with it.
+
+The model will be familiar from PHP, where a URL has long mapped to a file, and where very large
+applications have been built. Cylinder keeps that model and changes what tended to go wrong with it: a
+handler is a plain function, and everything it depends on is passed in by name instead of being reached for
+as a global.
+
+This page explains why that model holds up as a codebase grows, shows how to lay out a large project, and
+is honest about the limits.
+
+## Why it scales
+
+A web application becomes hard to work on when understanding one page means understanding the whole system.
+Cylinder's design keeps each page a separate, small problem, and that does not change with the number of
+pages.
+
+**The code for any URL is at a path you can work out.** The handler for `/store/orders` is the file
+`store/orders.ex.get.py`. Nobody has to trace decorators, blueprints, or URL configuration through several
+files to find it. In a project with ten pages that saves a moment. In one with two thousand it is the
+difference between opening a file and conducting a search.
+
+**A change touches one small file.** A handler is one file with one `main()`, and its signature lists
+everything it uses. There is no application context to keep in mind and no middleware order to remember.
+Reviewing a change to a page means reading that page.
+
+**Nothing central grows.** Adding a page is adding a file. There is no route table, registration module, or
+application factory that every feature has to edit, so there is no file that everyone's changes collide in.
+A large site is a sum of small independent parts.
+
+**Handlers cannot become entangled.** A handler file's name contains dots, so it cannot be imported by
+another handler. Shared code has to live in an ordinary module, which is where it belongs, and handlers
+never form import cycles with each other.
+
+**The feedback loop stays short.** A handler is loaded when it is requested. Edit one, request it again,
+and you see the result, with a traceback that points at one file if it fails. That loop takes the same few
+seconds in a large project as in a small one.
+
+**The cost of a request does not grow with the site.** To match a request, Cylinder checks a handful of
+paths for each segment of the URL. The work depends on how deep the URL is, not on how many pages exist. A
+site with ten thousand handlers does the same work to route a request as a site with ten.
+
+## A layout for a large project
+
+In a large application, most of the code is not in handlers. It is in ordinary Python packages that the
+handlers call:
+
+```text
+my_project
+    |-- cylinder_main.py              creates the app and its shared objects
+    |-- /shop                         a normal package: the application's own logic
+        |-- __init__.py
+        |-- checks.py                 authentication and permission checks
+        |-- orders.py                 queries and business rules
+        |-- models.py
+    |-- /templates
+    |-- /tests
+    |-- /my_webapps
+        |-- store.404.py
+        |-- store.500.py
+        |-- store.ex.get.py
+        |-- store.lh.default.py       headers for the whole site
+        |-- /store
+            |-- account.eh.default.py     everything under /account requires a login
+            |-- /account
+                |-- orders.ex.get.py
+                |-- settings.ex.get.py
+                |-- settings.ex.post.py
+            |-- admin.eh.default.py
+            |-- /admin
+                |-- ...
+            |-- API.404.py
+            |-- API.lh.default.py
+            |-- /API
+                |-- ...
+```
+
+The `shop` package sits beside `cylinder_main.py`, so handlers can import it by name.
+
+### Keep handlers thin
+
+A handler's job is to read the request, call the application's logic, and build the response:
+
+```python
+# store/account/orders.ex.get.py
+from shop import orders
+
+def main(response, remainder, abort, db, render_template, g):
+    if len(remainder) > 1:
+        abort(404)
+
+    if remainder:
+        order = orders.find(db, g.user, remainder[0])
+        if order is None:
+            abort(404)
+        return render_template("order.html", order=order)
+
+    return render_template("orders.html", orders=orders.for_user(db, g.user))
+```
+
+The rules about what an order is and who may see it live in `shop/orders.py`, where they can be unit tested
+without a request. The handler stays short enough to read at a glance, however much the rules grow.
+
+### Put shared checks in a module, and call them from hooks
+
+Only [one early hook and one late hook](hooks.md#only-one-hook-of-each-kind-runs) run for a request. In a
+large site, several sections will have their own hooks, so keep the logic in a module and let each hook be
+a few lines that call it:
+
+```python
+# shop/checks.py
+def require_login(request, abort, g):
+    g.user = user_for(request)
+    if g.user is None:
+        abort(302, "/login")
+```
+
+```python
+# store/account.eh.default.py
+from shop import checks
+
+def main(request, response, abort, g):
+    checks.require_login(request, abort, g)
+    return response
+```
+
+A hook file then reads as a statement of policy for its directory, and the directory listing shows which
+sections have one.
+
+### Treat `app_map()` as the application's list of dependencies
+
+Everything a handler can ask for, beyond what Cylinder provides, comes from the dictionary that `app_map()`
+returns. Keep that dictionary small and stable: a database session factory, a template renderer,
+configuration, a per-request namespace. It is the one place that defines what the whole application can
+reach, which makes it easy to review and easy to replace in tests.
+
+### Give each section its own error handling
+
+Error handlers are scoped by path, so the public site, the admin area, and the API can each present errors
+their own way without knowing about each other. See
+[Different error pages for different sections](errors.md#different-error-pages-for-different-sections).
+
+### Split into several webapps when the parts are separate
+
+One process can serve several webapps, chosen per request in `app_map()`. A public site and an internal
+tool that share a database can live in separate directories and still share the `shop` package. See
+[Several sites from one process](routing.md#several-sites-from-one-process).
+
+## Working in a large codebase
+
+A few habits make a big tree easy to move around in.
+
+-   **To find the code for a URL, build the path.** `/store/account/orders/1234` is handled by the deepest
+    of `store/account/orders/1234.ex.get.py`, `store/account/orders.ex.get.py`, and so on up the tree, that
+    exists.
+-   **To see what else runs for a URL, list the directories above it.** Files with `.eh.` and `.lh.` in
+    their names are hooks, and files named for a status code are error handlers. The closest one applies.
+-   **To see what a handler depends on, read its signature.**
+-   **To find every page that uses something, search for the parameter name.** Handlers ask for
+    dependencies by name, so `db` or `render_template` is a reliable search term.
+
+## Development at scale
+
+Handler files are picked up without a restart. Ordinary modules, such as the `shop` package above, are
+loaded once and need a restart to change, and in a large application that is where most edits happen.
+
+For development, run the app with Werkzeug's reloading server, which restarts the process when a module
+changes:
+
+```python
+from werkzeug.serving import run_simple
+
+run_simple("127.0.0.1", 8080, app, use_reloader=True)
+```
+
+Use a production WSGI server for deployment, as [Operations](operations.md#deployment) describes.
+
+## Testing at scale
+
+-   **Unit test the package.** With handlers kept thin, most logic is in ordinary functions that need no
+    request.
+-   **Test each section through the [test client](testing.md).** It exercises the real routing, hooks, and
+    error handlers, so a test can assert that every page under `/account` redirects without a login.
+-   **Test the hooks you rely on.** When a section gains its own hook, a test that it still rejects an
+    anonymous request guards against the root hook no longer applying there.
+
+## Limits to know about
+
+-   **Cylinder is a WSGI framework.** It does not do async request handling or WebSockets.
+-   **Hooks do not chain.** One early and one late hook run per request. Shared logic goes in modules, as
+    shown above.
+-   **A handler answers for the paths beneath it.** Handlers that take no dynamic segments should
+    [reject them](routing.md#returning-404-for-paths-you-do-not-serve).
+-   **Handler files run on every request.** They are loaded from disk each time. Keep work out of the top
+    of a handler file, as [Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file) explains.
+-   **Cylinder brings no ORM, forms, or admin interface.** You choose those libraries and pass them in.

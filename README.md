@@ -26,6 +26,12 @@ read it in one sitting.
     on the next request.
 -   **Structure without a full stack.** Cylinder gives a team one obvious place for each page, hook, and
     error handler, and leaves templates, databases, and sessions to the libraries you already use.
+-   **It grows by adding files.** "Small" describes the framework, not what you can build with it. The code
+    for any URL is at a path you can work out, a change touches one small file, and nothing central grows.
+    See [Large applications](https://plasmacan.github.io/cylinder/large-applications/).
+-   **It suits AI coding assistants.** The same properties mean an assistant can find the right file
+    without searching and change it with very little context. See
+    [AI assistants](https://plasmacan.github.io/cylinder/ai-assistants/).
 
 ## Install
 
@@ -144,7 +150,8 @@ The [full documentation](https://plasmacan.github.io/cylinder/) covers each of t
     [thread safety](https://plasmacan.github.io/cylinder/operations/#thread-safety)
 
 The documentation also has a [quickstart](https://plasmacan.github.io/cylinder/quickstart/), a guide to
-[building a JSON API](https://plasmacan.github.io/cylinder/json-apis/), a
+[building a JSON API](https://plasmacan.github.io/cylinder/json-apis/), a guide to
+[large applications](https://plasmacan.github.io/cylinder/large-applications/), a
 [reference](https://plasmacan.github.io/cylinder/reference/), a
 [security checklist](https://plasmacan.github.io/cylinder/security/), and a
 [skill file for AI coding assistants](https://plasmacan.github.io/cylinder/ai-assistants/).
