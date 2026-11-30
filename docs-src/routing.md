@@ -234,6 +234,34 @@ so a browser saves it unchanged. Cylinder does not set a `Content-Encoding` head
 Static files pass through [hooks](hooks.md) like any other response, so a late hook can add caching or
 security headers to them.
 
+### Caching and partial downloads
+
+Cylinder sends an `ETag` and a `Last-Modified` header with every static file, and answers the requests that
+browsers and download tools build from them:
+
+| The client sends                       | Cylinder answers                                          |
+| -------------------------------------- | --------------------------------------------------------- |
+| `If-None-Match` or `If-Modified-Since` | `304 Not Modified` with no body, if the file is unchanged |
+| `Range: bytes=...`                     | `206 Partial Content` with just that part of the file     |
+| A range that starts past the end       | `416 Range Not Satisfiable`                               |
+
+So a browser that already has a file downloads it again only when it has changed, a video can be seeked,
+and an interrupted download can resume.
+
+Static files are sent with `Cache-Control: no-cache`. Despite the name, that allows caching: it tells the
+browser to check with the server before reusing its copy. The check costs one small `304` response, and it
+means an edited file is never shown stale.
+
+For files that never change at a given URL, such as assets with a version in their name, a late hook can
+tell browsers to stop checking:
+
+```python
+# assets.lh.get.py
+def main(response):
+    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
+```
+
 ### What is never served
 
 Because your handlers live in the same tree, Cylinder refuses to serve files that are likely to expose

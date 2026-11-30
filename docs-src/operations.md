@@ -231,9 +231,17 @@ proxy of yours sets lets a client forge it.
 
 ### Static files in production
 
-Cylinder serves static files in chunks without reading them into memory, which is fine for a modest site.
-It does not add caching headers or answer range requests. For a busy site, add caching headers in a
-[late hook](hooks.md), or serve static files from your proxy or a CDN.
+Cylinder serves static files in chunks without reading them into memory. It
+[answers conditional and range requests](routing.md#caching-and-partial-downloads), so browsers revalidate
+cheaply and downloads can resume.
+
+By default a browser checks with the server before reusing a cached file. For assets whose URL changes
+whenever their content does, set a long `Cache-Control` in a late hook, as that section shows. For a very
+busy site, serve static files from your proxy or a CDN.
+
+One limit to know: a range that starts deep inside a very large file is served by reading and discarding
+the bytes before it, not by seeking. That is fine for ordinary assets and slow for seeking around a
+multi-gigabyte file.
 
 ### Before you go live
 

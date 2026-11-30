@@ -796,3 +796,66 @@ def test_compressed_static_file_is_served_as_the_compressed_file(static_site_cli
         assert response.status_code == 200, path
         assert response.headers["Content-Type"] == content_type, path
         assert "Content-Encoding" not in response.headers, path
+
+
+STATIC_FILE = "/sub/file.name.txt"
+STATIC_FILE_BODY = b"public\n"
+
+
+def test_static_file_has_validators_and_must_be_revalidated(static_site_client):
+    response = static_site_client.get(STATIC_FILE)
+    assert response.status_code == 200
+    assert response.data == STATIC_FILE_BODY
+    assert response.headers["ETag"]
+    assert response.headers["Last-Modified"]
+    assert response.headers["Accept-Ranges"] == "bytes"
+    # without this a browser may reuse its copy without asking, and an edited file would look stale
+    assert response.headers["Cache-Control"] == "no-cache"
+
+
+def test_static_file_head_has_the_same_validators(static_site_client):
+    get_response = static_site_client.get(STATIC_FILE)
+    head_response = static_site_client.head(STATIC_FILE)
+    assert head_response.data == b""
+    for header in ("ETag", "Last-Modified", "Accept-Ranges", "Content-Length"):
+        assert head_response.headers[header] == get_response.headers[header], header
+
+
+def test_static_file_not_modified_by_etag(static_site_client):
+    etag = static_site_client.get(STATIC_FILE).headers["ETag"]
+    response = static_site_client.get(STATIC_FILE, headers={"If-None-Match": etag})
+    assert response.status_code == 304
+    assert response.data == b""
+
+
+def test_static_file_not_modified_by_date(static_site_client):
+    last_modified = static_site_client.get(STATIC_FILE).headers["Last-Modified"]
+    response = static_site_client.get(STATIC_FILE, headers={"If-Modified-Since": last_modified})
+    assert response.status_code == 304
+    assert response.data == b""
+
+
+def test_static_file_sent_again_when_etag_differs(static_site_client):
+    response = static_site_client.get(STATIC_FILE, headers={"If-None-Match": '"something-else"'})
+    assert response.status_code == 200
+    assert response.data == STATIC_FILE_BODY
+
+
+def test_static_file_range(static_site_client):
+    response = static_site_client.get(STATIC_FILE, headers={"Range": "bytes=1-3"})
+    assert response.status_code == 206
+    assert response.data == STATIC_FILE_BODY[1:4]
+    assert response.headers["Content-Range"] == f"bytes 1-3/{len(STATIC_FILE_BODY)}"
+    assert response.headers["Content-Length"] == "3"
+
+
+def test_static_file_range_from_an_offset_to_the_end(static_site_client):
+    response = static_site_client.get(STATIC_FILE, headers={"Range": "bytes=4-"})
+    assert response.status_code == 206
+    assert response.data == STATIC_FILE_BODY[4:]
+
+
+def test_static_file_range_past_the_end_is_refused(static_site_client):
+    response = static_site_client.get(STATIC_FILE, headers={"Range": "bytes=100-200"})
+    assert response.status_code == 416
+    assert response.headers["Content-Range"] == f"bytes */{len(STATIC_FILE_BODY)}"

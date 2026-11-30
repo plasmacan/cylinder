@@ -440,8 +440,9 @@ COMPRESSED_MIMETYPES = {
 
 class DirectFileServe:
     @staticmethod
-    def main(response):
+    def main(request, response):
         direct_path = global_proxy.search_paths[0]
+        stat = os.stat(direct_path)
         mimetype, compression = mimetypes.guess_type(direct_path, strict=False)
         if compression:
             # The file is sent as it is stored, so it is described as the compressed file that it is.
@@ -449,8 +450,15 @@ class DirectFileServe:
             # transit and save, for example, a tar file under a name that ends in .tar.gz
             mimetype = COMPRESSED_MIMETYPES.get(compression)
         response.mimetype = mimetype or "application/octet-stream"
-        response.headers["Content-Length"] = os.path.getsize(direct_path)
+        response.content_length = stat.st_size
+        response.last_modified = stat.st_mtime
+        response.set_etag(f"{stat.st_mtime_ns:x}-{stat.st_size:x}")
+        # A browser must check with the server before reusing its copy, so that an edited file is never
+        # shown stale. The check is cheap: an unchanged file is answered with a 304 and no body.
+        response.cache_control.no_cache = True
         response.response = read_file_in_chunks(direct_path)
+        # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416
+        response.make_conditional(request, accept_ranges=True, complete_length=stat.st_size)
         return response
 
 
