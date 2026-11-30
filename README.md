@@ -119,11 +119,28 @@ def app_map(request):
 
 The [full documentation](https://plasmacan.github.io/cylinder/) covers each of these with examples:
 
--   **Routing:** method files, static files, and paths with dynamic parts such as `/users/123`
--   **Hooks:** shared logic that runs before or after every handler in a directory
--   **Error handling:** `abort()`, redirects, and custom error pages for part or all of a site
--   **Composition:** Jinja2 templates, SQLAlchemy, sessions, and configuration
--   **Operations:** testing with the built-in test client, logging, streaming, and thread safety
+-   **[Routing](https://plasmacan.github.io/cylinder/#routing-basics):**
+    [method files](https://plasmacan.github.io/cylinder/#http-method-routing),
+    [static files](https://plasmacan.github.io/cylinder/#static-files), and
+    [paths with dynamic parts](https://plasmacan.github.io/cylinder/#dynamic-paths-dynamic-route-handling)
+    such as `/users/123`
+-   **[Hooks](https://plasmacan.github.io/cylinder/#hooks):** shared logic that runs before or after every
+    handler in a directory
+-   **[Error handling](https://plasmacan.github.io/cylinder/#error-handling):**
+    [`abort()`](https://plasmacan.github.io/cylinder/#abort),
+    [redirects](https://plasmacan.github.io/cylinder/#redirects), and
+    [custom error pages](https://plasmacan.github.io/cylinder/#exception-handlers) for part or all of a
+    site
+-   **[Composition](https://plasmacan.github.io/cylinder/#application-composition):**
+    [Jinja2 templates](https://plasmacan.github.io/cylinder/#html-templates-and-jinja2),
+    [SQLAlchemy](https://plasmacan.github.io/cylinder/#databases-sqlalchemy),
+    [sessions](https://plasmacan.github.io/cylinder/#sessions), and
+    [configuration](https://plasmacan.github.io/cylinder/#configuration-and-environments)
+-   **[Operations](https://plasmacan.github.io/cylinder/#operations-and-development):**
+    [testing](https://plasmacan.github.io/cylinder/#testing) with the built-in test client,
+    [logging](https://plasmacan.github.io/cylinder/#logging-configuration),
+    [streaming](https://plasmacan.github.io/cylinder/#streaming), and
+    [thread safety](https://plasmacan.github.io/cylinder/#thread-safety)
 
 ## Contributing
 
