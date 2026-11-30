@@ -1,5 +1,9 @@
 name: code testing workflow
 
+# This workflow only reads the repository. It never commits or pushes, so the head of a branch is
+# always a commit that a person pushed. Generated output (the documentation site, reports and badge
+# data) is built into the `site` directory and, on main, published to GitHub Pages.
+
 on:
   push:
   pull_request:
@@ -9,11 +13,12 @@ concurrency:
   group: ci-tests-${{github.ref}}-testing
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   code_testing_job:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     name: code testing job
     steps:
       - name: print context info
@@ -22,10 +27,8 @@ jobs:
           echo "github.event.action:" ${{github.event.action}}
           echo "github.actor:" ${{github.actor}}
 
-      - name: checkout with GITHUB_TOKEN
-        uses: actions/checkout@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: checkout
+        uses: actions/checkout@v5
 
       - name: Set up Python
         id: setup-python
@@ -41,11 +44,9 @@ jobs:
             ${{ runner.os }}-\
             ${{ steps.setup-python.outputs.python-version }}-\
             ${{ env.pythonLocation }}-\
-            ${{ hashFiles('requirements.txt') }}-\
-            ${{ hashFiles('requirements.in') }}"
+            ${{ hashFiles('requirements.txt') }}"
           path: |
             ~/.cache/pip
-        #   ${{ env.pythonLocation }}
 
       - name: Cache pre-commit...
         id: cache-pre-commit
@@ -60,69 +61,53 @@ jobs:
             ~/.cache/pre-commit
 
       - name: Install dependencies
+        # requirements.txt is installed exactly as committed. To change it, edit requirements.in and
+        # run pip-compile locally (see the contributing guide).
         run: |
           pip install --upgrade pip
-          pip install --force-reinstall setuptools virtualenv packaging
-          pip install pip-tools
-          pip-compile requirements.in -q --generate-hashes --strip-extras --allow-unsafe
           pip install -r requirements.txt
           sudo apt-get update -y
           sudo apt-get install -y aspell
 
-      - name: pre-commit initial cleanup
-        # this will fix any problems it can which the developer left behind
-        # needs to run before pytest because it may break something
+      - name: test with pre-commit
+        # Several hooks fix files in place. Pre-commit fails when a hook changes a file, so in CI
+        # this is a check: nothing it changes is kept.
         run: |
           pre-commit run --all-files --hook-stage manual
-        continue-on-error: true
 
       - name: test with pytest
         run: |
           pytest
 
-      - name: update shields
+      - name: build docs
+        run: |
+          sphinx-build -W --keep-going -a -b dirhtml docs-src site
+          cp docs-src/googledaf46947726ed284.html site
+
+      - name: build reports and shields
         # relies on pytest having run so that the coverage database exists.
-        if: github.ref != 'refs/heads/main'
         run: |
           python .ci-tools/coverage_shield.py
           python .ci-tools/quality_shield.py
 
-      - name: build docs
-        run: |
-          rm -rf docs
-          sphinx-build -W --keep-going -a -b dirhtml docs-src docs
-          cp docs-src/googledaf46947726ed284.html docs
-          touch docs/.nojekyll
+      - name: upload site
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
 
-      - name: pre-commit final cleanup
-        # this will fix any formatting problems from output of pytest and .ci-tools/*
-        # needs to run after pytest and .ci-tools/* to clean up their output
-        run: |
-          pre-commit run --all-files --hook-stage manual
-        continue-on-error: true
-
-      - name: revert workflows
-        # changes to workflows cannot be committed by CI normally.
-        # revert those changes if they exist.
-        run: |
-          git checkout HEAD .github/workflows
-          git clean -df .github/workflows
-
-      - name: test with pre-commit
-        # This is the actual pre-commit test run.
-        # It will fail if any linters are unhappy
-        # it will also fail if .github/workflows is untidy
-        run: |
-          pre-commit run --all-files --hook-stage manual
-
-      - name: commit changes
-        # this will commit any changes that CI made to the branch
-        if: github.ref != 'refs/heads/main'
-        run: |
-          git config --global user.name 'github-actions[bot]'
-          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git rm -r --cached .
-          git add .
-          git commit -am "🤖 Automated CI update"
-          git push
-        continue-on-error: true
+  deploy_site_job:
+    name: deploy site job
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: code_testing_job
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
