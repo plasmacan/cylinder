@@ -49,7 +49,11 @@
 <li class="toctree-l2"><a class="reference internal" href="#routing-basics">Routing basics</a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#implementing-pages">Implementing pages</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#why-there-are-no-index-files">Why there are no index files</a></li>
-<li class="toctree-l3"><a class="reference internal" href="#http-method-routing">HTTP method routing</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#http-method-routing">HTTP method routing</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#head-requests">HEAD requests</a></li>
+<li class="toctree-l4"><a class="reference internal" href="#returning-404-for-unimplemented-pages">Returning 404 for unimplemented pages</a></li>
+</ul>
+</li>
 <li class="toctree-l3"><a class="reference internal" href="#how-requests-are-matched">How requests are matched</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#static-files">Static files</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#dynamic-paths-dynamic-route-handling">Dynamic paths / dynamic route handling</a><ul>
@@ -308,11 +312,27 @@ method for <code class="docutils literal notranslate"><span class="pre">/foo/bar
             |-- /foo
                 |-- bar.ex.get.py      &lt;== handles: GET /foo/bar
                 |-- bar.ex.post.py     &lt;== handles: POST /foo/bar
-                |-- bar.ex.default.py  &lt;== handles: PUT, DELETE, HEAD /foo/bar
+                |-- bar.ex.default.py  &lt;== handles: PUT, DELETE /foo/bar
 </pre></div>
 </div>
 <p>Meanwhile, <code class="docutils literal notranslate"><span class="pre">webapp1.ex.get.py</span></code> continues to handle <code class="docutils literal notranslate"><span class="pre">GET</span></code> requests everywhere else that does not have a more
 specific match.</p>
+<section id="head-requests">
+<h4>HEAD requests<a class="headerlink" href="#head-requests" title="Link to this heading"></a></h4>
+<p>You do not need to write anything to support <code class="docutils literal notranslate"><span class="pre">HEAD</span></code>. A <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> request is answered by the same files as a
+<code class="docutils literal notranslate"><span class="pre">GET</span></code> request to that URL: the <code class="docutils literal notranslate"><span class="pre">.get</span></code> page handler (or the static file), along with the <code class="docutils literal notranslate"><span class="pre">.get</span></code> hooks.
+Werkzeug then sends the status and headers and drops the body, so the response carries the same
+<code class="docutils literal notranslate"><span class="pre">Content-Length</span></code> and other headers the <code class="docutils literal notranslate"><span class="pre">GET</span></code> would have.</p>
+<p>In the layout above, <code class="docutils literal notranslate"><span class="pre">HEAD</span> <span class="pre">/foo/bar</span></code> runs <code class="docutils literal notranslate"><span class="pre">bar.ex.get.py</span></code>.</p>
+<p>If you want <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> to behave differently, for example to skip expensive work that only matters for the
+body, add a <code class="docutils literal notranslate"><span class="pre">.head</span></code> file. <code class="docutils literal notranslate"><span class="pre">bar.ex.head.py</span></code> takes over <code class="docutils literal notranslate"><span class="pre">HEAD</span> <span class="pre">/foo/bar</span></code> from <code class="docutils literal notranslate"><span class="pre">bar.ex.get.py</span></code>. Hooks work the
+same way: <code class="docutils literal notranslate"><span class="pre">bar.eh.head.py</span></code> and <code class="docutils literal notranslate"><span class="pre">bar.lh.head.py</span></code> are preferred over their <code class="docutils literal notranslate"><span class="pre">.get</span></code> counterparts for <code class="docutils literal notranslate"><span class="pre">HEAD</span></code>
+requests.</p>
+<p>Your handler still sees the real method, so <code class="docutils literal notranslate"><span class="pre">request.method</span></code> is <code class="docutils literal notranslate"><span class="pre">&quot;HEAD&quot;</span></code> even when a <code class="docutils literal notranslate"><span class="pre">.get</span></code> file is
+running.</p>
+</section>
+<section id="returning-404-for-unimplemented-pages">
+<h4>Returning 404 for unimplemented pages<a class="headerlink" href="#returning-404-for-unimplemented-pages" title="Link to this heading"></a></h4>
 <p>To behave like a typical web app and return 404 responses for any unimplemented pages, you could edit
 <code class="docutils literal notranslate"><span class="pre">webapp1.ex.get.py</span></code> like so:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">response</span><span class="p">,</span> <span class="n">remainder</span><span class="p">,</span> <span class="n">abort</span><span class="p">):</span>
@@ -327,6 +347,7 @@ only for a request to <code class="docutils literal notranslate"><span class="pr
 <a class="reference internal" href="#accessing-the-remaining-path">Accessing the remaining path</a>. More details about the abort() function are
 documented in the <a class="reference internal" href="#abort">abort()</a> section below.</p>
 </section>
+</section>
 <section id="how-requests-are-matched">
 <h3>How requests are matched<a class="headerlink" href="#how-requests-are-matched" title="Link to this heading"></a></h3>
 <p>When a request comes in, Cylinder chooses the most specific match available on disk.</p>
@@ -334,7 +355,8 @@ documented in the <a class="reference internal" href="#abort">abort()</a> sectio
 <ol class="arabic simple">
 <li><p>More specific paths win over less specific paths.</p></li>
 <li><p>For the same path, an exact method match wins over <code class="docutils literal notranslate"><span class="pre">.default</span></code>.</p></li>
-<li><p>Static files are served only on an exact path match.</p></li>
+<li><p>For a <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> request at the same path, <code class="docutils literal notranslate"><span class="pre">.head</span></code> wins over <code class="docutils literal notranslate"><span class="pre">.get</span></code>, which wins over <code class="docutils literal notranslate"><span class="pre">.default</span></code>.</p></li>
+<li><p>Static files are served only on an exact path match, for <code class="docutils literal notranslate"><span class="pre">GET</span></code> and <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> requests.</p></li>
 <li><p>Early hooks run before the selected page or static-file response.</p></li>
 <li><p>Late hooks run after the selected page or static-file response.</p></li>
 <li><p>If the request raises an HTTP exception or an uncaught exception, the matching error handler for that
@@ -363,6 +385,7 @@ status code is used.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/foo/bar</span></code> → <code class="docutils literal notranslate"><span class="pre">bar.ex.get.py</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">POST</span> <span class="pre">/foo/bar</span></code> → <code class="docutils literal notranslate"><span class="pre">bar.ex.post.py</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">PUT</span> <span class="pre">/foo/bar</span></code> → <code class="docutils literal notranslate"><span class="pre">foo.ex.default.py</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">HEAD</span> <span class="pre">/foo/bar</span></code> → <code class="docutils literal notranslate"><span class="pre">bar.ex.get.py</span></code>, with the body dropped</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/foo/bar.txt</span></code> → the static file <code class="docutils literal notranslate"><span class="pre">bar.txt</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/anything-else</span></code> → <code class="docutils literal notranslate"><span class="pre">webapp1.ex.get.py</span></code></p></li>
 </ul>
@@ -411,6 +434,8 @@ applies hooks and error handlers around that choice.</p>
 use <code class="docutils literal notranslate"><span class="pre">application/json</span></code> and <code class="docutils literal notranslate"><span class="pre">text/css</span></code> respectively.</p>
 <p>Static files are served only when the URL path matches the file path exactly. Python source files are never
 served.</p>
+<p>A <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> request for a static file returns the same headers as the <code class="docutils literal notranslate"><span class="pre">GET</span></code>, including <code class="docutils literal notranslate"><span class="pre">Content-Type</span></code> and
+<code class="docutils literal notranslate"><span class="pre">Content-Length</span></code>, without reading the file.</p>
 <p>Static file responses still pass through the normal hook system, so early hooks and late hooks can inspect
 or modify the response just as they can for page handlers.</p>
 </section>
@@ -453,9 +478,9 @@ parameter for your application code to interpret.</p>
 <p>The important point is that Cylinder routes the request to the most specific matching handler file. It does
 not matter that <code class="docutils literal notranslate"><span class="pre">/users/&lt;id&gt;</span></code> contains dynamic path data after <code class="docutils literal notranslate"><span class="pre">/users</span></code>; that remaining path is handed to
 your handler as <code class="docutils literal notranslate"><span class="pre">remainder</span></code>.</p>
-<p>For example, a <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> request to <code class="docutils literal notranslate"><span class="pre">/API/v1/users</span></code> would be handled by <code class="docutils literal notranslate"><span class="pre">v1.ex.default.py</span></code>, because there is
-no more specific <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> handler for that route. A <code class="docutils literal notranslate"><span class="pre">GET</span></code> request to <code class="docutils literal notranslate"><span class="pre">/API/v1/users</span></code> would still be handled
-by <code class="docutils literal notranslate"><span class="pre">users.ex.get.py</span></code>.</p>
+<p>For example, a <code class="docutils literal notranslate"><span class="pre">PATCH</span></code> request to <code class="docutils literal notranslate"><span class="pre">/API/v1/users</span></code> would be handled by <code class="docutils literal notranslate"><span class="pre">v1.ex.default.py</span></code>, because there is
+no more specific <code class="docutils literal notranslate"><span class="pre">PATCH</span></code> handler for that route. A <code class="docutils literal notranslate"><span class="pre">GET</span></code> request to <code class="docutils literal notranslate"><span class="pre">/API/v1/users</span></code> would still be handled
+by <code class="docutils literal notranslate"><span class="pre">users.ex.get.py</span></code>, and so would a <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> request.</p>
 <section id="accessing-the-remaining-path">
 <h4>Accessing the remaining path<a class="headerlink" href="#accessing-the-remaining-path" title="Link to this heading"></a></h4>
 <p>Cylinder does not parse dynamic path segments into named route parameters for you.</p>

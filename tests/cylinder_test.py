@@ -516,3 +516,52 @@ def test_remainder_ignores_current_dir_segments(remainder_site_client):
     response = remainder_site_client.post("/./users/./123")
     assert response.status_code == 501
     assert response.get_json(force=True) == {"error_handler_saw": ["users", "123"]}
+
+
+def test_head_falls_back_to_get_handler_without_body(head_site_client):
+    get_response = head_site_client.get("/")
+    head_response = head_site_client.head("/")
+    assert head_response.status_code == 200
+    assert head_response.headers["Page"] == "root-get"
+    assert head_response.data == b""
+    assert head_response.headers["Content-Length"] == get_response.headers["Content-Length"]
+
+
+def test_head_falls_back_to_get_hooks(head_site_client):
+    response = head_site_client.head("/")
+    assert response.headers["Early-Hook"] == "get"
+    assert response.headers["Late-Hook"] == "get"
+
+
+def test_head_handler_and_hook_win_over_get_at_the_same_path(head_site_client):
+    response = head_site_client.head("/custom")
+    assert response.headers["Page"] == "custom-head"
+    assert response.headers["Early-Hook"] == "head"
+    assert response.data == b""
+    assert head_site_client.get("/custom").headers["Page"] == "custom-get"
+
+
+def test_head_prefers_more_specific_get_over_less_specific_head(head_site_client):
+    response = head_site_client.head("/custom/deep")
+    assert response.headers["Page"] == "deep-get"
+
+
+def test_head_prefers_get_over_default_at_the_same_path(head_site_client):
+    assert head_site_client.head("/both").headers["Page"] == "both-get"
+    assert head_site_client.put("/both").headers["Page"] == "both-default"
+
+
+def test_head_uses_default_when_it_is_more_specific_than_get(head_site_client):
+    response = head_site_client.head("/only_default")
+    assert response.headers["Page"] == "only-default"
+    assert response.data == b""
+
+
+def test_head_static_file(head_site_client):
+    get_response = head_site_client.get("/static.txt")
+    head_response = head_site_client.head("/static.txt")
+    assert head_response.status_code == 200
+    assert head_response.data == b""
+    assert head_response.headers["Content-Type"] == get_response.headers["Content-Type"]
+    assert head_response.headers["Content-Length"] == get_response.headers["Content-Length"]
+    assert head_response.headers["Late-Hook"] == "get"

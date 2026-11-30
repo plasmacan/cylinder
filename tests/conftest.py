@@ -85,3 +85,11 @@ def remainder_site_client():
         return "test_sites", "remainder_site"
 
     return cylinder.get_app(app_map_func, logging.DEBUG).test_client()
+
+
+@pytest.fixture()
+def head_site_client():
+    def app_map_func(request):
+        return "test_sites", "head_site"
+
+    return cylinder.get_app(app_map_func, logging.DEBUG).test_client()

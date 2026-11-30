@@ -209,11 +209,30 @@ For example:
             |-- /foo
                 |-- bar.ex.get.py      <== handles: GET /foo/bar
                 |-- bar.ex.post.py     <== handles: POST /foo/bar
-                |-- bar.ex.default.py  <== handles: PUT, DELETE, HEAD /foo/bar
+                |-- bar.ex.default.py  <== handles: PUT, DELETE /foo/bar
 ```
 
 Meanwhile, `webapp1.ex.get.py` continues to handle `GET` requests everywhere else that does not have a more
 specific match.
+
+#### HEAD requests
+
+You do not need to write anything to support `HEAD`. A `HEAD` request is answered by the same files as a
+`GET` request to that URL: the `.get` page handler (or the static file), along with the `.get` hooks.
+Werkzeug then sends the status and headers and drops the body, so the response carries the same
+`Content-Length` and other headers the `GET` would have.
+
+In the layout above, `HEAD /foo/bar` runs `bar.ex.get.py`.
+
+If you want `HEAD` to behave differently, for example to skip expensive work that only matters for the
+body, add a `.head` file. `bar.ex.head.py` takes over `HEAD /foo/bar` from `bar.ex.get.py`. Hooks work the
+same way: `bar.eh.head.py` and `bar.lh.head.py` are preferred over their `.get` counterparts for `HEAD`
+requests.
+
+Your handler still sees the real method, so `request.method` is `"HEAD"` even when a `.get` file is
+running.
+
+#### Returning 404 for unimplemented pages
 
 To behave like a typical web app and return 404 responses for any unimplemented pages, you could edit
 `webapp1.ex.get.py` like so:
@@ -239,10 +258,11 @@ In practice, the matching rules are:
 
 1.  More specific paths win over less specific paths.
 2.  For the same path, an exact method match wins over `.default`.
-3.  Static files are served only on an exact path match.
-4.  Early hooks run before the selected page or static-file response.
-5.  Late hooks run after the selected page or static-file response.
-6.  If the request raises an HTTP exception or an uncaught exception, the matching error handler for that
+3.  For a `HEAD` request at the same path, `.head` wins over `.get`, which wins over `.default`.
+4.  Static files are served only on an exact path match, for `GET` and `HEAD` requests.
+5.  Early hooks run before the selected page or static-file response.
+6.  Late hooks run after the selected page or static-file response.
+7.  If the request raises an HTTP exception or an uncaught exception, the matching error handler for that
     status code is used.
 
 A few examples make this easier to see.
@@ -271,6 +291,7 @@ The following requests would match like this:
 -   `GET /foo/bar` → `bar.ex.get.py`
 -   `POST /foo/bar` → `bar.ex.post.py`
 -   `PUT /foo/bar` → `foo.ex.default.py`
+-   `HEAD /foo/bar` → `bar.ex.get.py`, with the body dropped
 -   `GET /foo/bar.txt` → the static file `bar.txt`
 -   `GET /anything-else` → `webapp1.ex.get.py`
 
@@ -326,6 +347,9 @@ use `application/json` and `text/css` respectively.
 Static files are served only when the URL path matches the file path exactly. Python source files are never
 served.
 
+A `HEAD` request for a static file returns the same headers as the `GET`, including `Content-Type` and
+`Content-Length`, without reading the file.
+
 Static file responses still pass through the normal hook system, so early hooks and late hooks can inspect
 or modify the response just as they can for page handlers.
 
@@ -373,9 +397,9 @@ The important point is that Cylinder routes the request to the most specific mat
 not matter that `/users/<id>` contains dynamic path data after `/users`; that remaining path is handed to
 your handler as `remainder`.
 
-For example, a `HEAD` request to `/API/v1/users` would be handled by `v1.ex.default.py`, because there is
-no more specific `HEAD` handler for that route. A `GET` request to `/API/v1/users` would still be handled
-by `users.ex.get.py`.
+For example, a `PATCH` request to `/API/v1/users` would be handled by `v1.ex.default.py`, because there is
+no more specific `PATCH` handler for that route. A `GET` request to `/API/v1/users` would still be handled
+by `users.ex.get.py`, and so would a `HEAD` request.
 
 #### Accessing the remaining path
 

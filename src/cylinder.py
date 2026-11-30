@@ -304,14 +304,16 @@ def get_processors(http_method):
         if not http_method.isalpha():
             raise ValueError("only alpha HTTP methods are supported")
 
-        lower_method = http_method.lower()
+        # HEAD is answered by the GET files unless a head-specific file exists at the same path.
+        # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
+        methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
 
-        early_hook_path, _ = find_processor([f"eh.{lower_method}", "eh.default"])
+        early_hook_path, _ = find_processor([*(f"eh.{method}" for method in methods), "eh.default"])
         early_hook = get_module(early_hook_path)
 
         direct_path = global_proxy.search_paths[0]
         if (
-            http_method == "GET"
+            http_method in ("GET", "HEAD")
             and os.path.isfile(direct_path)
             and not str(direct_path).endswith((".py", ".pyc"))
             and str(pathlib.Path(direct_path).resolve()) == str(direct_path)
@@ -319,13 +321,13 @@ def get_processors(http_method):
             processor = DirectFileServe
             page_depth = 0
         else:
-            page_path, page_depth = find_processor([f"ex.{lower_method}", "ex.default"])
+            page_path, page_depth = find_processor([*(f"ex.{method}" for method in methods), "ex.default"])
             processor = get_module(page_path)
 
         if processor:
             global_proxy.param_dict["remainder"] = get_remainder(page_depth)
 
-        late_hook_path, _ = find_processor([f"lh.{lower_method}", "lh.default"])
+        late_hook_path, _ = find_processor([*(f"lh.{method}" for method in methods), "lh.default"])
         late_hook = get_module(late_hook_path)
 
         return (early_hook, processor, late_hook)
