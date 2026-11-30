@@ -55,7 +55,6 @@ log_formatter = logging.Formatter(
 )
 
 
-# ruff: disable[C901, PLR0915]
 def get_app(
     app_map,
     log_level=logging.DEBUG,
@@ -77,49 +76,14 @@ def get_app(
     def app(environ, start_response):
         request = werkzeug.wrappers.Request(environ, shallow=True)
         werkzeug_local.global_proxy = SimpleNamespace()
-
-        app.abort = werkzeug.exceptions.Aborter(
-            extra={
-                301: RedirectMovedPermanently,
-                302: RedirectFound,
-                303: RedirectSeeOther,
-                307: RedirectTemporaryRedirect,
-                308: RedirectPermanentRedirect,
-            }
-            | (abort_extra or {})
-        )
-
-        global_proxy.param_dict = {
-            "request": request,
-            "abort": app.abort,
-            "logger": logger,
-        }
-
-        response = werkzeug.wrappers.Response()
-
-        app_map_response = run_func_with_dict({"response": response} | global_proxy.param_dict, app_map)
-
-        site_dir, site_name, appended_args = (*app_map_response, None)[:3]
-
-        global_proxy.param_dict.update(appended_args or {})
-        # there is no exception yet; set here so that handlers can always ask for "e"
-        global_proxy.param_dict["e"] = None
-
-        # resolved so that a symlink, a "..", or (on windows) different letter case in the working
-        # directory or site_dir cannot fail the exact-path comparisons made when matching files
-        site_path = (pathlib.Path.cwd() / site_dir).resolve()
-        site_root = site_path / site_name
-        global_proxy.search_paths = get_search_paths(site_root, request.path)
-        # nothing in the URL is accounted for until get_processors() matches a page handler
-        global_proxy.param_dict["remainder"] = get_remainder(len(global_proxy.search_paths) - 1)
-
-        global_proxy.site_path = site_path
         global_proxy.start_time = time.time()
-
         global_proxy.request_id = (
             request.headers.get(request_id_header)
             or f"req_{format(int(global_proxy.start_time * 1000000), 'X')[::-1]}"
         )
+        # no handler file can be found until app_map() has chosen a site
+        global_proxy.search_paths = deque()
+        params = global_proxy.param_dict = {"request": request, "abort": app.abort, "logger": logger}
 
         logger.debug(
             "INCOMING_REQUEST: %s %s %s %s",
@@ -129,87 +93,41 @@ def get_app(
             request.environ.get("SERVER_PROTOCOL", ""),
         )
 
-        global_proxy.module_chain = None, None, None
-        module = None
+        response = werkzeug.wrappers.Response()
         late_hook = None
         try:
-            global_proxy.module_chain = get_processors(request.method)
-            early_hook, _, late_hook = global_proxy.module_chain
-            if not global_proxy.module_chain[1]:
-                app.abort(501)
+            try:
+                app_map_response = run_func_with_dict({"response": response} | params, app_map)
+                site_dir, site_name, appended_args = (*app_map_response, None)[:3]
+                params.update(appended_args or {})
+                # there is no exception yet; set here so that handlers can always ask for "e"
+                params["e"] = None
 
-            for module in global_proxy.module_chain:
-                shallow_request = module is early_hook
-                response = process_module(
-                    module, response, global_proxy.param_dict, logger, shallow_request
-                )
-            return response(environ, start_response)
+                # resolved so that a symlink, a "..", or (on windows) different letter case in the working
+                # directory or site_dir cannot fail the exact-path comparisons made when matching files
+                site_root = (pathlib.Path.cwd() / site_dir).resolve() / site_name
+                global_proxy.search_paths = get_search_paths(site_root, request.path)
+                # nothing in the URL is accounted for until get_processors() matches a page handler
+                params["remainder"] = get_remainder(len(global_proxy.search_paths) - 1)
 
-        except HTTPRedirect as e:
-            global_proxy.param_dict.update({"e": e})
-            logger.debug("abort redirect %s raised.", e.code)
-            redirect = werkzeug.wrappers.Response("", e.code, {"Location": e.description})
-            response = replace_response(response, redirect)
+                early_hook, page, late_hook = get_processors(request.method)
+                if not page:
+                    app.abort(501)
+                response = process_module(early_hook, response, params, logger, shallow_request=True)
+                response = process_module(page, response, params, logger)
+            except Exception as error:
+                response = handle_error(error, response, params, logger)
 
-            if module and module is late_hook:
-                return response(environ, start_response)
+            try:
+                response = process_module(late_hook, response, params, logger)
+            except Exception as error:
+                # a late hook that fails is answered with its own error, and is not run a second time
+                response = handle_error(error, response, params, logger)
 
-            if late_hook:
-                response = process_module(
-                    late_hook,
-                    response,
-                    global_proxy.param_dict,
-                    logger,
-                )
-
-            return response(environ, start_response)
-
-        except (
-            werkzeug.exceptions.HTTPException,
-            werkzeug.exceptions.InternalServerError,
-        ) as ex:
-            global_proxy.param_dict.update({"e": ex})
-            response = replace_response(response, ex.get_response())
-            ex_code = response.status_code
-            logger.debug("abort code %s raised.", ex_code)
-            custom_handler = get_http_error_handler(ex_code)
-            if not custom_handler:
-                logger.debug("no custom handler registered for error %s", ex_code)
-                if ex_code == 500:  # noqa: PLR2004
-                    logger.error("".join(traceback.format_exception(ex)))
-            else:
-                try:
-                    response = process_module(
-                        custom_handler,
-                        response,
-                        global_proxy.param_dict,
-                        logger,
-                    )
-                except werkzeug.exceptions.InternalServerError as e:
-                    # an exception in the exception handler becomes a 500 error
-                    global_proxy.param_dict.update({"e": e})
-                    custom_handler = get_http_error_handler(500)
-                    if not custom_handler:
-                        logger.error("".join(traceback.format_exception(e)))
-                    response = process_module(
-                        custom_handler,
-                        replace_response(response, e.get_response()),
-                        global_proxy.param_dict,
-                        logger,
-                    )
-
-            if module and module is late_hook:
-                return response(environ, start_response)
-
-            if late_hook:
-                response = process_module(
-                    late_hook,
-                    response,
-                    global_proxy.param_dict,
-                    logger,
-                )
-
-            return response(environ, start_response)
+        except Exception as error:
+            # the error handling itself failed, for example in a 500 handler that raises
+            logger.error("".join(traceback.format_exception(error)))
+            response = werkzeug.exceptions.InternalServerError().get_response()
 
         finally:
             logger.info(
@@ -225,9 +143,21 @@ def get_app(
             if app.wait_for_logs:
                 app.log_queue.join()
 
+        return response(environ, start_response)
+
     def test_client():
         return werkzeug.test.Client(app)
 
+    app.abort = werkzeug.exceptions.Aborter(
+        extra={
+            301: RedirectMovedPermanently,
+            302: RedirectFound,
+            303: RedirectSeeOther,
+            307: RedirectTemporaryRedirect,
+            308: RedirectPermanentRedirect,
+        }
+        | (abort_extra or {})
+    )
     app.logger = logger
     app.log_queue = log_queue
     app.wait_for_logs = False
@@ -264,6 +194,44 @@ def configure_logging(log_level, log_handler):
     return logger, log_queue, log_listener
 
 
+def handle_error(error, response, params, logger):
+    """Return the response for an exception raised by app_map(), a hook or a handler."""
+    if not isinstance(error, werkzeug.exceptions.HTTPException):
+        original, error = error, werkzeug.exceptions.InternalServerError(original_exception=error)
+        error.__cause__ = original  # so that a logged traceback shows what was actually raised
+    params["e"] = error
+    response = exception_response(error, response)
+    logger.debug("abort code %s raised.", response.status_code)
+
+    is_redirect = isinstance(error, HTTPRedirect)
+    handler = None if is_redirect else get_http_error_handler(response.status_code)
+    if not handler and response.status_code == 500:  # noqa: PLR2004
+        logger.error("".join(traceback.format_exception(error)))
+    try:
+        return process_module(handler, response, params, logger)
+    except werkzeug.exceptions.InternalServerError as handler_error:
+        # an exception in the error handler becomes a 500 error
+        params["e"] = handler_error
+        handler = get_http_error_handler(500)
+        if not handler:
+            logger.error("".join(traceback.format_exception(handler_error)))
+        return process_module(handler, exception_response(handler_error, response), params, logger)
+    except werkzeug.exceptions.HTTPException as handler_error:
+        # An error handler that aborts or redirects has the last word. No other error handler runs for
+        # it, so that two handlers can never send a request back and forth.
+        params["e"] = handler_error
+        return exception_response(handler_error, response)
+
+
+def exception_response(error, response):
+    """Return the response for an HTTP exception, keeping what was set up on the response it replaces."""
+    if isinstance(error, HTTPRedirect):
+        return replace_response(
+            response, werkzeug.wrappers.Response("", error.code, {"Location": error.description})
+        )
+    return replace_response(response, error.get_response())
+
+
 def process_module(module, response, params, logger, shallow_request=False):
     params.update({"response": response})
     if not module:
@@ -289,7 +257,8 @@ def replace_response(old_response, new_response):
 
     The headers and cookies set on old_response are copied, and its call_on_close() callbacks will run
     when new_response is closed. Headers that describe old_response's body are left behind, and a header
-    that new_response sets itself, such as the Location of a redirect, is not overridden.
+    that new_response sets itself, such as the Location of a redirect, is not overridden. A Location on
+    old_response is left behind too.
     """
     # abort(response) raises an exception whose response is the one already in use
     if new_response is old_response:
@@ -298,8 +267,9 @@ def replace_response(old_response, new_response):
     own_header_names = {name.lower() for name, _ in new_response.headers}
     for name, value in old_response.headers:
         is_cookie = name.lower() == "set-cookie"
-        describes_old_body = werkzeug.http.is_entity_header(name)
-        if is_cookie or (name.lower() not in own_header_names and not describes_old_body):
+        # a Location belongs to the redirect or the "201 Created" that it was set for
+        is_tied_to_old_response = werkzeug.http.is_entity_header(name) or name.lower() == "location"
+        if is_cookie or (name.lower() not in own_header_names and not is_tied_to_old_response):
             new_response.headers.add(name, value)
 
     new_response.call_on_close(old_response.close)
