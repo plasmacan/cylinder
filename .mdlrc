@@ -1,1 +1,3 @@
 style ".mdlrc.style.rb"
+# SKILL.md starts with YAML front matter, which is not part of the document
+ignore_front_matter true

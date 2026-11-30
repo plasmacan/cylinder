@@ -56,3 +56,18 @@ pip-compile requirements.in --generate-hashes --strip-extras --allow-unsafe
 ```
 
 On Windows, run that command inside WSL.
+
+## Working on the documentation
+
+The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and publishes it to GitHub Pages.
+
+-   **One topic per page, and every page under 500 lines.** Each page is also published as raw Markdown,
+    and the [skill file for AI assistants](../ai-assistants.md) loads pages one at a time. A page that
+    grows past the limit should be split. A test enforces this.
+-   **`docs-src/_extra/SKILL.md` is published as it is** at the root of the site. When you add a page to
+    the guide, add it to the table of references in that file. A test checks that none is missing.
+-   **Keep the anchors on the home page.** The README published with each release is the project
+    description on PyPI, and it cannot be edited afterwards. The v0.2.3 README links to sections of the
+    home page such as `#static-files`, so `docs-src/index.md` keeps a target for each of them. A test lists
+    them.
+-   **Run the examples.** Code in the documentation should be code that was run.

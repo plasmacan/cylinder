@@ -120,28 +120,34 @@ def app_map(request):
 
 The [full documentation](https://plasmacan.github.io/cylinder/) covers each of these with examples:
 
--   **[Routing](https://plasmacan.github.io/cylinder/#routing-basics):**
-    [method files](https://plasmacan.github.io/cylinder/#http-method-routing),
-    [static files](https://plasmacan.github.io/cylinder/#static-files), and
-    [paths with dynamic parts](https://plasmacan.github.io/cylinder/#dynamic-paths-dynamic-route-handling)
-    such as `/users/123`
--   **[Hooks](https://plasmacan.github.io/cylinder/#hooks):** shared logic that runs before or after every
+-   **[Routing](https://plasmacan.github.io/cylinder/routing/):**
+    [method files](https://plasmacan.github.io/cylinder/routing/#http-method-routing),
+    [static files](https://plasmacan.github.io/cylinder/routing/#static-files), and
+    [paths with dynamic parts](https://plasmacan.github.io/cylinder/routing/#dynamic-paths) such as
+    `/users/123`
+-   **[Hooks](https://plasmacan.github.io/cylinder/hooks/):** shared logic that runs before or after every
     handler in a directory
--   **[Error handling](https://plasmacan.github.io/cylinder/#error-handling):**
-    [`abort()`](https://plasmacan.github.io/cylinder/#abort),
-    [redirects](https://plasmacan.github.io/cylinder/#redirects), and
-    [custom error pages](https://plasmacan.github.io/cylinder/#exception-handlers) for part or all of a
-    site
--   **[Composition](https://plasmacan.github.io/cylinder/#application-composition):**
-    [Jinja2 templates](https://plasmacan.github.io/cylinder/#html-templates-and-jinja2),
-    [SQLAlchemy](https://plasmacan.github.io/cylinder/#databases-sqlalchemy),
-    [sessions](https://plasmacan.github.io/cylinder/#sessions), and
-    [configuration](https://plasmacan.github.io/cylinder/#configuration-and-environments)
--   **[Operations](https://plasmacan.github.io/cylinder/#operations-and-development):**
-    [testing](https://plasmacan.github.io/cylinder/#testing) with the built-in test client,
-    [logging](https://plasmacan.github.io/cylinder/#logging-configuration),
-    [streaming](https://plasmacan.github.io/cylinder/#streaming), and
-    [thread safety](https://plasmacan.github.io/cylinder/#thread-safety)
+-   **[Error handling](https://plasmacan.github.io/cylinder/errors/):**
+    [`abort()`](https://plasmacan.github.io/cylinder/errors/#abort),
+    [redirects](https://plasmacan.github.io/cylinder/errors/#redirects), and
+    [custom error pages](https://plasmacan.github.io/cylinder/errors/#error-handler-files) for part or all
+    of a site
+-   **[Composition](https://plasmacan.github.io/cylinder/composition/):**
+    [Jinja2 templates](https://plasmacan.github.io/cylinder/composition/#html-templates-and-jinja2),
+    [SQLAlchemy](https://plasmacan.github.io/cylinder/composition/#databases-and-sqlalchemy),
+    [sessions](https://plasmacan.github.io/cylinder/composition/#sessions), and
+    [configuration](https://plasmacan.github.io/cylinder/composition/#configuration-and-environments)
+-   **[Operations](https://plasmacan.github.io/cylinder/operations/):**
+    [testing](https://plasmacan.github.io/cylinder/testing/) with the built-in test client,
+    [logging](https://plasmacan.github.io/cylinder/operations/#logging),
+    [streaming](https://plasmacan.github.io/cylinder/operations/#streaming), and
+    [thread safety](https://plasmacan.github.io/cylinder/operations/#thread-safety)
+
+The documentation also has a [quickstart](https://plasmacan.github.io/cylinder/quickstart/), a guide to
+[building a JSON API](https://plasmacan.github.io/cylinder/json-apis/), a
+[reference](https://plasmacan.github.io/cylinder/reference/), a
+[security checklist](https://plasmacan.github.io/cylinder/security/), and a
+[skill file for AI coding assistants](https://plasmacan.github.io/cylinder/ai-assistants/).
 
 ## Contributing
 

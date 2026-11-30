@@ -28,7 +28,11 @@ templates_path = ["_templates"]
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
 # This pattern also affects html_static_path and html_extra_path.
-exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
+exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "_extra"]
+
+# Files in this directory are copied to the root of the site as they are. SKILL.md lives here so that it
+# is published as raw Markdown at /SKILL.md and is not built into a page.
+html_extra_path = ["_extra"]
 
 
 # -- Options for HTML output -------------------------------------------------
