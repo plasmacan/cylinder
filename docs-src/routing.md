@@ -1,0 +1,263 @@
+# Routing
+
+In Cylinder the directory tree is the routing table. This page explains how a request is matched to a file.
+Once you know the rule, you can predict where any request will go by looking at a directory listing, and
+you can find the code for any URL without searching.
+
+## The shape of a webapp
+
+A webapp is a directory, plus the files that sit beside it and share its name:
+
+```text
+my_webapps
+    |-- webapp1.ex.get.py          handles GET /
+    |-- /webapp1
+        |-- about.ex.get.py        handles GET /about
+        |-- /foo
+            |-- bar.ex.get.py      handles GET /foo/bar
+```
+
+Every handler file is named in three parts:
+
+| Part   | Example | Meaning                                                           |
+| ------ | ------- | ----------------------------------------------------------------- |
+| name   | `bar`   | The last segment of the URL path this file handles                |
+| kind   | `.ex`   | A page handler. `.eh` and `.lh` are [hooks](hooks.md)             |
+| method | `.get`  | The HTTP method, in lowercase, or `.default` for any other method |
+
+The file that handles `/foo/bar` is named `bar` and lives in the `foo` directory. The file that handles the
+root of the site is named after the webapp and lives beside the webapp's directory.
+
+Matching is case-sensitive on every operating system, including Windows. A directory named `API` matches
+`/API/...` and does not match `/api/...`.
+
+## Why there are no index files
+
+Many frameworks and file-based routers revolve around names like `index.html`, `index.php`, or `page.tsx`.
+Cylinder intentionally does not.
+
+In a large project, index-style names produce "index soup": you open several tabs in your editor and they
+all have the same name, even though they are different pages. Cylinder names each handler after the last
+segment of the path it serves, so the tabs read `payments.ex.get.py` and `company.ex.get.py`.
+
+For example, the handlers on the way to `/API/v2/reports/company/payments` look like this:
+
+```text
+my_webapps
+    |-- webapp1.ex.get.py
+    |-- /webapp1
+        |-- /API
+            |-- /v2
+                |-- reports.ex.get.py
+                |-- /reports
+                    |-- company.ex.get.py
+                    |-- /company
+                        |-- payments.ex.get.py
+```
+
+A path segment can be both a file and a directory. `/API/v2/reports/company` is handled by
+`company.ex.get.py`, and the pages beneath it live in the `company` directory next to that file.
+
+## HTTP method routing
+
+The method is part of the filename, so one URL can have a separate file for each method:
+
+```text
+        |-- /foo
+            |-- bar.ex.get.py          handles GET /foo/bar
+            |-- bar.ex.post.py         handles POST /foo/bar
+            |-- bar.ex.default.py      handles PUT, DELETE, and anything else
+```
+
+-   `.get`, `.post`, `.put`, `.delete` and so on handle that one method.
+-   `.default` handles any method that has no file of its own at that path.
+-   Custom methods work too. `bar.ex.move.py` handles `MOVE /foo/bar`. Method names must be alphabetic, and
+    `DEFAULT` is reserved.
+
+### HEAD requests
+
+You do not need to write anything to support `HEAD`. A `HEAD` request is answered by the same files as a
+`GET` to that URL: the `.get` page handler or the static file, along with the `.get` hooks. Werkzeug then
+sends the status and headers and drops the body, so the response carries the same `Content-Length` and
+other headers the `GET` would have.
+
+If you want `HEAD` to behave differently, for example to skip expensive work that only matters for the
+body, add a `.head` file. `bar.ex.head.py` takes over `HEAD /foo/bar` from `bar.ex.get.py`.
+
+Your handler still sees the real method, so `request.method` is `"HEAD"` even when a `.get` file is
+running.
+
+## How requests are matched
+
+Cylinder chooses the most specific file on disk:
+
+1.  A deeper path wins over a shallower one.
+2.  At the same path, an exact method match wins over `.default`.
+3.  For a `HEAD` request at the same path, `.head` wins over `.get`, which wins over `.default`.
+4.  A static file is served only when the URL matches its path exactly, for `GET` and `HEAD` requests.
+
+A handler also answers for every path beneath it that has no closer match. Given this layout:
+
+```text
+my_webapps
+    |-- webapp1.ex.get.py
+    |-- /webapp1
+        |-- foo.ex.default.py
+        |-- /foo
+            |-- bar.ex.get.py
+            |-- bar.ex.post.py
+            |-- bar.txt
+```
+
+requests are matched like this:
+
+| Request              | Handled by                             |
+| -------------------- | -------------------------------------- |
+| `GET /foo/bar`       | `bar.ex.get.py`                        |
+| `POST /foo/bar`      | `bar.ex.post.py`                       |
+| `HEAD /foo/bar`      | `bar.ex.get.py`, with the body dropped |
+| `PUT /foo/bar`       | `foo.ex.default.py`                    |
+| `GET /foo/bar/extra` | `bar.ex.get.py`                        |
+| `GET /foo/bar.txt`   | the static file `bar.txt`              |
+| `GET /anything-else` | `webapp1.ex.get.py`                    |
+
+`PUT /foo/bar` has no file of its own, so Cylinder walks up the tree to the nearest file that accepts the
+method, which is `foo.ex.default.py`.
+
+Rule 1 takes priority over rule 2. A deeper `.default` file is chosen over a shallower file with the exact
+method.
+
+### When nothing matches
+
+If no page handler matches at all, the response is `501 Not Implemented`. This only happens when there is
+no handler for the request's method anywhere between the URL and the site root, because a handler at the
+root catches everything beneath it.
+
+That is also why an unknown URL does not return `404` on its own: some handler higher up usually accepts
+it. The next section shows how a handler turns down paths it does not serve.
+
+## Dynamic paths
+
+Not every URL has a file of its own. In a REST API you might expect:
+
+-   `GET /API/v1/users` to list users
+-   `GET /API/v1/users/123` to return one user
+-   `PUT /API/v1/users/123` to update one user
+
+Cylinder does not use route patterns such as `/users/<id>`. The request goes to the most specific handler
+on disk, and the handler receives whatever is left of the path:
+
+```text
+        |-- /API
+            |-- /v1
+                |-- users.ex.get.py
+                |-- users.ex.put.py
+```
+
+Both `GET /API/v1/users` and `GET /API/v1/users/123` are handled by `users.ex.get.py`.
+
+### Accessing the remaining path
+
+A handler can ask for the `remainder` parameter: a list of the URL path segments that come after the part
+of the path the handler's file matched.
+
+| Request                        | `remainder`         |
+| ------------------------------ | ------------------- |
+| `GET /API/v1/users`            | `[]`                |
+| `GET /API/v1/users/123`        | `["123"]`           |
+| `GET /API/v1/users/123/orders` | `["123", "orders"]` |
+
+The handler decides which of those shapes are valid:
+
+```python
+def main(response, remainder, abort):
+    if not remainder:
+        response.data = "list users"
+    elif len(remainder) == 1:
+        user_id = remainder[0]
+        response.data = f"get user {user_id}"
+    else:
+        abort(404)
+
+    return response
+```
+
+Because `remainder` is relative to the handler's own file, this code does not depend on how deep the file
+sits in the tree. It keeps working unchanged if you move `users.ex.get.py` to `/API/v2/`.
+
+### Returning 404 for paths you do not serve
+
+A handler that takes no dynamic segments should reject them. Otherwise it also answers for every path
+beneath it:
+
+```python
+def main(response, remainder, abort):
+    if remainder:
+        abort(404)
+    response.data = "Hello Bar!"
+    return response
+```
+
+Doing this in the handler at the root of the site makes unknown URLs return `404`, as in
+[step 5 of the Quickstart](quickstart.md#step-5-a-real-404).
+
+A few details about `remainder`:
+
+-   Empty, `.` and `..` segments are dropped, so `/API/v1/users//123/` also gives `["123"]`.
+-   When a static file is served, `remainder` is `[]`.
+-   Hooks and error handlers receive the same `remainder` as the page handler for the request, not one
+    relative to their own file.
+-   If no page handler matches at all, `remainder` holds every segment of the path.
+-   The full path is still available as `request.path`, and the query string as `request.args`.
+
+## Static files
+
+Any file in the webapp's tree that is not a handler is served as it is:
+
+```text
+my_webapps
+    |-- webapp1.ex.get.py
+    |-- /webapp1
+        |-- logo.png
+        |-- /css
+            |-- site.css
+```
+
+`GET /logo.png` returns the image and `GET /css/site.css` returns the stylesheet. The `Content-Type` comes
+from the file extension, using Python's standard
+[`mimetypes`](https://docs.python.org/3/library/mimetypes.html) module. A `HEAD` request returns the same
+headers without reading the file.
+
+Static files pass through [hooks](hooks.md) like any other response, so a late hook can add caching or
+security headers to them.
+
+### What is never served
+
+Because your handlers live in the same tree, Cylinder refuses to serve files that are likely to expose
+source code or configuration:
+
+-   any path with a segment that starts with a dot, such as `/.env` or `/.git/config`
+-   any file whose name contains `.py`, in any letter case. That covers `.py`, `.pyc`, and `.pyz` files, as
+    well as leftover copies of source such as `handler.py~`, `handler.py.bak`, and `handler.py.orig`
+
+A refused file is treated as if it were not there, so the request falls through to the normal handler
+matching. Any other file in the tree is served, so keep data files such as databases outside your webapp
+directory. [Security](security.md) has more on this.
+
+## Several sites from one process
+
+`app_map()` runs for every request and chooses the webapp, so one process can serve several sites:
+
+```python
+SITES = {
+    "foo.com": "foo",
+    "bar.com": "bar",
+}
+
+def app_map(request):
+    return "my_webapps", SITES.get(request.host, "bar")
+```
+
+This plays a role similar to Apache virtual hosts or nginx server blocks, expressed in Python. Look the
+hostname up in a fixed table as shown, and do not pass a value from the request straight through as the
+webapp name.

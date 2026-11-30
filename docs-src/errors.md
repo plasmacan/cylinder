@@ -1,0 +1,213 @@
+# Errors and redirects
+
+A handler can stop a request at any point with an HTTP status, and Cylinder turns that into a response.
+What the response says is decided by files in the tree, in the same way pages are: an error handler for the
+whole site, with more specific ones for the sections that need them.
+
+## abort()
+
+Ask for the `abort` parameter and call it with a status code:
+
+```python
+def main(request, response, abort):
+    if "id" not in request.args:
+        abort(400)
+    response.data = "ok"
+    return response
+```
+
+`abort()` is
+[Werkzeug's `abort()`](https://werkzeug.palletsprojects.com/en/stable/exceptions/#simple-aborting). It
+raises an HTTP exception, so nothing after it in the handler runs. It works the same way in hooks.
+
+Without an error handler file, the client receives Werkzeug's default page for that status:
+
+```html
+<!doctype html>
+<html lang="en">
+    <title>400 Bad Request</title>
+    <h1>Bad Request</h1>
+    <p>The browser (or proxy) sent a request that this server could not understand.</p>
+</html>
+```
+
+A second argument replaces the description:
+
+```python
+abort(400, "The id parameter is required")
+```
+
+When a request is aborted, the response the handler was building is discarded and the error response takes
+its place. Headers and cookies set on `response` before the call to `abort()` are not sent. To put a header
+on error responses as well, set it in a [late hook](hooks.md), which runs on the error response.
+
+## Error handler files
+
+To control the response for a status code, create a file named after it:
+
+```text
+my_webapps
+    |-- webapp1.400.py
+    |-- webapp1.404.py
+    |-- webapp1.ex.get.py
+    |-- /webapp1
+        |-- /foo
+            |-- bar.ex.get.py
+```
+
+`webapp1.404.py` now builds every `404` response on the site, and `webapp1.400.py` every `400`. An error
+handler is a `main()` function like any other:
+
+```python
+def main(request, response):
+    response.data = f"Nothing lives at {request.path}"
+    return response
+```
+
+The `response` it receives already has the right status code and Werkzeug's default body. The handler
+changes what it wants and returns it.
+
+An error handler can ask for `e`, the exception that was raised. `e.code`, `e.name`, and `e.description`
+are useful for building a response:
+
+```python
+import json
+
+def main(response, e):
+    response.content_type = "application/json"
+    return json.dumps({"error": e.name, "detail": e.description, "status": e.code})
+```
+
+Error handlers are also a natural place for work that should happen whenever an error occurs: logging
+repeated `404` responses by address to spot a scanner, raising an alert on a class of failure, or giving
+every API error the same shape.
+
+### Different error pages for different sections
+
+Error handlers are scoped by path, just like page handlers. A file deeper in the tree overrides one higher
+up for its section:
+
+```text
+my_webapps
+    |-- webapp1.404.py
+    |-- webapp1.ex.get.py
+    |-- /webapp1
+        |-- API.404.py
+        |-- /API
+            |-- users.ex.get.py
+```
+
+-   `webapp1.404.py` handles `404` for the site in general
+-   `API.404.py` handles `404` for everything under `/API`
+
+So the site can return HTML error pages while the API returns JSON, and neither knows about the other.
+Cylinder uses the most specific error handler for the URL that was requested.
+
+There is one file per status code. A site that wants custom pages for `404` and `500` has two files.
+
+## Uncaught exceptions
+
+An exception that your code does not catch becomes a `500 Internal Server Error`. If there is a `500` error
+handler, Cylinder runs it. If there is not, Cylinder logs the traceback and returns Werkzeug's plain `500`
+page.
+
+In a `500` handler, `e` is a
+[Werkzeug `InternalServerError`](https://werkzeug.palletsprojects.com/en/stable/exceptions/#werkzeug.exceptions.InternalServerError)
+and `e.original_exception` is the exception that was actually raised:
+
+```python
+import traceback
+
+def main(response, e, logger):
+    logger.error("".join(traceback.format_exception(e.original_exception)))
+    response.data = "Something went wrong on our side."
+    return response
+```
+
+Returning the traceback to the browser can be handy while developing. Do not do it in production, where it
+tells a stranger how your code is laid out.
+
+Because uncaught exceptions already mean `500`, you generally should not call `abort(500)` yourself. For a
+failure you expect, use the most specific status that fits, such as `503`.
+
+Two cases are worth knowing:
+
+-   **An exception inside an error handler** becomes a `500` and is passed to the `500` handler.
+-   **An exception inside `app_map()`** is not routed to any error handler or hook. `app_map()` runs before
+    Cylinder knows which webapp the request belongs to, so there is nowhere to look for one. The exception
+    propagates to your WSGI server, which will typically log it and return its own plain `500` response.
+
+## Redirects
+
+`abort()` also performs redirects. Pass a redirect status and the destination:
+
+```python
+def main(request, response, abort):
+    if not request.cookies.get("session_id"):
+        abort(302, "/login")
+    response.data = "Welcome back"
+    return response
+```
+
+The supported redirect codes are `301`, `302`, `303`, `307`, and `308`.
+
+Redirects do not use error handler files. Cylinder builds the redirect response itself. Late hooks still
+run on it, so they can add headers, unless the redirect was raised by the late hook.
+
+## Custom status codes
+
+Werkzeug knows the standard HTTP errors. To use a status code it does not define, write an exception class
+for it and register it with `abort_extra` when you create the app:
+
+```python
+import cylinder
+import waitress
+import werkzeug.exceptions
+
+class InsufficientStorage(werkzeug.exceptions.HTTPException):
+    code = 507
+    name = "Insufficient Storage"
+    description = "The server has insufficient storage to complete the request"
+
+def main():
+    app = cylinder.get_app(app_map, abort_extra={507: InsufficientStorage})
+    waitress.serve(app, host="127.0.0.1", port=8080)
+
+def app_map(request):
+    return "my_webapps", "webapp1"
+
+if __name__ == "__main__":
+    main()
+```
+
+After that, `abort(507)` works in any handler, and a file named `webapp1.507.py` handles it like any other
+error. Without such a file, the response is built from the class's name and description.
+
+## The order things happen in
+
+For a request that ends in an error, Cylinder runs:
+
+1.  the early hook, if there is one
+2.  the page handler, up to the point where it calls `abort()` or raises
+3.  the most specific error handler for that status code, if there is one
+4.  the late hook, if there is one
+
+Given this layout:
+
+```text
+my_webapps
+    |-- webapp1.400.py
+    |-- webapp1.ex.get.py
+    |-- /webapp1
+        |-- foo.eh.get.py
+        |-- foo.lh.get.py
+        |-- /foo
+            |-- bar.400.py
+            |-- bar.ex.get.py
+```
+
+a `GET /foo/bar` whose handler calls `abort(400)` runs `foo.eh.get.py`, then `bar.ex.get.py`, then
+`bar.400.py`, then `foo.lh.get.py`. Without `bar.400.py`, the error would be handled by `webapp1.400.py`.
+
+Anything registered with [`response.call_on_close()`](composition.md#cleaning-up-after-a-request) runs
+however the request ends, including after an error or a redirect.

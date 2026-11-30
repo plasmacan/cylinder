@@ -1,0 +1,147 @@
+# Reference
+
+Everything on one page, for looking things up. Each entry links to the page that explains it.
+
+## Filenames
+
+A webapp named `webapp1` in the directory `my_webapps` consists of the directory `my_webapps/webapp1` and
+the files beside it whose names start with `webapp1.`
+
+| Filename pattern        | Example             | What it is                                                  |
+| ----------------------- | ------------------- | ----------------------------------------------------------- |
+| `<name>.ex.<method>.py` | `bar.ex.get.py`     | [Page handler](routing.md) for one HTTP method              |
+| `<name>.ex.default.py`  | `bar.ex.default.py` | Page handler for any method without a file of its own       |
+| `<name>.eh.<method>.py` | `foo.eh.get.py`     | [Early hook](hooks.md): runs before the page handler        |
+| `<name>.eh.default.py`  | `foo.eh.default.py` | Early hook for any method without a hook of its own         |
+| `<name>.lh.<method>.py` | `foo.lh.post.py`    | [Late hook](hooks.md): runs after the page handler          |
+| `<name>.lh.default.py`  | `foo.lh.default.py` | Late hook for any method without a hook of its own          |
+| `<name>.<status>.py`    | `webapp1.404.py`    | [Error handler](errors.md#error-handler-files) for a status |
+| anything else           | `logo.png`          | [Static file](routing.md#static-files)                      |
+
+-   `<name>` is the last segment of the URL path, or the webapp's name for files at the root of the site.
+-   `<method>` is the HTTP method in lowercase. It must be alphabetic. `default` is reserved.
+-   A page handler or hook named `foo` covers `/foo` and every path beneath it that has no closer match.
+-   An error handler named `foo` covers errors raised for `/foo` and every path beneath it.
+
+## How a request is matched
+
+| Rule                                                                         | Details                      |
+| ---------------------------------------------------------------------------- | ---------------------------- |
+| A deeper path wins over a shallower one                                      | [Routing][match]             |
+| At the same path, an exact method wins over `.default`                       | [Routing][match]             |
+| For `HEAD` at the same path: `.head`, then `.get`, then `.default`           | [HEAD requests][head]        |
+| A static file is served for `GET` and `HEAD` when the URL matches it exactly | [Static files][static]       |
+| Hidden paths and filenames containing `.py` are never served                 | [What is never served][deny] |
+| Matching is case-sensitive on every operating system                         | [Routing](routing.md)        |
+| One early hook and one late hook run: the most specific of each              | [Hooks][one]                 |
+| The most specific error handler for the status code runs                     | [Errors][scoped]             |
+| No page handler at all gives `501 Not Implemented`                           | [Routing][nomatch]           |
+
+[fmt]: operations.md#where-logs-go
+[match]: routing.md#how-requests-are-matched
+[head]: routing.md#head-requests
+[static]: routing.md#static-files
+[deny]: routing.md#what-is-never-served
+[one]: hooks.md#only-one-hook-of-each-kind-runs
+[scoped]: errors.md#different-error-pages-for-different-sections
+[nomatch]: routing.md#when-nothing-matches
+
+## The order a request runs in
+
+1.  `app_map()` chooses the webapp and supplies extra parameters.
+2.  The early hook runs, if one matches.
+3.  The page handler runs, or the static file is prepared.
+4.  If anything raised an HTTP error, the matching error handler runs.
+5.  The late hook runs, if one matches.
+6.  The response is sent.
+7.  Functions registered with `response.call_on_close()` run.
+
+## Handler parameters
+
+A handler, hook, or error handler is a function named `main()`. It receives the parameters it names.
+
+| Parameter   | Value                                                                                |
+| ----------- | ------------------------------------------------------------------------------------ |
+| `request`   | The Werkzeug `Request`                                                               |
+| `response`  | The Werkzeug `Response` to fill in and return                                        |
+| `logger`    | A logger whose records carry the request ID                                          |
+| `abort`     | `abort(status)`, `abort(status, description)`, or `abort(redirect_status, location)` |
+| `remainder` | List of URL path segments after the page handler's own path                          |
+| `e`         | The exception being handled, or `None`                                               |
+| extras      | Any key of the dictionary returned as the third value from `app_map()`               |
+
+-   Parameters are matched by name, in any order. None is required.
+-   Asking for a name that is not available raises `TypeError`, unless the parameter has a default value.
+-   `app_map()` can ask for `request`, `response`, `logger`, and `abort`.
+
+See [Handlers](handlers.md#handler-parameters).
+
+## Return values
+
+| A handler returns           | Result                                                   |
+| --------------------------- | -------------------------------------------------------- |
+| The `response` it was given | Sent as it is                                            |
+| A `str` or `bytes`          | Becomes the body of the `response`; everything else kept |
+| Anything else               | `ValueError`, which becomes a `500`                      |
+
+`app_map()` returns `(site_dir, site_name)` or `(site_dir, site_name, extras)`.
+
+-   `site_dir` is the directory that holds the webapps: an absolute path, or one relative to the working
+    directory. A `str` or a `pathlib.Path`.
+-   `site_name` is the name of the webapp.
+-   `extras` is a dictionary of [extra parameters](composition.md#extra-parameters-on-main).
+
+## get_app options
+
+```python
+cylinder.get_app(
+    app_map,
+    log_level=logging.DEBUG,
+    log_handler=None,
+    request_id_header=None,
+    abort_extra=None,
+)
+```
+
+| Option              | Default          | Purpose                                                           |
+| ------------------- | ---------------- | ----------------------------------------------------------------- |
+| `app_map`           | required         | Function that chooses the webapp for each request                 |
+| `log_level`         | `logging.DEBUG`  | [Level](operations.md#where-logs-go) of the app's logger          |
+| `log_handler`       | stream to stderr | Any `logging.Handler`                                             |
+| `request_id_header` | `None`           | [Header](operations.md#request-ids) that carries the request ID   |
+| `abort_extra`       | `None`           | [Extra status codes](errors.md#custom-status-codes) for `abort()` |
+
+`get_app()` returns the WSGI application. It has these attributes:
+
+| Attribute           | Purpose                                                                        |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `app.test_client()` | Returns a Werkzeug [test client](testing.md)                                   |
+| `app.wait_for_logs` | Set to `True` in tests so each request waits for its log records to be written |
+| `app.logger`        | The app's logger                                                               |
+| `app.log_queue`     | The queue that log records pass through                                        |
+
+## Module settings
+
+Set these on the `cylinder` module before calling `get_app()`.
+
+| Setting                     | Default            | Purpose                                                    |
+| --------------------------- | ------------------ | ---------------------------------------------------------- |
+| `cylinder.log_formatter`    | [see logging][fmt] | The `logging.Formatter` for log output                     |
+| `cylinder.log_queue_length` | `1000`             | How many log records can wait before the oldest is dropped |
+
+## Status codes Cylinder produces itself
+
+| Status | When                                                                        |
+| ------ | --------------------------------------------------------------------------- |
+| `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
+| `500`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |
+| `501`  | No page handler matches the request                                         |
+| others | Whatever a handler passes to `abort()`                                      |
+
+Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`.
+
+## Requirements
+
+-   Python 3.10 or newer
+-   [Werkzeug](https://werkzeug.palletsprojects.com/), which is installed with Cylinder
+-   A WSGI server of your choice
