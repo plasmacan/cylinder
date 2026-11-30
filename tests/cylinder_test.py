@@ -142,8 +142,8 @@ def test_txt_gz(foo_site_client):
     response = foo_site_client.get("/static.txt.gz")
     assert response.headers["Early_hook"] == "good"
     assert response.headers["Late_hook"] == "good"
-    assert response.headers["Content-Type"] == "application/gzip"
-    assert "Content-Encoding" not in response.headers
+    assert response.headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert response.headers["Content-Encoding"] == "gzip"
     assert b"static.txt" in response.data
     assert response.status_code == 200
 
@@ -785,17 +785,34 @@ def test_static_file_is_sent_without_content_encoding(static_site_client):
     assert "Content-Encoding" not in response.headers
 
 
-def test_compressed_static_file_is_served_as_the_compressed_file(static_site_client):
-    expected_types = {
-        "/bundle.tar.gz": "application/gzip",
-        "/data.xz": "application/x-xz",
-        "/script.js.br": "application/octet-stream",
-    }
-    for path, content_type in expected_types.items():
-        response = static_site_client.get(path)
-        assert response.status_code == 200, path
-        assert response.headers["Content-Type"] == content_type, path
-        assert "Content-Encoding" not in response.headers, path
+def test_precompressed_asset_is_served_as_its_inner_type_with_an_encoding(static_site_client):
+    # lets a page use a compressed copy of an asset directly, as in <script src="/script.js.br">
+    response = static_site_client.get("/script.js.br")
+    assert response.status_code == 200
+    assert response.headers["Content-Type"].split(";")[0] in ("text/javascript", "application/javascript")
+    assert response.headers["Content-Encoding"] == "br"
+
+
+def test_compressed_file_without_a_known_inner_type(static_site_client):
+    response = static_site_client.get("/data.xz")
+    assert response.headers["Content-Type"] == "application/octet-stream"
+    assert response.headers["Content-Encoding"] == "xz"
+
+
+def test_compressed_archive_is_treated_like_any_other_compressed_file(static_site_client):
+    # a browser decompresses this in transit; see "Compressed downloads" in the routing docs
+    response = static_site_client.get("/bundle.tar.gz")
+    assert response.headers["Content-Type"] == "application/x-tar"
+    assert response.headers["Content-Encoding"] == "gzip"
+
+
+def test_late_hook_can_serve_a_compressed_archive_as_a_download(static_site_client):
+    for method in (static_site_client.get, static_site_client.head):
+        response = method("/downloads/bundle.tar.gz")
+        assert response.status_code == 200
+        assert response.headers["Content-Type"] == "application/gzip"
+        assert "Content-Encoding" not in response.headers
+        assert response.headers["ETag"]
 
 
 STATIC_FILE = "/sub/file.name.txt"

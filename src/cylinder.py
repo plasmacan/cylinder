@@ -430,26 +430,19 @@ def run_func_with_dict(input_dict, func):
     return func(*values)
 
 
-# keyed by the encoding names that mimetypes.guess_type() returns
-COMPRESSED_MIMETYPES = {
-    "gzip": "application/gzip",
-    "bzip2": "application/x-bzip2",
-    "xz": "application/x-xz",
-}
-
-
 class DirectFileServe:
     @staticmethod
     def main(request, response):
         direct_path = global_proxy.search_paths[0]
         stat = os.stat(direct_path)
-        mimetype, compression = mimetypes.guess_type(direct_path, strict=False)
-        if compression:
-            # The file is sent as it is stored, so it is described as the compressed file that it is.
-            # Sending the inner type with a Content-Encoding would make a browser decompress it in
-            # transit and save, for example, a tar file under a name that ends in .tar.gz
-            mimetype = COMPRESSED_MIMETYPES.get(compression)
+        mimetype, content_encoding = mimetypes.guess_type(direct_path, strict=False)
         response.mimetype = mimetype or "application/octet-stream"
+        # A compressed file is described as what is inside it, with its compression as the encoding, so
+        # that a page can use a pre-compressed asset such as script.js.br directly. The cost is that a
+        # browser also decompresses a download such as backup.tar.gz in transit; the docs show how a
+        # late hook opts a directory out.
+        if content_encoding:
+            response.content_encoding = content_encoding
         response.content_length = stat.st_size
         response.last_modified = stat.st_mtime
         response.set_etag(f"{stat.st_mtime_ns:x}-{stat.st_size:x}")
