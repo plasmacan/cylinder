@@ -106,3 +106,25 @@ def close_site(caplog):
 
     app = cylinder.get_app(app_map_func, logging.DEBUG, log_handler=caplog.handler)
     return SimpleNamespace(client=app.test_client(), closed=closed)
+
+
+def _client_for(site_dir, site_name):
+    def app_map_func(request):
+        return site_dir, site_name
+
+    return cylinder.get_app(app_map_func, logging.DEBUG).test_client()
+
+
+@pytest.fixture()
+def static_site_client():
+    return _client_for("test_sites", "static_site")
+
+
+@pytest.fixture()
+def inject_site_client():
+    return _client_for("test_sites", "inject_site")
+
+
+@pytest.fixture()
+def unnormalized_site_dir_client():
+    return _client_for("test_sites/../test_sites", "remainder_site")

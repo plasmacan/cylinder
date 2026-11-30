@@ -602,3 +602,37 @@ def test_call_on_close_runs_after_exception_in_error_handler(close_site):
 def test_call_on_close_runs_once_when_aborting_with_the_response_itself(close_site):
     assert _get_and_close(close_site, "/abort_response").status_code == 409
     assert close_site.closed == ["/abort_response"]
+
+
+def test_static_file_with_dots_in_name_is_served(static_site_client):
+    response = static_site_client.get("/sub/file.name.txt")
+    assert response.status_code == 200
+    assert response.data.strip() == b"public"
+
+
+def test_static_refuses_hidden_and_python_derived_files(static_site_client):
+    refused = [
+        "/.env",
+        "/.hidden/file.txt",
+        "/handler.py~",
+        "/handler.py.bak",
+        "/UPPER.PY.orig",
+        "/archive.pyz",
+    ]
+    for path in refused:
+        response = static_site_client.get(path)
+        assert response.status_code != 200, path
+        assert b"secret" not in response.data, path
+
+
+def test_decorated_handler_receives_its_parameters(inject_site_client):
+    response = inject_site_client.get("/some/path")
+    assert response.status_code == 200
+    assert response.data == b"path is /some/path"
+    assert response.headers["Decorated"] == "yes"
+
+
+def test_site_dir_does_not_need_to_be_normalized(unnormalized_site_dir_client):
+    response = unnormalized_site_dir_client.get("/users")
+    assert response.status_code == 200
+    assert response.get_json(force=True) == []

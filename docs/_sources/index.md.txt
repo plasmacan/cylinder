@@ -86,6 +86,9 @@ if __name__ == "__main__":
     main()
 ```
 
+`site_dir` can be an absolute path or a path relative to the working directory. Cylinder resolves it on
+each request, so it may contain `..` or point through a symbolic link.
+
 The file `webapp1.ex.get.py` handles `GET /`:
 
 ```python
@@ -344,8 +347,18 @@ Cylinder sets the `Content-Type` header based on the file extension using Python
 [`mimetypes`](https://docs.python.org/3/library/mimetypes.html). In the example above, the responses would
 use `application/json` and `text/css` respectively.
 
-Static files are served only when the URL path matches the file path exactly. Python source files are never
-served.
+Static files are served only when the URL path matches the file path exactly.
+
+Because your handlers live in the same tree, Cylinder refuses to serve files that are likely to expose
+source code or configuration:
+
+-   any path with a segment that starts with a dot, such as `/.env` or `/.git/config`
+-   any file whose name contains `.py`, in any letter case. That covers `.py`, `.pyc`, and `.pyz` files, as
+    well as leftover copies of source such as `handler.py~`, `handler.py.bak`, and `handler.py.orig`
+
+A refused file is treated as if it were not there, so the request falls through to the normal handler
+matching. Any other file in the tree is served, so keep data files such as databases outside your webapp
+directory.
 
 A `HEAD` request for a static file returns the same headers as the `GET`, including `Content-Type` and
 `Content-Length`, without reading the file.
@@ -525,6 +538,11 @@ Hello Mozilla/5.0 (...)
 
 The order of the parameters does not matter. For example, `main(response, request)` works the same way as
 `main(request, response)`.
+
+Parameters are matched by name, and a decorator normally hides the names of the function it wraps. If you
+decorate `main()`, build the decorator with
+[`functools.wraps`](https://docs.python.org/3/library/functools.html#functools.wraps) so that Cylinder can
+still see them.
 
 ### Handler Parameters
 

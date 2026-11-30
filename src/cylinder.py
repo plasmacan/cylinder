@@ -17,6 +17,7 @@ hiding how the application works.
 """
 
 import importlib.util
+import inspect
 import logging
 import logging.handlers
 import mimetypes
@@ -101,7 +102,9 @@ def get_app(
 
         global_proxy.param_dict.update(appended_args or {})
 
-        site_path = pathlib.Path.cwd() / site_dir
+        # resolved so that a symlink, a "..", or (on windows) different letter case in the working
+        # directory or site_dir cannot fail the exact-path comparisons made when matching files
+        site_path = (pathlib.Path.cwd() / site_dir).resolve()
         site_root = site_path / site_name
         global_proxy.search_paths = get_search_paths(site_root, request.path)
         # nothing in the URL is accounted for until get_processors() matches a page handler
@@ -320,13 +323,7 @@ def get_processors(http_method):
         early_hook_path, _ = find_processor([*(f"eh.{method}" for method in methods), "eh.default"])
         early_hook = get_module(early_hook_path)
 
-        direct_path = global_proxy.search_paths[0]
-        if (
-            http_method in ("GET", "HEAD")
-            and os.path.isfile(direct_path)
-            and not str(direct_path).endswith((".py", ".pyc"))
-            and str(pathlib.Path(direct_path).resolve()) == str(direct_path)
-        ):
+        if http_method in ("GET", "HEAD") and is_static_file(global_proxy.search_paths[0]):
             processor = DirectFileServe
             page_depth = 0
         else:
@@ -343,6 +340,16 @@ def get_processors(http_method):
 
     except Exception as e:
         raise werkzeug.exceptions.InternalServerError(original_exception=e)
+
+
+def is_static_file(path):
+    """Return True if path is a file that may be served as-is."""
+    url_parts = path.relative_to(global_proxy.search_paths[-1]).parts
+    is_hidden = any(part.startswith(".") for part in url_parts)
+    # also covers .pyc and .pyz, and leftover copies of source such as .py~ and .py.bak
+    is_python = ".py" in path.name.lower()
+    # .resolve() enforces case to match, as in find_processor()
+    return not is_hidden and not is_python and os.path.isfile(path) and str(path.resolve()) == str(path)
 
 
 def find_processor(suffix_list):
@@ -378,13 +385,11 @@ def get_search_paths(site_path, url_path_str):
 
 
 def run_func_with_dict(input_dict, func):
-    arg_count = func.__code__.co_argcount
-    var_names = func.__code__.co_varnames
-    params = var_names[:arg_count]
-    input_list = []
-    for param in params:
-        input_list.append(input_dict.get(param, None))
-    return func(*input_list)
+    # inspect.signature() sees through decorators that use functools.wraps
+    positional_kinds = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    params = inspect.signature(func).parameters.values()
+    names = [param.name for param in params if param.kind in positional_kinds]
+    return func(*(input_dict.get(name) for name in names))
 
 
 class DirectFileServe:

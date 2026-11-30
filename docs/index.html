@@ -215,6 +215,8 @@ request:</p>
     <span class="n">main</span><span class="p">()</span>
 </pre></div>
 </div>
+<p><code class="docutils literal notranslate"><span class="pre">site_dir</span></code> can be an absolute path or a path relative to the working directory. Cylinder resolves it on
+each request, so it may contain <code class="docutils literal notranslate"><span class="pre">..</span></code> or point through a symbolic link.</p>
 <p>The file <code class="docutils literal notranslate"><span class="pre">webapp1.ex.get.py</span></code> handles <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/</span></code>:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">response</span><span class="p">):</span>
     <span class="n">response</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="s2">&quot;Hello World!&quot;</span>
@@ -433,8 +435,17 @@ applies hooks and error handlers around that choice.</p>
 <p>Cylinder sets the <code class="docutils literal notranslate"><span class="pre">Content-Type</span></code> header based on the file extension using Python’s standard library
 <a class="reference external" href="https://docs.python.org/3/library/mimetypes.html"><code class="docutils literal notranslate"><span class="pre">mimetypes</span></code></a>. In the example above, the responses would
 use <code class="docutils literal notranslate"><span class="pre">application/json</span></code> and <code class="docutils literal notranslate"><span class="pre">text/css</span></code> respectively.</p>
-<p>Static files are served only when the URL path matches the file path exactly. Python source files are never
-served.</p>
+<p>Static files are served only when the URL path matches the file path exactly.</p>
+<p>Because your handlers live in the same tree, Cylinder refuses to serve files that are likely to expose
+source code or configuration:</p>
+<ul class="simple">
+<li><p>any path with a segment that starts with a dot, such as <code class="docutils literal notranslate"><span class="pre">/.env</span></code> or <code class="docutils literal notranslate"><span class="pre">/.git/config</span></code></p></li>
+<li><p>any file whose name contains <code class="docutils literal notranslate"><span class="pre">.py</span></code>, in any letter case. That covers <code class="docutils literal notranslate"><span class="pre">.py</span></code>, <code class="docutils literal notranslate"><span class="pre">.pyc</span></code>, and <code class="docutils literal notranslate"><span class="pre">.pyz</span></code> files, as
+well as leftover copies of source such as <code class="docutils literal notranslate"><span class="pre">handler.py~</span></code>, <code class="docutils literal notranslate"><span class="pre">handler.py.bak</span></code>, and <code class="docutils literal notranslate"><span class="pre">handler.py.orig</span></code></p></li>
+</ul>
+<p>A refused file is treated as if it were not there, so the request falls through to the normal handler
+matching. Any other file in the tree is served, so keep data files such as databases outside your webapp
+directory.</p>
 <p>A <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> request for a static file returns the same headers as the <code class="docutils literal notranslate"><span class="pre">GET</span></code>, including <code class="docutils literal notranslate"><span class="pre">Content-Type</span></code> and
 <code class="docutils literal notranslate"><span class="pre">Content-Length</span></code>, without reading the file.</p>
 <p>Static file responses still pass through the normal hook system, so early hooks and late hooks can inspect
@@ -589,6 +600,10 @@ Werkzeug exposes.</p>
 </div>
 <p>The order of the parameters does not matter. For example, <code class="docutils literal notranslate"><span class="pre">main(response,</span> <span class="pre">request)</span></code> works the same way as
 <code class="docutils literal notranslate"><span class="pre">main(request,</span> <span class="pre">response)</span></code>.</p>
+<p>Parameters are matched by name, and a decorator normally hides the names of the function it wraps. If you
+decorate <code class="docutils literal notranslate"><span class="pre">main()</span></code>, build the decorator with
+<a class="reference external" href="https://docs.python.org/3/library/functools.html#functools.wraps"><code class="docutils literal notranslate"><span class="pre">functools.wraps</span></code></a> so that Cylinder can
+still see them.</p>
 </section>
 <section id="handler-parameters">
 <h3>Handler Parameters<a class="headerlink" href="#handler-parameters" title="Link to this heading"></a></h3>
