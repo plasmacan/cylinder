@@ -7,7 +7,7 @@ Minimum system requirements are:
 
 -   Java 8+
 -   Ruby 2.7+
--   Python 3.8+
+-   Python 3.10+
 
 After installing the prerequisites, enter the repo directory and create a new python virtual environment
 using `python -m venv venv`
