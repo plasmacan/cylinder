@@ -1,9 +1,9 @@
 # Cylinder
 
 Cylinder is a small, opinionated WSGI web framework built on
-[Werkzeug](https://werkzeug.palletsprojects.com/en/2.1.x/serving/). It is designed for developers who want
-web applications to stay simple, readable, and predictable. The framework is implemented as a single file
-with [less than 400 lines of code](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py)
+[Werkzeug](https://werkzeug.palletsprojects.com/). It is designed for developers who want web applications
+to stay simple, readable, and predictable. The framework is implemented as a single file with
+[less than 400 lines of code](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py)
 
 Instead of layering on a large stack of framework abstractions, Cylinder builds on Werkzeug’s proven HTTP
 and WSGI foundations and adds structure through file-based routing. It aims to sit between the two common
@@ -26,10 +26,10 @@ Most Python web frameworks make a tradeoff:
 
 Cylinder is designed to sit in the middle.
 
-It builds on [Werkzeug](https://werkzeug.palletsprojects.com/en/2.1.x/serving/) because Werkzeug already
-solves the underlying HTTP and WSGI problems well: request and response objects, routing primitives,
-exceptions, and the general mechanics of web applications. Instead of rebuilding that foundation, Cylinder
-uses it directly and adds a simpler application structure on top.
+It builds on [Werkzeug](https://werkzeug.palletsprojects.com/) because Werkzeug already solves the
+underlying HTTP and WSGI problems well: request and response objects, routing primitives, exceptions, and
+the general mechanics of web applications. Instead of rebuilding that foundation, Cylinder uses it directly
+and adds a simpler application structure on top.
 
 Its main opinionated choice is **file-based routing**.
 
@@ -70,7 +70,7 @@ import waitress
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     # Inspect the incoming request here if you want to choose
@@ -97,7 +97,7 @@ def main(response):
     return response
 ```
 
-Start the app by running `cylinder_main.py`, then visit `http://127.0.0.1`. You should see:
+Start the app by running `cylinder_main.py`, then visit `http://127.0.0.1:8080`. You should see:
 
 ```text
 Hello World!
@@ -110,8 +110,8 @@ Hello World!
 In the example above, `webapp1.ex.get.py` handles `GET /`, but because it sits at the root of the webapp it
 will also handle deeper paths unless a more specific handler exists.
 
-That means a request to `http://127.0.0.1/foo/bar` would still return `Hello World!` until you add a more
-specific file for that route.
+That means a request to `http://127.0.0.1:8080/foo/bar` would still return `Hello World!` until you add a
+more specific file for that route.
 
 To implement a custom `/foo/bar` page, create a file that matches that path:
 
@@ -133,7 +133,7 @@ def main(response):
     return response
 ```
 
-Now a request to `http://127.0.0.1/foo/bar` will return:
+Now a request to `http://127.0.0.1:8080/foo/bar` will return:
 
 ```text
 Hello Bar!
@@ -591,7 +591,8 @@ Each page file is a normal Python module, and each handler is a normal Python fu
 can define other helper functions of course, as with any Python module.
 
 Cylinder calls that function by importing the module and then passing in any supported parameters that your
-handler asks for. The only required parameter is `response`, but a few others are available as well:
+handler asks for. No parameter is required. Most handlers ask for `response`, and a few others are
+available as well:
 
 ```python
 def main(request, response, logger, abort):
@@ -934,7 +935,7 @@ def main():
         app_map,
         abort_extra={507: InsufficientStorage},
     )
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     return "my_webapps", "webapp1"
@@ -984,60 +985,48 @@ These extra parameters come from an optional third value in the tuple returned b
 That third value is a dictionary where you define any additional objects, helpers, or application resources
 you want Cylinder to make available to your page modules.
 
-If, for example, you want to make Python’s `json` module available throughout the app, you can pass it
-through `app_map()`:
+For example, to give every handler access to your application's settings, create them once in
+`cylinder_main.py` and pass them through `app_map()`:
 
 ```python
 import cylinder
 import waitress
-import json
+
+config = {
+    "site_name": "My Site",
+    "support_email": "help@example.com",
+}
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
-    return "my_webapps", "webapp1", {"json": json}
+    return "my_webapps", "webapp1", {"config": config}
 
 if __name__ == "__main__":
     main()
 ```
 
-Once that is configured, any page in `webapp1` can ask for `json` as a parameter to `main()`.
-
-Without an extra parameter, you would write:
+Once that is configured, any page in `webapp1` can ask for `config` as a parameter to `main()`:
 
 ```python
-import json
-
-def main(request, response):
-    response.data = json.dumps({
-        "message": "hello world",
-        "status": 200,
-        "error": False,
-    })
+def main(response, config):
+    response.data = f"Welcome to {config['site_name']}"
     return response
 ```
 
-With `json` provided through `app_map()`, you can instead write:
+The handler does not import anything or reach for a global. What it depends on is visible in its signature,
+and a test can call it with a different `config`.
 
-```python
-def main(request, response, json):
-    response.data = json.dumps({
-        "message": "hello world",
-        "status": 200,
-        "error": False,
-    })
-    return response
-```
+Use this for objects your application creates. Standard-library and third-party modules are better imported
+at the top of the handler file in the normal way.
 
 This same mechanism works for many other kinds of application-level dependencies, such as:
 
--   configuration objects
 -   database session factories
 -   template render functions
 -   locks
--   helper modules
 -   aliases for built-in framework objects
 
 For example, if you prefer the shorter `log` over `logger`, you can provide that alias yourself:
@@ -1048,7 +1037,7 @@ import waitress
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request, logger):
     return "my_webapps", "webapp1", {"log": logger}
@@ -1091,7 +1080,7 @@ import waitress
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     if request.host == "foo.com":
@@ -1118,7 +1107,7 @@ config = dotenv_values(".env")
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     return "my_webapps", "webapp1", {"config": config}
@@ -1190,7 +1179,7 @@ def render_template(template_name, **context):
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     return "my_webapps", "webapp1", {"render_template": render_template}
@@ -1267,7 +1256,7 @@ import db
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     return "my_webapps", "webapp1", {"SessionLocal": db.SessionLocal}
@@ -1351,7 +1340,7 @@ from collections import UserDict
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request, response):
     session = SessionDict(request.cookies.get("session_id"))
@@ -1439,7 +1428,7 @@ from types import SimpleNamespace
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     return "my_webapps", "webapp1", {"g": SimpleNamespace()}
@@ -1457,7 +1446,8 @@ Cylinder exposes a
 [Werkzeug test client](https://werkzeug.palletsprojects.com/en/stable/test/#werkzeug.test.Client) as
 `app.test_client()`.
 
-Here is a simple example using [pytest](https://docs.pytest.org/en/stable/).
+Here is a simple example using [pytest](https://docs.pytest.org/en/stable/) that tests the app from the
+[Quickstart](#quickstart).
 
 `conftest.py`:
 
@@ -1471,7 +1461,7 @@ def webapp1_app(caplog):
         return "my_webapps", "webapp1"
 
     app = cylinder.get_app(app_map, log_handler=caplog.handler)
-    app.wait_for_logs = True  # wait for the log queue to drain before returning
+    app.wait_for_logs = True  # finish writing a request's log records before returning its response
 
     # other setup can go here
 
@@ -1490,14 +1480,14 @@ def test_root(webapp1_app, caplog):
     response = webapp1_client.get("/")
 
     assert response.status_code == 200
-    assert b"Hello World!" in response.data
-    assert response.headers["Access-Control-Allow-Origin"] == "*"
-
-    webapp1_app.log_queue.join()
-
-    assert 'my custom log message' in caplog.text
+    assert response.data == b"Hello World!"
+    assert "request completed" in caplog.text
 
 ```
+
+Passing pytest's `caplog.handler` as the `log_handler` sends Cylinder's log records to pytest, so a test
+can assert on them. Cylinder writes log records from a background thread, so `wait_for_logs` is set to make
+sure a request's records have been written by the time the test checks them.
 
 This makes it easy to test Cylinder apps using the same request/response patterns you would use in
 production.
@@ -1569,7 +1559,7 @@ cylinder.log_formatter = logging.Formatter(
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     return "my_webapps", "webapp1"
@@ -1815,7 +1805,7 @@ lock = threading.Lock()
 
 def main():
     app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=80)
+    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     return "my_webapps", "webapp1", {"lock": lock}
