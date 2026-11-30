@@ -128,3 +128,8 @@ def inject_site_client():
 @pytest.fixture()
 def unnormalized_site_dir_client():
     return _client_for("test_sites/../test_sites", "remainder_site")
+
+
+@pytest.fixture()
+def return_site_client():
+    return _client_for("test_sites", "return_site")

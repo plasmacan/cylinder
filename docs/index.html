@@ -63,7 +63,10 @@
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="#request-lifecycle">Request lifecycle</a><ul>
-<li class="toctree-l3"><a class="reference internal" href="#the-request-and-response-objects">The request and response objects</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#the-request-and-response-objects">The request and response objects</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#returning-a-string-as-a-shorthand">Returning a string as a shorthand</a></li>
+</ul>
+</li>
 <li class="toctree-l3"><a class="reference internal" href="#handler-parameters">Handler Parameters</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#hooks">Hooks</a><ul>
 <li class="toctree-l4"><a class="reference internal" href="#only-one-hook-of-each-kind-runs">Only one hook of each kind runs</a></li>
@@ -615,10 +618,36 @@ Werkzeug exposes.</p>
 </div>
 <p>The order of the parameters does not matter. For example, <code class="docutils literal notranslate"><span class="pre">main(response,</span> <span class="pre">request)</span></code> works the same way as
 <code class="docutils literal notranslate"><span class="pre">main(request,</span> <span class="pre">response)</span></code>.</p>
+<section id="returning-a-string-as-a-shorthand">
+<h4>Returning a string as a shorthand<a class="headerlink" href="#returning-a-string-as-a-shorthand" title="Link to this heading"></a></h4>
+<p>When all a handler needs to do is set the response body, it can return the body itself as a <code class="docutils literal notranslate"><span class="pre">str</span></code> or
+<code class="docutils literal notranslate"><span class="pre">bytes</span></code>. Cylinder assigns it to <code class="docutils literal notranslate"><span class="pre">response.data</span></code> for you. These two handlers are equivalent:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">response</span><span class="p">):</span>
+    <span class="n">response</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="s2">&quot;Hello World!&quot;</span>
+    <span class="k">return</span> <span class="n">response</span>
+</pre></div>
+</div>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="k">return</span> <span class="s2">&quot;Hello World!&quot;</span>
+</pre></div>
+</div>
+<p>The shorthand only sets the body. Anything already set on the response is kept, including the status,
+headers, cookies, and content type, so you can combine the two:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">response</span><span class="p">):</span>
+    <span class="n">response</span><span class="o">.</span><span class="n">content_type</span> <span class="o">=</span> <span class="s2">&quot;text/html; charset=utf-8&quot;</span>
+    <span class="k">return</span> <span class="s2">&quot;&lt;h1&gt;Hello World!&lt;/h1&gt;&quot;</span>
+</pre></div>
+</div>
+<p>This works in page handlers, hooks, and exception handlers. Keep in mind that a hook that returns a string
+replaces the body, which is rarely what a hook is for.</p>
+<p>Only <code class="docutils literal notranslate"><span class="pre">str</span></code> and <code class="docutils literal notranslate"><span class="pre">bytes</span></code> are accepted. Returning anything else, such as a <code class="docutils literal notranslate"><span class="pre">dict</span></code>, a number, or <code class="docutils literal notranslate"><span class="pre">None</span></code>, is an
+error, as described in
+<a class="reference internal" href="#handlers-must-return-the-same-response-object">Handlers must return the same response object</a>.</p>
 <p>Parameters are matched by name, and a decorator normally hides the names of the function it wraps. If you
 decorate <code class="docutils literal notranslate"><span class="pre">main()</span></code>, build the decorator with
 <a class="reference external" href="https://docs.python.org/3/library/functools.html#functools.wraps"><code class="docutils literal notranslate"><span class="pre">functools.wraps</span></code></a> so that Cylinder can
 still see them.</p>
+</section>
 </section>
 <section id="handler-parameters">
 <h3>Handler Parameters<a class="headerlink" href="#handler-parameters" title="Link to this heading"></a></h3>
@@ -1609,8 +1638,9 @@ by setting <code class="docutils literal notranslate"><span class="pre">shallow<
 <h4>Handlers must return the same response object<a class="headerlink" href="#handlers-must-return-the-same-response-object" title="Link to this heading"></a></h4>
 <p>Cylinder creates one <code class="docutils literal notranslate"><span class="pre">response</span></code> object for the request and passes that same object through hooks, page
 handlers, and exception handlers.</p>
-<p>Your code must modify that object and return it. It should not create and return a different response
-object.</p>
+<p>Your code must modify that object and return it, or return a <code class="docutils literal notranslate"><span class="pre">str</span></code> or <code class="docutils literal notranslate"><span class="pre">bytes</span></code> body for Cylinder to put on
+it, as described in <a class="reference internal" href="#returning-a-string-as-a-shorthand">Returning a string as a shorthand</a>. It should not
+create and return a different response object.</p>
 <p>For example, this is correct:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">response</span><span class="p">):</span>
     <span class="n">response</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="s2">&quot;Hello World!&quot;</span>
@@ -1625,9 +1655,11 @@ object.</p>
 </pre></div>
 </div>
 <p>If a handler returns a different response object, Cylinder raises:</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>ValueError: must return the same response passed in
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>ValueError: must return the response passed in, or a str or bytes to use as its body; got a different Response
 </pre></div>
 </div>
+<p>The same error is raised for any other return value, and names its type. Forgetting the <code class="docutils literal notranslate"><span class="pre">return</span></code> statement
+is the most common cause, which reports <code class="docutils literal notranslate"><span class="pre">got</span> <span class="pre">NoneType</span></code>.</p>
 <p>This rule keeps control flow simpler and makes it easier for hooks and handlers to cooperate on the same
 response.</p>
 </section>
@@ -1643,7 +1675,8 @@ response object</p></li>
 <ul class="simple">
 <li><p>inspect request metadata in <code class="docutils literal notranslate"><span class="pre">app_map()</span></code> and early hooks</p></li>
 <li><p>read the request body in the page handler</p></li>
-<li><p>modify the provided <code class="docutils literal notranslate"><span class="pre">response</span></code> object and return that same object</p></li>
+<li><p>modify the provided <code class="docutils literal notranslate"><span class="pre">response</span></code> object and return that same object, or return a <code class="docutils literal notranslate"><span class="pre">str</span></code> or <code class="docutils literal notranslate"><span class="pre">bytes</span></code> body
+for it</p></li>
 </ul>
 </section>
 </section>

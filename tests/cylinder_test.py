@@ -148,16 +148,18 @@ def test_txt_gz(foo_site_client):
     assert response.status_code == 200
 
 
-def test_early_hook_returns_string(foo_site_client):
+def test_early_hook_returns_int(foo_site_client):
     response = foo_site_client.delete("/early_delete")
     assert response.status_code == 500
-    assert b"return the same response passed in" in response.data
+    assert b"must return the response passed in" in response.data
+    assert b"got int" in response.data
 
 
-def test_late_hook_returns_string(foo_site_client):
+def test_late_hook_returns_dict(foo_site_client):
     response = foo_site_client.put("/faulty_late_hook")
     assert response.status_code == 500
-    assert b"return the same response passed in" in response.data
+    assert b"must return the response passed in" in response.data
+    assert b"got dict" in response.data
 
 
 def test_custom_raise(foo_site_client):
@@ -246,18 +248,19 @@ def test_not_implemented(foo_site_client):
     assert b"Not Implemented" in response.data
 
 
-def test_return_string(foo_site_client):
-    response = foo_site_client.get("/return_string")
+def test_return_other_response(foo_site_client):
+    response = foo_site_client.get("/return_other_response")
     assert response.headers["Late_hook"] == "good"
     assert response.status_code == 500
-    assert b"return the same response passed in" in response.data
+    assert b"must return the response passed in" in response.data
+    assert b"got a different Response" in response.data
 
 
-def test_error_returns_string(foo_site_client):
-    response = foo_site_client.get("/error_returns_string")
+def test_error_returns_other_response(foo_site_client):
+    response = foo_site_client.get("/error_returns_other_response")
     assert response.headers["Late_hook"] == "good"
     assert response.status_code == 500
-    assert b"return the same response passed in" in response.data
+    assert b"must return the response passed in" in response.data
 
 
 def test_no_method_bypass(foo_site_client):
@@ -677,3 +680,43 @@ def test_only_positional_parameters_are_injected(inject_site_client):
     response = inject_site_client.get("/variadic")
     assert response.status_code == 200
     assert response.data == b"() keyword-default {}"
+
+
+def test_returning_str_sets_the_body(return_site_client):
+    response = return_site_client.get("/")
+    assert response.status_code == 200
+    assert response.data == b"text body"
+    assert response.headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert response.headers["Content-Length"] == "9"
+
+
+def test_returning_bytes_sets_the_body(return_site_client):
+    response = return_site_client.get("/bytes")
+    assert response.status_code == 200
+    assert response.data == b"bytes body"
+
+
+def test_returning_str_keeps_what_was_set_on_the_response(return_site_client):
+    response = return_site_client.get("/html")
+    assert response.status_code == 201
+    assert response.data == b"<p>html body</p>"
+    assert response.headers["Content-Type"] == "text/html; charset=utf-8"
+
+
+def test_early_hook_returning_str_sets_the_body(return_site_client):
+    response = return_site_client.get("/hooked")
+    assert response.status_code == 200
+    assert response.data == b"from early hook"
+    assert response.headers["Early-Hook"] == "ran"
+
+
+def test_late_hook_returning_str_replaces_the_body(return_site_client):
+    response = return_site_client.get("/late")
+    assert response.status_code == 200
+    assert response.data == b"from late hook"
+
+
+def test_error_handler_returning_str_keeps_the_status(return_site_client):
+    response = return_site_client.get("/missing")
+    assert response.status_code == 404
+    assert response.data == b"custom not found"

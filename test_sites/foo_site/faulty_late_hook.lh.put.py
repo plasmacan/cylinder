@@ -1,2 +1,2 @@
 def main(request, response, init, g, logger):
-    return "string"
+    return {"not": "a response"}

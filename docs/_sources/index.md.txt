@@ -548,6 +548,38 @@ Hello Mozilla/5.0 (...)
 The order of the parameters does not matter. For example, `main(response, request)` works the same way as
 `main(request, response)`.
 
+#### Returning a string as a shorthand
+
+When all a handler needs to do is set the response body, it can return the body itself as a `str` or
+`bytes`. Cylinder assigns it to `response.data` for you. These two handlers are equivalent:
+
+```python
+def main(response):
+    response.data = "Hello World!"
+    return response
+```
+
+```python
+def main():
+    return "Hello World!"
+```
+
+The shorthand only sets the body. Anything already set on the response is kept, including the status,
+headers, cookies, and content type, so you can combine the two:
+
+```python
+def main(response):
+    response.content_type = "text/html; charset=utf-8"
+    return "<h1>Hello World!</h1>"
+```
+
+This works in page handlers, hooks, and exception handlers. Keep in mind that a hook that returns a string
+replaces the body, which is rarely what a hook is for.
+
+Only `str` and `bytes` are accepted. Returning anything else, such as a `dict`, a number, or `None`, is an
+error, as described in
+[Handlers must return the same response object](#handlers-must-return-the-same-response-object).
+
 Parameters are matched by name, and a decorator normally hides the names of the function it wraps. If you
 decorate `main()`, build the decorator with
 [`functools.wraps`](https://docs.python.org/3/library/functools.html#functools.wraps) so that Cylinder can
@@ -1711,8 +1743,9 @@ def main(request, response):
 Cylinder creates one `response` object for the request and passes that same object through hooks, page
 handlers, and exception handlers.
 
-Your code must modify that object and return it. It should not create and return a different response
-object.
+Your code must modify that object and return it, or return a `str` or `bytes` body for Cylinder to put on
+it, as described in [Returning a string as a shorthand](#returning-a-string-as-a-shorthand). It should not
+create and return a different response object.
 
 For example, this is correct:
 
@@ -1734,8 +1767,11 @@ def main(response):
 If a handler returns a different response object, Cylinder raises:
 
 ```text
-ValueError: must return the same response passed in
+ValueError: must return the response passed in, or a str or bytes to use as its body; got a different Response
 ```
+
+The same error is raised for any other return value, and names its type. Forgetting the `return` statement
+is the most common cause, which reports `got NoneType`.
 
 This rule keeps control flow simpler and makes it easier for hooks and handlers to cooperate on the same
 response.
@@ -1752,7 +1788,8 @@ The general pattern in Cylinder is:
 
 -   inspect request metadata in `app_map()` and early hooks
 -   read the request body in the page handler
--   modify the provided `response` object and return that same object
+-   modify the provided `response` object and return that same object, or return a `str` or `bytes` body
+    for it
 
 ### Thread safety
 
