@@ -8,6 +8,9 @@ on:
   push:
   pull_request:
     branches: [main]
+  # A merge made by auto-merge that was enabled with GITHUB_TOKEN does not raise a push event, so
+  # this allows the site to be published by running the workflow by hand on main.
+  workflow_dispatch:
 
 concurrency:
   group: ci-tests-${{github.ref}}-testing
@@ -91,14 +94,14 @@ jobs:
           python .ci-tools/quality_shield.py
 
       - name: upload site
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
   deploy_site_job:
     name: deploy site job
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: code_testing_job
     runs-on: ubuntu-latest
     permissions:
