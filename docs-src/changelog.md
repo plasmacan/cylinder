@@ -5,6 +5,13 @@ upgrade.
 
 ## Unreleased
 
+### Added since 0.2.3
+
+-   **Conditional and range requests for static files.** Static files are sent with `ETag`,
+    `Last-Modified`, and `Accept-Ranges` headers. A client that already has the file gets a `304`, and a
+    `Range` request gets a `206` with that part of the file. See
+    [Caching and partial downloads](routing.md#caching-and-partial-downloads).
+
 ### Changed since 0.2.3
 
 -   **Headers and cookies survive `abort()`.** When a request ends in `abort()`, a redirect, or an uncaught
@@ -19,6 +26,10 @@ upgrade.
     which made browsers decompress it and save a file whose contents did not match its name. A `.txt.gz`
     file is therefore downloaded as a gzip file where it used to be displayed as text. Static files no
     longer carry `Content-Encoding: identity` either.
+
+-   **Static files are sent with `Cache-Control: no-cache`,** so browsers check with the server before
+    reusing a cached copy. They used to be sent with no caching headers at all. A late hook can override
+    it.
 
 ### Fixed since 0.2.3
 
