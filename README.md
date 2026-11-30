@@ -12,8 +12,9 @@ Cylinder is built on [Werkzeug](https://werkzeug.palletsprojects.com) and adds o
 handled by the file whose path matches it. There is no route table to maintain and no decorators to hunt
 for. To find the code behind `/foo/bar`, open `foo/bar`.
 
-The whole framework is a [single file](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py)
-that you can read in one sitting.
+The whole framework is a single file with
+[less than 400 lines of code](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py), so you can
+read it in one sitting.
 
 ## Why Cylinder
 
