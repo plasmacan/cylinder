@@ -94,7 +94,8 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 ## Rules to follow
 
 1.  **Return the response you were given, or a `str` or `bytes`.** Never construct and return a new
-    `Response`. Never fall off the end of `main()` without returning.
+    `Response`. Never fall off the end of `main()` without returning. Use one style throughout a project:
+    match the handlers already there, and in a new project set fields on `response` and return it.
 2.  **Only ask for parameters that exist.** An unknown parameter name raises `TypeError`. Give optional
     parameters a default value.
 3.  **Check `remainder`.** A handler answers for every path beneath its own that has no closer file. A
@@ -145,6 +146,20 @@ set the content type once in `<api>.lh.default.py`.
 **Test.** `client = cylinder.get_app(app_map).test_client()`, then `client.get("/path")`. Run tests from
 the directory that contains the webapps directory.
 
+## Working in a large project
+
+-   **Find a URL's handler by building its path.** Do not search for it. `/store/account/orders/12` is
+    handled by the deepest of `store/account/orders/12.ex.get.py`, `store/account/orders.ex.get.py`, and so
+    on upward, that exists. Check with a directory listing.
+-   **Find what else runs for a URL by listing the directories above it.** Files with `.eh.` or `.lh.` in
+    the name are hooks, and files named for a status code are error handlers. The closest one applies.
+-   **Read only the handler and what its signature names.** Every dependency is a parameter. Extras come
+    from `app_map()` in `cylinder_main.py`.
+-   **Put logic in ordinary packages, and keep handlers thin.** A handler reads the request, calls the
+    application's code, and builds the response. Handlers cannot import each other.
+-   **Restart after editing an imported module.** Only handler, hook, and error handler files are reloaded
+    per request.
+
 ## Debugging
 
 | Symptom                                         | Likely cause                                                |
@@ -163,19 +178,24 @@ the directory that contains the webapps directory.
 
 Each reference is one page of the documentation as raw Markdown. Fetch only the one the task needs.
 
-| Fetch this                                                         | When you need                                   |
-| ------------------------------------------------------------------ | ----------------------------------------------- |
-| <https://plasmacan.github.io/cylinder/_sources/quickstart.md.txt>  | A first app, built step by step                 |
-| <https://plasmacan.github.io/cylinder/_sources/routing.md.txt>     | Matching rules, static files, `remainder`       |
-| <https://plasmacan.github.io/cylinder/_sources/handlers.md.txt>    | Parameters, return values, the enforced rules   |
-| <https://plasmacan.github.io/cylinder/_sources/hooks.md.txt>       | Early and late hooks, an authentication example |
-| <https://plasmacan.github.io/cylinder/_sources/errors.md.txt>      | `abort()`, error handlers, redirects            |
-| <https://plasmacan.github.io/cylinder/_sources/composition.md.txt> | Templates, databases, sessions, cleanup         |
-| <https://plasmacan.github.io/cylinder/_sources/json-apis.md.txt>   | A complete JSON API                             |
-| <https://plasmacan.github.io/cylinder/_sources/testing.md.txt>     | The test client and pytest                      |
-| <https://plasmacan.github.io/cylinder/_sources/operations.md.txt>  | Logging, streaming, threads, deployment         |
-| <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>   | Every filename, parameter, and option in tables |
-| <https://plasmacan.github.io/cylinder/_sources/security.md.txt>    | A pre-deployment checklist                      |
-| <https://plasmacan.github.io/cylinder/_sources/changelog.md.txt>   | What changed between versions                   |
+-   A first app, built step by step: <https://plasmacan.github.io/cylinder/_sources/quickstart.md.txt>
+-   Matching rules, static files, `remainder`:
+    <https://plasmacan.github.io/cylinder/_sources/routing.md.txt>
+-   Parameters, return values, the enforced rules:
+    <https://plasmacan.github.io/cylinder/_sources/handlers.md.txt>
+-   Early and late hooks, an authentication example:
+    <https://plasmacan.github.io/cylinder/_sources/hooks.md.txt>
+-   `abort()`, error handlers, redirects: <https://plasmacan.github.io/cylinder/_sources/errors.md.txt>
+-   Templates, databases, sessions, cleanup:
+    <https://plasmacan.github.io/cylinder/_sources/composition.md.txt>
+-   A complete JSON API: <https://plasmacan.github.io/cylinder/_sources/json-apis.md.txt>
+-   Laying out a large project: <https://plasmacan.github.io/cylinder/_sources/large-applications.md.txt>
+-   The test client and pytest: <https://plasmacan.github.io/cylinder/_sources/testing.md.txt>
+-   Logging, streaming, threads, deployment:
+    <https://plasmacan.github.io/cylinder/_sources/operations.md.txt>
+-   Every filename, parameter, and option in tables:
+    <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>
+-   A pre-deployment checklist: <https://plasmacan.github.io/cylinder/_sources/security.md.txt>
+-   What changed between versions: <https://plasmacan.github.io/cylinder/_sources/changelog.md.txt>
 
-Links inside those pages such as `routing.md#static-files` refer to the other pages in this table.
+Links inside those pages such as `routing.md#static-files` refer to the other pages in this list.

@@ -38,6 +38,8 @@ upgrade.
 -   The documentation is reorganized into separate pages, with new pages for JSON APIs, security, and a
     reference.
 -   A [skill file for AI coding assistants](ai-assistants.md) is published with the documentation.
+-   A new page covers [large applications](large-applications.md): why the model scales, how to lay out a
+    big project, and the limits.
 
 ## 0.2.3
 

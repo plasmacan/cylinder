@@ -48,10 +48,35 @@ you may not want. Cylinder sits between them.
 -   **Nothing to outgrow.** Templates, databases, and sessions come from the libraries you already use, and
     you pass them to your handlers explicitly. Cylinder does not wrap them.
 
+## It grows by adding files
+
+"Small" describes the framework, not what you can build with it. The model is the one PHP made familiar,
+where a URL maps to a file, and very large applications have been built that way. Cylinder keeps the model
+and passes every dependency in explicitly, where PHP reached for globals.
+
+What makes a large codebase hard is needing to understand all of it to change any of it. Cylinder keeps
+each page a separate, small problem:
+
+-   **You can work out where any page's code is.** The handler for `/store/orders` is
+    `store/orders.ex.get.py`, in a project with ten pages or ten thousand. There are no decorators or URL
+    configuration to trace.
+-   **A change touches one small file.** A handler is one function, and its signature lists everything it
+    uses. Reviewing a change to a page means reading that page.
+-   **Nothing central grows.** Adding a page is adding a file. There is no route table or registration
+    module that every feature edits and every merge collides in.
+-   **Routing cost does not grow with the site.** Matching a request depends on how deep the URL is, not on
+    how many pages exist.
+
+[Large applications](large-applications.md) shows how to lay out a big project and where the limits are.
+
+These properties help people, and they help AI coding assistants even more, because an assistant works with
+limited context. See [AI assistants](ai-assistants.md).
+
 ## When Cylinder is a good fit
 
-Cylinder suits server-rendered sites, internal tools, and JSON APIs where you want the code to be easy to
-navigate and easy to reason about. One process can serve several sites, each in its own directory.
+Cylinder suits anything that answers HTTP requests with pages or data: server-rendered sites, internal
+tools, JSON APIs, and large applications made of all three. One process can serve several sites, each in
+its own directory.
 
 It is a WSGI framework, so it does not do async request handling or WebSockets. If you need those, or you
 want an ORM, an admin interface, and form handling built in, a different framework will serve you better.
@@ -129,7 +154,7 @@ How to give your handlers the things they need. See [Composing an application](c
 including serving different sites for different hostnames.
 
 There is also a page on [building a JSON API](json-apis.md), which puts routing, hooks, and error handlers
-together.
+together, and one on [large applications](large-applications.md).
 
 ### Operations and development
 
