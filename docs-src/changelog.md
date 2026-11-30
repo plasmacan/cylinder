@@ -30,6 +30,11 @@ upgrade.
 
 ### Fixed since 0.2.3
 
+-   **Exceptions no longer escape to the WSGI server.** Three cases used to: a late hook that raised after
+    an `abort()` or a redirect, an error handler that called `abort()` with a status other than `500`, and
+    an exception in `app_map()`. Cylinder now answers all of them itself and logs the cause. As a result,
+    `abort()` can be used in an error handler and in `app_map()`, and cleanup registered in `app_map()`
+    runs even if it raises afterwards. See [Cylinder always answers](errors.md#cylinder-always-answers).
 -   **Drive letters in a URL on Windows.** A path segment such as `D:foo` caused a `500`, and a segment
     such as `C:foo` was treated as `foo`. Both are now ordinary segments on every operating system.
 

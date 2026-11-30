@@ -208,8 +208,7 @@ def app_map(request, response):
     [streaming response](operations.md#streaming) can keep using the resource while it generates output.
 -   It runs however the request ends: a normal response, `abort()`, a redirect, or an uncaught exception.
 -   You can register more than one function. They run in the order they were registered.
--   If `app_map()` itself raises an exception, nothing registered there will run. Open resources as the
-    last step of `app_map()`, or open them in an early hook.
+-   That includes a failure in `app_map()` itself: a function it registered before raising still runs.
 
 ## Sessions
 

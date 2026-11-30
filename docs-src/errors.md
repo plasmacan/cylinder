@@ -50,6 +50,7 @@ kept:
 | The body, and the status code                                 | Replaced by the error's   |
 | `Content-Type`, `Content-Length`, and similar body headers    | Replaced by the error's   |
 | A header the error sets itself, such as `Location` or `Allow` | The error's value is used |
+| A `Location` header                                           | Dropped                   |
 
 The same applies to redirects and to uncaught exceptions. So a security header set in an early hook is
 still present on a `404`, and a session cookie set before a redirect to a login page still reaches the
@@ -148,12 +149,31 @@ tells a stranger how your code is laid out.
 Because uncaught exceptions already mean `500`, you generally should not call `abort(500)` yourself. For a
 failure you expect, use the most specific status that fits, such as `503`.
 
-Two cases are worth knowing:
+### Cylinder always answers
 
--   **An exception inside an error handler** becomes a `500` and is passed to the `500` handler.
--   **An exception inside `app_map()`** is not routed to any error handler or hook. `app_map()` runs before
-    Cylinder knows which webapp the request belongs to, so there is nowhere to look for one. The exception
-    propagates to your WSGI server, which will typically log it and return its own plain `500` response.
+Whatever goes wrong while handling a request, Cylinder returns a response and logs the cause. An exception
+never reaches your WSGI server. These are the cases beyond a failing page handler:
+
+| What fails                           | What the client gets                                      |
+| ------------------------------------ | --------------------------------------------------------- |
+| An error handler raises an exception | A `500`, built by the `500` handler if there is one       |
+| The `500` handler itself raises      | A plain `500`. The traceback is logged                    |
+| A late hook raises                   | A `500`, as above. The late hook is not run a second time |
+| `app_map()` raises an exception      | A plain `500`. The traceback is logged                    |
+
+`app_map()` runs before Cylinder knows which webapp the request belongs to, so no error handler file or
+hook can run for a failure there.
+
+### Aborting from an error handler or from `app_map()`
+
+`abort()` works everywhere a handler runs.
+
+-   **In an error handler.** A `401` handler can send the visitor to a login page with
+    `abort(302, "/login")`, and any handler can turn one status into another. Whatever an error handler
+    aborts with is final: Cylinder sends Werkzeug's response for it and does not run another error handler.
+    That keeps two error handlers from passing a request back and forth.
+-   **In `app_map()`.** It can refuse or redirect a request before any webapp is chosen, for example
+    `abort(503)` during maintenance.
 
 ## Redirects
 

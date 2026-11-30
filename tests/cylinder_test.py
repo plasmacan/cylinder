@@ -667,13 +667,16 @@ def test_e_is_none_when_no_exception_was_raised(inject_site_client):
     assert response.data == b"None"
 
 
-def test_unknown_parameter_in_app_map_is_an_error():
+def test_unknown_parameter_in_app_map_is_an_error(caplog):
     def app_map_func(request, remainder):
         return "test_sites", "inject_site"
 
-    client = cylinder.get_app(app_map_func, logging.DEBUG).test_client()
-    with pytest.raises(TypeError, match=r"app_map_func\(\) .* asks for the parameter 'remainder'"):
-        client.get("/")
+    app = cylinder.get_app(app_map_func, logging.DEBUG, log_handler=caplog.handler)
+    app.wait_for_logs = True
+    response = app.test_client().get("/")
+    assert response.status_code == 500
+    assert "app_map_func() in" in caplog.text
+    assert "asks for the parameter 'remainder'" in caplog.text
 
 
 def test_only_positional_parameters_are_injected(inject_site_client):
@@ -876,3 +879,71 @@ def test_static_file_range_past_the_end_is_refused(static_site_client):
     response = static_site_client.get(STATIC_FILE, headers={"Range": "bytes=100-200"})
     assert response.status_code == 416
     assert response.headers["Content-Range"] == f"bytes */{len(STATIC_FILE_BODY)}"
+
+
+def _escape_site_app(caplog, app_map_func=None):
+    def default_app_map(request):
+        return "test_sites", "escape_site"
+
+    app = cylinder.get_app(app_map_func or default_app_map, logging.DEBUG, log_handler=caplog.handler)
+    app.wait_for_logs = True
+    return app
+
+
+def test_late_hook_failing_after_abort_is_contained(caplog):
+    response = _escape_site_app(caplog).test_client().get("/late_after_abort")
+    assert response.status_code == 500
+    assert "division by zero" in caplog.text
+
+
+def test_late_hook_failing_after_redirect_is_contained(caplog):
+    response = _escape_site_app(caplog).test_client().get("/late_after_redirect")
+    assert response.status_code == 500
+    assert "Location" not in response.headers
+
+
+def test_error_handler_can_abort_with_another_status(caplog):
+    response = _escape_site_app(caplog).test_client().get("/handler_aborts")
+    assert response.status_code == 404
+    # the abort is final: a second error handler does not run, so two handlers can never loop
+    assert "Site-404-Handler" not in response.headers
+
+
+def test_error_handler_can_redirect(caplog):
+    response = _escape_site_app(caplog).test_client().get("/handler_redirects")
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/login"
+
+
+def test_broken_500_handler_is_contained(caplog):
+    response = _escape_site_app(caplog).test_client().get("/broken_500")
+    assert response.status_code == 500
+    assert "the 500 handler is broken" in caplog.text
+
+
+def test_exception_in_app_map_is_contained_and_logged(caplog):
+    def app_map_func(request):
+        raise RuntimeError("database is down")
+
+    response = _escape_site_app(caplog, app_map_func).test_client().get("/")
+    assert response.status_code == 500
+    assert b"database is down" not in response.data
+    assert "database is down" in caplog.text
+    assert "request completed" in caplog.text
+
+
+def test_app_map_can_abort(caplog):
+    def app_map_func(request, abort):
+        abort(403)
+
+    response = _escape_site_app(caplog, app_map_func).test_client().get("/")
+    assert response.status_code == 403
+
+
+def test_app_map_can_redirect(caplog):
+    def app_map_func(request, abort):
+        abort(302, "/maintenance")
+
+    response = _escape_site_app(caplog, app_map_func).test_client().get("/")
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/maintenance"
