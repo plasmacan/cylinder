@@ -93,3 +93,16 @@ def head_site_client():
         return "test_sites", "head_site"
 
     return cylinder.get_app(app_map_func, logging.DEBUG).test_client()
+
+
+@pytest.fixture()
+def close_site(caplog):
+    """A client whose app_map registers a call_on_close callback, plus the list that callback appends to."""
+    closed = []
+
+    def app_map_func(request, response):
+        response.call_on_close(lambda: closed.append(request.path))
+        return "test_sites", "close_site"
+
+    app = cylinder.get_app(app_map_func, logging.DEBUG, log_handler=caplog.handler)
+    return SimpleNamespace(client=app.test_client(), closed=closed)

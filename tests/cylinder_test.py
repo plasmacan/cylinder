@@ -565,3 +565,40 @@ def test_head_static_file(head_site_client):
     assert head_response.headers["Content-Type"] == get_response.headers["Content-Type"]
     assert head_response.headers["Content-Length"] == get_response.headers["Content-Length"]
     assert head_response.headers["Late-Hook"] == "get"
+
+
+def _get_and_close(close_site, path):
+    response = close_site.client.get(path)
+    assert close_site.closed == []  # the callback must wait for the WSGI server to close the response
+    response.close()
+    return response
+
+
+def test_call_on_close_runs_after_normal_response(close_site):
+    assert _get_and_close(close_site, "/").status_code == 200
+    assert close_site.closed == ["/"]
+
+
+def test_call_on_close_runs_after_abort(close_site):
+    assert _get_and_close(close_site, "/missing").status_code == 404
+    assert close_site.closed == ["/missing"]
+
+
+def test_call_on_close_runs_after_redirect(close_site):
+    assert _get_and_close(close_site, "/redirect").status_code == 302
+    assert close_site.closed == ["/redirect"]
+
+
+def test_call_on_close_runs_after_uncaught_exception(close_site):
+    assert _get_and_close(close_site, "/exception").status_code == 500
+    assert close_site.closed == ["/exception"]
+
+
+def test_call_on_close_runs_after_exception_in_error_handler(close_site):
+    assert _get_and_close(close_site, "/teapot").status_code == 500
+    assert close_site.closed == ["/teapot"]
+
+
+def test_call_on_close_runs_once_when_aborting_with_the_response_itself(close_site):
+    assert _get_and_close(close_site, "/abort_response").status_code == 409
+    assert close_site.closed == ["/abort_response"]

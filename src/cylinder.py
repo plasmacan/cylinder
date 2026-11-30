@@ -142,7 +142,8 @@ def get_app(
         except HTTPRedirect as e:
             global_proxy.param_dict.update({"e": e})
             logger.debug("abort redirect %s raised.", e.code)
-            response = werkzeug.wrappers.Response("", e.code, {"Location": e.description})
+            redirect = werkzeug.wrappers.Response("", e.code, {"Location": e.description})
+            response = replace_response(response, redirect)
 
             if module and module is late_hook:
                 return response(environ, start_response)
@@ -162,7 +163,7 @@ def get_app(
             werkzeug.exceptions.InternalServerError,
         ) as ex:
             global_proxy.param_dict.update({"e": ex})
-            response = ex.get_response()
+            response = replace_response(response, ex.get_response())
             ex_code = response.status_code
             logger.debug("abort code %s raised.", ex_code)
             custom_handler = get_http_error_handler(ex_code)
@@ -186,7 +187,7 @@ def get_app(
                         logger.error("".join(traceback.format_exception(e)))
                     response = process_module(
                         custom_handler,
-                        e.get_response(),
+                        replace_response(response, e.get_response()),
                         global_proxy.param_dict,
                         logger,
                     )
@@ -275,6 +276,14 @@ def process_module(module, response, params, logger, shallow_request=False):
     ms = round((time.time() - start_time) * 1000)
     logger.debug("%s completed in %s ms", module.__name__, ms)
     return response
+
+
+def replace_response(old_response, new_response):
+    """Return new_response, set to run old_response's call_on_close() callbacks when it is closed."""
+    # abort(response) raises an exception whose response is the one already in use
+    if new_response is not old_response:
+        new_response.call_on_close(old_response.close)
+    return new_response
 
 
 def validate_response(response_in, response_out):

@@ -1193,6 +1193,36 @@ def main(response, SessionLocal):
 The important idea is that shared database objects are initialized once, then passed into handlers
 explicitly just like any other application dependency.
 
+### Cleaning up after a request
+
+Some resources need to be released when a request is over: a file, a database connection, a lock. Use
+Werkzeug's
+[`response.call_on_close()`](https://werkzeug.palletsprojects.com/en/stable/wrappers/#werkzeug.wrappers.Response.call_on_close)
+to register a function that runs once the response has been sent.
+
+Because `app_map()`, hooks, and page handlers all receive `response`, any of them can register cleanup. For
+example, to open a resource for every request and make sure it is closed afterwards:
+
+```python
+def app_map(request, response):
+    connection = open_connection()
+    response.call_on_close(connection.close)
+    return "my_webapps", "webapp1", {"connection": connection}
+```
+
+A few details are worth knowing:
+
+-   The function runs after the response body has been sent, so a
+    [streaming response](#streaming-response-bodies) can keep using the resource while it is generating
+    output.
+-   It runs however the request ends: a normal response, `abort()`, a redirect, or an uncaught exception.
+-   You can register more than one function. They run in the order they were registered.
+-   If `app_map()` itself raises an exception, the request never reaches Cylinder's error handling, and
+    nothing registered there will run. Open resources as the last step of `app_map()`, or open them in an
+    early hook instead.
+-   The function is called when the WSGI server closes the response. With the [test client](#testing), that
+    happens when you call `response.close()`.
+
 ### Sessions
 
 Cylinder does not implement sessions for you.
@@ -1220,24 +1250,26 @@ def main():
     waitress.serve(app, host="127.0.0.1", port=80)
 
 def app_map(request, response):
-    session_id = request.cookies.get("session_id") or secrets.token_urlsafe(32)
-    response.set_cookie("session_id", session_id, httponly=True) # should also set `secure=True` in production
-    session = SessionDict(session_id)
+    session = SessionDict(request.cookies.get("session_id"))
+    response.call_on_close(session.conn.close)
+    # should also set `secure=True` in production
+    response.set_cookie("session_id", session.uid, httponly=True)
     return "my_webapps", "webapp1", {
         "session": session,
-        "session_id": session_id,
+        "session_id": session.uid,
     }
 
 class SessionDict(UserDict):
     def __init__(self, uid):
-        self.uid = uid
         self.conn = sqlite3.connect("sessions.sqlite")
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS store (uid TEXT PRIMARY KEY, data TEXT)"
         )
         row = self.conn.execute(
-            "SELECT data FROM store WHERE uid=?", (self.uid,)
+            "SELECT data FROM store WHERE uid=?", (uid,)
         ).fetchone()
+        # only keep an ID that this server stored; never adopt one the client made up
+        self.uid = uid if row else secrets.token_urlsafe(32)
         super().__init__(json.loads(row[0]) if row else {})
 
     def _save(self):
@@ -1271,10 +1303,20 @@ def main(response, request, session, session_id):
 
 In this example, session data is stored in SQLite and linked to the client through a `session_id` cookie.
 
+A few details are worth knowing:
+
+-   The database connection is closed with `response.call_on_close()`, as described in
+    [Cleaning up after a request](#cleaning-up-after-a-request).
+-   A `session_id` cookie is only honored if that ID is already in the store. Anything else is replaced
+    with a freshly generated ID, so a client cannot choose its own session ID. This prevents session
+    fixation, where an attacker plants a known ID in a victim's browser.
+-   The session is saved when you assign or delete a top-level key. Changing a nested value in place, such
+    as `session["cart"].append(item)`, is not saved; assign the key again afterwards.
+
 If the application later needs to scale beyond a single server, the same pattern can be reused with shared
 storage such as PostgreSQL, Redis, or another external system.
 
-You could also, for example, attach session state to [g]{#the-g-object} from an early hook instead of
+You could also, for example, attach session state to [`g`](#the-g-object) from an early hook instead of
 passing it directly from `app_map()`. That can be useful if different parts of the site need different
 cookie or authentication behavior, such as a browser-facing site and a separate `/api` subtree.
 
