@@ -6,21 +6,136 @@
 [![code quality](https://img.shields.io/endpoint?url=https://plasmacan.github.io/cylinder/shields/quality_shield.json)](https://plasmacan.github.io/cylinder/reports/ruff-report.txt)
 [![PyPI version](https://badge.fury.io/py/cylinder.svg)](https://badge.fury.io/py/cylinder)
 
-Cylinder is a small, opinionated WSGI web framework built on top of
-[werkzeug](https://werkzeug.palletsprojects.com).
+**A small WSGI web framework where the filesystem is the routing table.**
 
-It is designed for developers who want web applications to stay simple, readable, and predictable. By
-keeping routing visible in the filesystem and avoiding unnecessary abstractions, Cylinder makes
-applications easier to reason about and easier to troubleshoot.
+Cylinder is built on [Werkzeug](https://werkzeug.palletsprojects.com) and adds one opinion: a URL is
+handled by the file whose path matches it. There is no route table to maintain and no decorators to hunt
+for. To find the code behind `/foo/bar`, open `foo/bar`.
 
-Key features include:
+The whole framework is a [single file](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py)
+that you can read in one sitting.
 
--   File-based routing that reflects the URL structure on disk
--   Minimal configuration and explicit application wiring
--   Support for hooks, custom error handlers, and method-based routing via filenames
+## Why Cylinder
 
-Cylinder aims to provide just enough structure to guide development without hiding how the application
-works.
+-   **Your project tree is your site map.** Anyone can see which URLs exist, and where their code lives, by
+    looking at the directory listing.
+-   **No magic.** Handlers are plain functions that receive Werkzeug's own `request` and `response`
+    objects. There is no application context, no global state, and nothing to subclass.
+-   **No restart while you work.** Handler files are loaded when a request arrives, so an edit takes effect
+    on the next request.
+-   **Structure without a full stack.** Cylinder gives a team one obvious place for each page, hook, and
+    error handler, and leaves templates, databases, and sessions to the libraries you already use.
 
-For additional information please review the full documentation at
-[plasmacan.github.io/cylinder](https://plasmacan.github.io/cylinder/)
+## Install
+
+```bash
+pip install cylinder waitress
+```
+
+Cylinder works with any WSGI server. The examples use [Waitress](https://pypi.org/project/waitress/).
+
+## A complete app in two files
+
+```text
+my_project
+    |-- cylinder_main.py
+    |-- /my_webapps
+        |-- webapp1.ex.get.py
+```
+
+`cylinder_main.py` creates the app and says which webapp handles each request:
+
+```python
+import cylinder
+import waitress
+
+def app_map(request):
+    # return the directory that holds your webapps, and the webapp to use
+    return "my_webapps", "webapp1"
+
+app = cylinder.get_app(app_map)
+waitress.serve(app, host="127.0.0.1", port=8080)
+```
+
+`webapp1.ex.get.py` handles `GET /`:
+
+```python
+def main(response):
+    response.data = "Hello World!"
+    return response
+```
+
+Run `python cylinder_main.py` and open <http://127.0.0.1:8080>.
+
+## How a URL finds its file
+
+Each filename says what the file is for and which HTTP method it answers. Cylinder picks the most specific
+file that matches the request.
+
+| File                                       | What it does                                         |
+| ------------------------------------------ | ---------------------------------------------------- |
+| `my_webapps/webapp1.ex.get.py`             | Handles `GET /`, and any path without a closer match |
+| `my_webapps/webapp1/foo/bar.ex.get.py`     | Handles `GET /foo/bar`                               |
+| `my_webapps/webapp1/foo/bar.ex.post.py`    | Handles `POST /foo/bar`                              |
+| `my_webapps/webapp1/foo/bar.ex.default.py` | Handles every other method for `/foo/bar`            |
+| `my_webapps/webapp1/foo.eh.get.py`         | Early hook: runs before `GET` handlers under `/foo`  |
+| `my_webapps/webapp1/foo.lh.get.py`         | Late hook: runs after `GET` handlers under `/foo`    |
+| `my_webapps/webapp1.404.py`                | Builds the response for any `404` on the site        |
+| `my_webapps/webapp1/logo.png`              | Served as a static file at `/logo.png`               |
+
+Notice that there are no `index` files. A handler is named after the last part of the path it serves, so
+the tabs in your editor read `payments.ex.get.py` and `users.ex.post.py`, not six copies of `index.py`.
+
+## What a handler can ask for
+
+A handler is a function named `main()`. It names the things it needs as parameters, in any order, and
+Cylinder passes them in:
+
+```python
+def main(request, response, logger, abort):
+    if "token" not in request.args:
+        abort(401)
+    logger.info("token accepted")
+    response.data = "Welcome back"
+    return response
+```
+
+| Parameter  | What it is                                                         |
+| ---------- | ------------------------------------------------------------------ |
+| `request`  | The Werkzeug `Request` for this request                            |
+| `response` | The Werkzeug `Response` to fill in and return                      |
+| `logger`   | A logger that tags every record with the request ID                |
+| `abort`    | Stops the request with an HTTP error or a redirect                 |
+| your own   | Anything you return from `app_map()`, such as a database or config |
+
+Sharing something with every handler takes one line in `app_map()`:
+
+```python
+def app_map(request):
+    return "my_webapps", "webapp1", {"config": config, "render_template": render_template}
+```
+
+## More in the documentation
+
+The [full documentation](https://plasmacan.github.io/cylinder/) covers each of these with examples:
+
+-   **Routing:** method files, static files, and paths with dynamic parts such as `/users/123`
+-   **Hooks:** shared logic that runs before or after every handler in a directory
+-   **Error handling:** `abort()`, redirects, and custom error pages for part or all of a site
+-   **Composition:** Jinja2 templates, SQLAlchemy, sessions, and configuration
+-   **Operations:** testing with the built-in test client, logging, streaming, and thread safety
+
+## Contributing
+
+Bug reports and pull requests are welcome. The
+[contributing guide](https://plasmacan.github.io/cylinder/general/contributing/) explains how to set up the
+tools and what CI checks.
+
+## License
+
+Cylinder is released under the
+[Apache License 2.0](https://github.com/plasmacan/cylinder/blob/main/LICENSE).
+
+It is supported by [The Plasma Foundation Inc.](https://www.guidestar.org/profile/88-3345768), a 501(c)(3)
+nonprofit founded by [Tier2 Technologies](http://tier2.tech/) to support software that benefits the world
+at large.
