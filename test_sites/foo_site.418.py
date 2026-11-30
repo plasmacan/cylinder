@@ -1,3 +1,3 @@
-def main(request, e, init, g, log):
-    response = e.get_response()
-    return str(response.data.decode("utf-8"))
+def main(request, e, init, g, logger):
+    # a new response object, not the one that was passed in
+    return e.get_response()

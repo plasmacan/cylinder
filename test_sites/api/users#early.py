@@ -1,4 +1,4 @@
-def main(flask, request, response, init, g, log):
+def main(flask, request, response, init, g, logger):
     # flask.abort(401)
 
     if request.path != "/" and request.url.endswith("/"):

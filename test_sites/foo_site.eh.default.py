@@ -1,7 +1,7 @@
 import json
 
 
-def main(request, response, init, g, log, abort):
+def main(request, response, init, g, logger, abort):
     # an early hook can be used to handle things like removing trailing slashes
     if request.base_url.endswith("/") and request.path != "/":
         new_base_url = request.base_url.rstrip("/")

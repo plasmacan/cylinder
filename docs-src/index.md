@@ -86,6 +86,9 @@ if __name__ == "__main__":
     main()
 ```
 
+`site_dir` can be an absolute path or a path relative to the working directory. Cylinder resolves it on
+each request, so it may contain `..` or point through a symbolic link.
+
 The file `webapp1.ex.get.py` handles `GET /`:
 
 ```python
@@ -150,7 +153,7 @@ different routes.
 Cylinder avoids that by naming each handler after the final path segment it handles. That keeps route
 structure visible in the filesystem while also making files easier to recognize in an editor.
 
-For example, if you are working on `/api/v2/reports/company/payments`, the relevant handlers might look
+For example, if you are working on `/API/v2/reports/company/payments`, the relevant handlers might look
 like this:
 
 ```text
@@ -169,7 +172,7 @@ like this:
 ```
 
 In this example, only `GET` handlers are shown. If you also wanted to support
-`PUT /api/v2/reports/company/payments`, you could add `payments.ex.put.py` in the same directory, or use
+`PUT /API/v2/reports/company/payments`, you could add `payments.ex.put.py` in the same directory, or use
 `payments.ex.default.py` if you want one file to handle multiple methods.
 
 The important thing to notice is that there is no `index.ex.get.py`, because there does not need to be.
@@ -209,23 +212,46 @@ For example:
             |-- /foo
                 |-- bar.ex.get.py      <== handles: GET /foo/bar
                 |-- bar.ex.post.py     <== handles: POST /foo/bar
-                |-- bar.ex.default.py  <== handles: PUT, DELETE, HEAD /foo/bar
+                |-- bar.ex.default.py  <== handles: PUT, DELETE /foo/bar
 ```
 
 Meanwhile, `webapp1.ex.get.py` continues to handle `GET` requests everywhere else that does not have a more
 specific match.
 
+#### HEAD requests
+
+You do not need to write anything to support `HEAD`. A `HEAD` request is answered by the same files as a
+`GET` request to that URL: the `.get` page handler (or the static file), along with the `.get` hooks.
+Werkzeug then sends the status and headers and drops the body, so the response carries the same
+`Content-Length` and other headers the `GET` would have.
+
+In the layout above, `HEAD /foo/bar` runs `bar.ex.get.py`.
+
+If you want `HEAD` to behave differently, for example to skip expensive work that only matters for the
+body, add a `.head` file. `bar.ex.head.py` takes over `HEAD /foo/bar` from `bar.ex.get.py`. Hooks work the
+same way: `bar.eh.head.py` and `bar.lh.head.py` are preferred over their `.get` counterparts for `HEAD`
+requests.
+
+Your handler still sees the real method, so `request.method` is `"HEAD"` even when a `.get` file is
+running.
+
+#### Returning 404 for unimplemented pages
+
 To behave like a typical web app and return 404 responses for any unimplemented pages, you could edit
 `webapp1.ex.get.py` like so:
 
 ```python
-def main(request, response, abort):
-    if request.path != "/": abort(404)
+def main(response, remainder, abort):
+    if remainder:
+        abort(404)
     response.data = "Hello World!"
     return response
 ```
 
-More details about the abort() function are documented in the [abort()](#abort) section below.
+`remainder` is the list of URL path segments that come after the part this file matched, so it is empty
+only for a request to `/` itself. It is covered in
+[Accessing the remaining path](#accessing-the-remaining-path). More details about the abort() function are
+documented in the [abort()](#abort) section below.
 
 ### How requests are matched
 
@@ -235,10 +261,11 @@ In practice, the matching rules are:
 
 1.  More specific paths win over less specific paths.
 2.  For the same path, an exact method match wins over `.default`.
-3.  Static files are served only on an exact path match.
-4.  Early hooks run before the selected page or static-file response.
-5.  Late hooks run after the selected page or static-file response.
-6.  If the request raises an HTTP exception or an uncaught exception, the matching error handler for that
+3.  For a `HEAD` request at the same path, `.head` wins over `.get`, which wins over `.default`.
+4.  Static files are served only on an exact path match, for `GET` and `HEAD` requests.
+5.  Early hooks run before the selected page or static-file response.
+6.  Late hooks run after the selected page or static-file response.
+7.  If the request raises an HTTP exception or an uncaught exception, the matching error handler for that
     status code is used.
 
 A few examples make this easier to see.
@@ -267,6 +294,7 @@ The following requests would match like this:
 -   `GET /foo/bar` → `bar.ex.get.py`
 -   `POST /foo/bar` → `bar.ex.post.py`
 -   `PUT /foo/bar` → `foo.ex.default.py`
+-   `HEAD /foo/bar` → `bar.ex.get.py`, with the body dropped
 -   `GET /foo/bar.txt` → the static file `bar.txt`
 -   `GET /anything-else` → `webapp1.ex.get.py`
 
@@ -290,6 +318,15 @@ If there were no `bar.400.py`, then `webapp1.400.py` would handle that error ins
 
 The main idea is simple: Cylinder prefers the most specific file available for the request, and then
 applies hooks and error handlers around that choice.
+
+Two more details are worth knowing:
+
+-   Matching is case-sensitive on every operating system, including Windows. A directory named `API`
+    matches `/API/...` and does not match `/api/...`.
+-   If no page handler matches at all, the response is `501 Not Implemented`, not `404`. This only happens
+    when there is no handler for the request's method anywhere between the URL and the site root, because a
+    handler at the root catches everything beneath it. To return `404` for unknown URLs, have your handlers
+    [check `remainder`](#accessing-the-remaining-path).
 
 ### Static files
 
@@ -319,8 +356,21 @@ Cylinder sets the `Content-Type` header based on the file extension using Python
 [`mimetypes`](https://docs.python.org/3/library/mimetypes.html). In the example above, the responses would
 use `application/json` and `text/css` respectively.
 
-Static files are served only when the URL path matches the file path exactly. Python source files are never
-served.
+Static files are served only when the URL path matches the file path exactly.
+
+Because your handlers live in the same tree, Cylinder refuses to serve files that are likely to expose
+source code or configuration:
+
+-   any path with a segment that starts with a dot, such as `/.env` or `/.git/config`
+-   any file whose name contains `.py`, in any letter case. That covers `.py`, `.pyc`, and `.pyz` files, as
+    well as leftover copies of source such as `handler.py~`, `handler.py.bak`, and `handler.py.orig`
+
+A refused file is treated as if it were not there, so the request falls through to the normal handler
+matching. Any other file in the tree is served, so keep data files such as databases outside your webapp
+directory.
+
+A `HEAD` request for a static file returns the same headers as the `GET`, including `Content-Type` and
+`Content-Length`, without reading the file.
 
 Static file responses still pass through the normal hook system, so early hooks and late hooks can inspect
 or modify the response just as they can for page handlers.
@@ -338,8 +388,8 @@ For example, in a REST API you might expect:
 -   `DELETE /API/v1/users/<id>` to delete a specific user
 
 Cylinder does not use named dynamic route declarations. Instead, it matches each request to the most
-specific handler on disk, and any remaining path information stays available on the request object for your
-application code to interpret.
+specific handler on disk, and passes any remaining path segments to your handler in the `remainder`
+parameter for your application code to interpret.
 
 A layout for the example above might look like this:
 
@@ -366,19 +416,20 @@ In this layout:
 -   `DELETE /API/v1/users/<id>` is handled by `users.ex.delete.py`
 
 The important point is that Cylinder routes the request to the most specific matching handler file. It does
-not matter that `/users/<id>` contains dynamic path data after `/users`; that remaining path can be
-interpreted by your handler code using the request object.
+not matter that `/users/<id>` contains dynamic path data after `/users`; that remaining path is handed to
+your handler as `remainder`.
 
-For example, a `HEAD` request to `/API/v1/users` would be handled by `v1.ex.default.py`, because there is
-no more specific `HEAD` handler for that route. A `GET` request to `/API/v1/users` would still be handled
-by `users.ex.get.py`.
+For example, a `PATCH` request to `/API/v1/users` would be handled by `v1.ex.default.py`, because there is
+no more specific `PATCH` handler for that route. A `GET` request to `/API/v1/users` would still be handled
+by `users.ex.get.py`, and so would a `HEAD` request.
 
 #### Accessing the remaining path
 
 Cylinder does not parse dynamic path segments into named route parameters for you.
 
-Instead, your handler receives the normal Werkzeug `request` object, and you can inspect the request path
-directly and interpret any remaining segments however your application needs.
+Instead, your handler can ask for the `remainder` parameter: a list of the URL path segments that come
+after the part of the path the handler's file matched. You interpret those segments however your
+application needs.
 
 For example, with this layout:
 
@@ -394,28 +445,49 @@ For example, with this layout:
 ```
 
 a `GET` request to `/API/v1/users` and a request to `/API/v1/users/123` would both be handled by
-`users.ex.get.py`.
+`users.ex.get.py`, with these values for `remainder`:
 
-Inside that handler, you can examine `request.path` and parse the remainder yourself:
+-   `GET /API/v1/users` → `[]`
+-   `GET /API/v1/users/123` → `["123"]`
+-   `GET /API/v1/users/123/orders` → `["123", "orders"]`
+
+Inside that handler, you decide which of those shapes are valid:
 
 ```python
-def main(request, response):
-    path = request.path.rstrip("/")
-    parts = path.split("/")
-
-    if len(parts) == 4:
-        # /API/v1/users
+def main(response, remainder, abort):
+    if not remainder:
         response.data = "list users"
-    elif len(parts) == 5:
-        # /API/v1/users/123
-        user_id = parts[4]
+    elif len(remainder) == 1:
+        user_id = remainder[0]
         response.data = f"get user {user_id}"
     else:
-        response.status_code = 404
-        response.data = "not found"
+        abort(404)
 
     return response
 ```
+
+Because `remainder` is relative to the handler's own file, this code does not depend on how deep the file
+sits in the tree. It keeps working unchanged if you move `users.ex.get.py` to `/API/v2/`.
+
+A handler that takes no dynamic segments should reject them, otherwise it will also answer for every path
+beneath it:
+
+```python
+def main(response, remainder, abort):
+    if remainder:
+        abort(404)
+    response.data = "Hello Bar!"
+    return response
+```
+
+A few details are worth knowing:
+
+-   Empty, `.` and `..` segments are dropped, so `/API/v1/users//123/` also gives `["123"]`.
+-   When a static file is served, `remainder` is `[]`.
+-   Hooks and exception handlers receive the same `remainder` as the page handler for the request, not one
+    relative to their own file.
+-   If no page handler matches at all (a `501` response), `remainder` holds every segment of the path.
+-   The full path is still available as `request.path` if you need it.
 
 Query string parameters continue to work normally through Werkzeug as well:
 
@@ -476,6 +548,43 @@ Hello Mozilla/5.0 (...)
 The order of the parameters does not matter. For example, `main(response, request)` works the same way as
 `main(request, response)`.
 
+#### Returning a string as a shorthand
+
+When all a handler needs to do is set the response body, it can return the body itself as a `str` or
+`bytes`. Cylinder assigns it to `response.data` for you. These two handlers are equivalent:
+
+```python
+def main(response):
+    response.data = "Hello World!"
+    return response
+```
+
+```python
+def main():
+    return "Hello World!"
+```
+
+The shorthand only sets the body. Anything already set on the response is kept, including the status,
+headers, cookies, and content type, so you can combine the two:
+
+```python
+def main(response):
+    response.content_type = "text/html; charset=utf-8"
+    return "<h1>Hello World!</h1>"
+```
+
+This works in page handlers, hooks, and exception handlers. Keep in mind that a hook that returns a string
+replaces the body, which is rarely what a hook is for.
+
+Only `str` and `bytes` are accepted. Returning anything else, such as a `dict`, a number, or `None`, is an
+error, as described in
+[Handlers must return the same response object](#handlers-must-return-the-same-response-object).
+
+Parameters are matched by name, and a decorator normally hides the names of the function it wraps. If you
+decorate `main()`, build the decorator with
+[`functools.wraps`](https://docs.python.org/3/library/functools.html#functools.wraps) so that Cylinder can
+still see them.
+
 ### Handler Parameters
 
 Each page file is a normal Python module, and each handler is a normal Python function named `main()`. You
@@ -503,14 +612,38 @@ The built-in parameters are:
 -   `abort` — the
     [Werkzeug `abort()` function](https://werkzeug.palletsprojects.com/en/stable/exceptions/#simple-aborting),
     extended with support for redirect-style HTTP exceptions such as `301`, `302`, `303`, `307`, and `308`
--   `e` — the exception object, available only in exception handlers
+-   `remainder` — the list of URL path segments left over after the page handler's file was matched, as
+    described in [Accessing the remaining path](#accessing-the-remaining-path)
+-   `e` — the exception object in exception handlers, and in a late hook that runs after one. It is `None`
+    when no exception has been raised
 
 You do not need to declare parameters you are not using. Cylinder only passes the ones your `main()`
 function asks for.
 
+Asking for a parameter that does not exist is an error. For example, asking for `req` when the parameter is
+named `request`:
+
+```python
+def main(req, response):
+    ...
+```
+
+raises a `TypeError` that names the function, its file, the parameter, and the parameters that are
+available. In a handler or hook that becomes a `500` response.
+
+If a parameter is only sometimes available, such as an [extra parameter](#extra-parameters-on-main) that
+only some of your webapps provide, give it a default value. Cylinder uses the default when it has nothing
+to pass:
+
+```python
+def main(response, render_template=None):
+    ...
+```
+
 These are the built-in parameters provided by the framework.
 
-`app_map()` can receive the same built-in framework parameters as page handlers, in any order.
+`app_map()` can receive the same built-in framework parameters as page handlers, in any order, except for
+`remainder` and `e`: `app_map()` runs before any file has been matched.
 
 The most common form is `app_map(request)`, but you can include the others if you need them:
 
@@ -589,6 +722,24 @@ def main(response):
 
 then a different `Content-Security-Policy` set earlier in `company.ex.get.py` would be overwritten by the
 late hook.
+
+#### Only one hook of each kind runs
+
+For each request Cylinder runs at most one early hook and one late hook: the most specific match for each.
+Hooks do not chain. A hook deeper in the tree replaces a hook higher up; it does not run in addition to it.
+
+In the layout above, adding `company.eh.get.py` inside `/reports` would mean that `GET` requests under
+`/API/v2/reports/company/*` run that hook and no longer run `reports.eh.get.py`.
+
+This matters most for hooks that enforce something, such as an authentication check or security headers at
+the site root. Adding a more specific hook for part of the site switches the root hook off for that part,
+so the new hook has to repeat whatever must still apply. Keeping that shared logic in a normal Python
+module that both hooks import avoids duplicating it.
+
+Hooks are also matched by method, in the same way as page handlers. `reports.eh.get.py` runs for `GET` and
+`HEAD` requests only. Use `.default`, as in `reports.eh.default.py`, for a hook that should run for every
+method. As with page handlers, the more specific path wins over the more specific method, so a deeper
+`.default` hook is chosen over a shallower `.get` hook.
 
 ## Error handling
 
@@ -706,7 +857,7 @@ In this layout:
 -   `foo.400.py` handles `400` errors under `/foo/*`
 
 This makes it easy to return HTML error pages for most of a site while returning JSON errors for a specific
-subtree such as `/api/`.
+subtree such as `/API/`.
 
 ### Uncaught Exceptions
 
@@ -715,6 +866,10 @@ Uncaught exceptions are treated as `500 Internal Server Error` responses.
 For that reason, you generally should not call `abort(500)` yourself. If you need to signal an expected
 failure, use the most specific status code that fits the situation, such as `501` or `503`, or a custom
 status code with [abort_extra](#abort_extra)
+
+The exception to this is `app_map()`. It runs before Cylinder knows which webapp the request belongs to, so
+an exception raised inside `app_map()` is not routed to any error handler or hook. It propagates to your
+WSGI server, which will typically log it and return its own plain `500` response.
 
 When an unhandled exception occurs, Cylinder routes it to your `500` error handler if one exists. In that
 handler, the `e` parameter will be a
@@ -821,8 +976,8 @@ modify headers on redirect responses.
 ### Extra parameters on `main()`
 
 In addition to the built-in parameters provided by the framework (`request`, `response`, `logger`, `abort`,
-and, in exception handlers, `e`), your handlers can also receive arbitrary extra parameters defined by your
-application.
+`remainder`, and, in exception handlers, `e`), your handlers can also receive arbitrary extra parameters
+defined by your application.
 
 These extra parameters come from an optional third value in the tuple returned by `app_map()`.
 
@@ -981,7 +1136,7 @@ the root:
 ~/cylinder_sites
     |-- cylinder_main.py
     |-- /my_webapps
-        |-- webapp1.eh.get.py
+        |-- webapp1.eh.default.py
         |-- webapp1.ex.get.py
         |-- /webapp1
             |-- /API
@@ -993,7 +1148,7 @@ the root:
                             |-- payments.ex.get.py
 ```
 
-In this example, `webapp1.eh.get.py` could contain:
+In this example, `webapp1.eh.default.py` could contain:
 
 ```python
 def main(request, response):
@@ -1002,7 +1157,9 @@ def main(request, response):
 ```
 
 Because this early hook is at the root of the site, and there are no more specific hooks overriding it,
-that header would be applied throughout the site.
+that header would be applied throughout the site. It is named `.default` so that it runs for every HTTP
+method; a hook named `webapp1.eh.get.py` would only run for `GET` and `HEAD` requests. See
+[Only one hook of each kind runs](#only-one-hook-of-each-kind-runs).
 
 In short, Cylinder does not separate “configuration” from application code very aggressively. Most
 configuration is simply expressed in Python, using the same routing, parameter, and hook mechanisms as the
@@ -1140,6 +1297,36 @@ def main(response, SessionLocal):
 The important idea is that shared database objects are initialized once, then passed into handlers
 explicitly just like any other application dependency.
 
+### Cleaning up after a request
+
+Some resources need to be released when a request is over: a file, a database connection, a lock. Use
+Werkzeug's
+[`response.call_on_close()`](https://werkzeug.palletsprojects.com/en/stable/wrappers/#werkzeug.wrappers.Response.call_on_close)
+to register a function that runs once the response has been sent.
+
+Because `app_map()`, hooks, and page handlers all receive `response`, any of them can register cleanup. For
+example, to open a resource for every request and make sure it is closed afterwards:
+
+```python
+def app_map(request, response):
+    connection = open_connection()
+    response.call_on_close(connection.close)
+    return "my_webapps", "webapp1", {"connection": connection}
+```
+
+A few details are worth knowing:
+
+-   The function runs after the response body has been sent, so a
+    [streaming response](#streaming-response-bodies) can keep using the resource while it is generating
+    output.
+-   It runs however the request ends: a normal response, `abort()`, a redirect, or an uncaught exception.
+-   You can register more than one function. They run in the order they were registered.
+-   If `app_map()` itself raises an exception, the request never reaches Cylinder's error handling, and
+    nothing registered there will run. Open resources as the last step of `app_map()`, or open them in an
+    early hook instead.
+-   The function is called when the WSGI server closes the response. With the [test client](#testing), that
+    happens when you call `response.close()`.
+
 ### Sessions
 
 Cylinder does not implement sessions for you.
@@ -1167,24 +1354,26 @@ def main():
     waitress.serve(app, host="127.0.0.1", port=80)
 
 def app_map(request, response):
-    session_id = request.cookies.get("session_id") or secrets.token_urlsafe(32)
-    response.set_cookie("session_id", session_id, httponly=True) # should also set `secure=True` in production
-    session = SessionDict(session_id)
+    session = SessionDict(request.cookies.get("session_id"))
+    response.call_on_close(session.conn.close)
+    # should also set `secure=True` in production
+    response.set_cookie("session_id", session.uid, httponly=True)
     return "my_webapps", "webapp1", {
         "session": session,
-        "session_id": session_id,
+        "session_id": session.uid,
     }
 
 class SessionDict(UserDict):
     def __init__(self, uid):
-        self.uid = uid
         self.conn = sqlite3.connect("sessions.sqlite")
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS store (uid TEXT PRIMARY KEY, data TEXT)"
         )
         row = self.conn.execute(
-            "SELECT data FROM store WHERE uid=?", (self.uid,)
+            "SELECT data FROM store WHERE uid=?", (uid,)
         ).fetchone()
+        # only keep an ID that this server stored; never adopt one the client made up
+        self.uid = uid if row else secrets.token_urlsafe(32)
         super().__init__(json.loads(row[0]) if row else {})
 
     def _save(self):
@@ -1218,10 +1407,20 @@ def main(response, request, session, session_id):
 
 In this example, session data is stored in SQLite and linked to the client through a `session_id` cookie.
 
+A few details are worth knowing:
+
+-   The database connection is closed with `response.call_on_close()`, as described in
+    [Cleaning up after a request](#cleaning-up-after-a-request).
+-   A `session_id` cookie is only honored if that ID is already in the store. Anything else is replaced
+    with a freshly generated ID, so a client cannot choose its own session ID. This prevents session
+    fixation, where an attacker plants a known ID in a victim's browser.
+-   The session is saved when you assign or delete a top-level key. Changing a nested value in place, such
+    as `session["cart"].append(item)`, is not saved; assign the key again afterwards.
+
 If the application later needs to scale beyond a single server, the same pattern can be reused with shared
 storage such as PostgreSQL, Redis, or another external system.
 
-You could also, for example, attach session state to [g]{#the-g-object} from an early hook instead of
+You could also, for example, attach session state to [`g`](#the-g-object) from an early hook instead of
 passing it directly from `app_map()`. That can be useful if different parts of the site need different
 cookie or authentication behavior, such as a browser-facing site and a separate `/api` subtree.
 
@@ -1321,11 +1520,33 @@ environment, or otherwise initializes an object once and then passes that object
 object will remain cached for the life of the process. Changes to that code will not take effect until the
 application is restarted.
 
+The same is true of any module that a handler file imports. An `import` inside a handler goes through
+Python's normal import system, so the imported module is loaded once and then cached. Editing
+`users.ex.get.py` takes effect on the next request; editing a `models.py` that it imports requires a
+restart.
+
+#### What belongs at the top of a handler file
+
+Loading handler files at request time means that each one is executed again on every request that uses it.
+A handler file behaves more like a script that runs per request than like a normal imported module, and
+that has two consequences for code outside `main()`:
+
+-   Module-level state does not persist. A counter, cache, or connection pool defined at the top of a
+    handler file is created again for each request, so it never accumulates anything.
+-   Code that must only run once will fail or misbehave when it runs again. Declaring a SQLAlchemy model in
+    a handler file is a common example: the second request raises an error because the table is already
+    defined.
+
+Keep the top of a handler file to imports, constants, and helper functions. Anything that must live longer
+than one request belongs in a normal module that the handler imports, or in an object created in
+`cylinder_main.py` and passed in through [`app_map()`](#extra-parameters-on-main).
+
 In summary:
 
 -   changes to page handlers, hooks, and error handlers are picked up dynamically
 -   changes to `cylinder_main.py` require a restart
 -   changes to modules or objects initialized once from `cylinder_main.py` also require a restart
+-   changes to modules imported by handler files also require a restart
 
 In practice, this means most request-handling code behaves dynamically, while application bootstrap code
 behaves like normal long-lived Python process state.
@@ -1374,6 +1595,17 @@ Cylinder’s main logging-related options are:
 Cylinder uses a queue for logging so that request handling does not have to wait on the log handler before
 returning a response. This is especially useful when the handler is slow, such as
 [`SMTPHandler`](https://docs.python.org/3/library/logging.handlers.html#smtphandler).
+
+The queue holds at most 1000 records. If the handler falls that far behind, Cylinder discards the oldest
+waiting records to make room for new ones, without reporting that it did so. Request handling is never
+blocked by logging, but log records can be lost under sustained load with a slow handler. To change the
+limit, set `cylinder.log_queue_length` before calling `get_app()`:
+
+```python
+import cylinder
+
+cylinder.log_queue_length = 10000
+```
 
 ### request_id_header
 
@@ -1511,8 +1743,9 @@ def main(request, response):
 Cylinder creates one `response` object for the request and passes that same object through hooks, page
 handlers, and exception handlers.
 
-Your code must modify that object and return it. It should not create and return a different response
-object.
+Your code must modify that object and return it, or return a `str` or `bytes` body for Cylinder to put on
+it, as described in [Returning a string as a shorthand](#returning-a-string-as-a-shorthand). It should not
+create and return a different response object.
 
 For example, this is correct:
 
@@ -1534,8 +1767,11 @@ def main(response):
 If a handler returns a different response object, Cylinder raises:
 
 ```text
-ValueError: must return the same response passed in
+ValueError: must return the response passed in, or a str or bytes to use as its body; got a different Response
 ```
+
+The same error is raised for any other return value, and names its type. Forgetting the `return` statement
+is the most common cause, which reports `got NoneType`.
 
 This rule keeps control flow simpler and makes it easier for hooks and handlers to cooperate on the same
 response.
@@ -1552,7 +1788,8 @@ The general pattern in Cylinder is:
 
 -   inspect request metadata in `app_map()` and early hooks
 -   read the request body in the page handler
--   modify the provided `response` object and return that same object
+-   modify the provided `response` object and return that same object, or return a `str` or `bytes` body
+    for it
 
 ### Thread safety
 

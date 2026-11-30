@@ -1,6 +1,6 @@
 fail_fast: false
 exclude:
-  (?x)^( docs/ | another/example/directory/to_exclude/ | example/file/to_exclude\.py |
+  (?x)^( another/example/directory/to_exclude/ | example/file/to_exclude\.py |
   another/example/file/to_exclude\.py )
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -32,7 +32,6 @@ repos:
     hooks:
       - id: prettier
         types_or: [css, javascript, html, yaml, json, markdown]
-        exclude: (?x)^( docs/ )
 
   - repo: https://github.com/pre-commit/mirrors-eslint
     rev: v8.16.0

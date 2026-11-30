@@ -10,3 +10,5 @@ cylinder.egg-info
 .vscode/
 .ruff_cache/
 /docs-preview
+/site
+.repo-reports/

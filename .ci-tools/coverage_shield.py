@@ -5,6 +5,9 @@ import subprocess
 
 def main():
     # assumes coverage.py has already run so the coverage db file already exists
+    # output goes into the site directory, which CI publishes to GitHub Pages
+    os.makedirs("site/reports", exist_ok=True)
+    os.makedirs("site/shields", exist_ok=True)
 
     report_process = subprocess.run(
         [
@@ -17,7 +20,7 @@ def main():
         capture_output=True,
     )
 
-    with open(".repo-reports/coverage.txt", "wb") as f:
+    with open("site/reports/coverage.txt", "wb") as f:
         f.write(report_process.stdout)
 
     subprocess.run(
@@ -25,16 +28,16 @@ def main():
             "coverage",
             "json",
             "-o",
-            ".repo-reports/coverage.json",
+            "site/reports/coverage.json",
             "--pretty-print",
             "--rcfile=.coveragerc.ini",
         ]
     )
 
-    with open(".repo-reports/coverage.json", encoding="utf-8") as f:
+    with open("site/reports/coverage.json", encoding="utf-8") as f:
         coverage_result = json.loads(f.read())
 
-    os.unlink(".repo-reports/coverage.json")
+    os.unlink("site/reports/coverage.json")
 
     percent_covered = round(coverage_result["totals"]["percent_covered"])
 
@@ -44,7 +47,7 @@ def main():
     if percent_covered > 95:
         covered_color = "#34D058"
 
-    shield_path = ".repo-shields/covered_shield.json"
+    shield_path = "site/shields/covered_shield.json"
     with open(shield_path, "w+", encoding="utf-8", newline="\n") as f:
         f.write(
             json.dumps(

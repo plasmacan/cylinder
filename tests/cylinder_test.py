@@ -3,8 +3,11 @@ import pathlib
 import sys
 import time
 
+import pytest
+
 from src import cylinder
 from test_sites import init as inittest
+from tests.conftest import foo_site_extras
 from types import SimpleNamespace
 
 def test_root_tripple(foo_site_client):
@@ -93,12 +96,13 @@ def test_csv(foo_site_client):
 
 
 def test_req_id(caplog):
-    def app_map_func(request, g):
-        return "test_sites", "foo_site", {"init": inittest}
+    def app_map_func(request):
+        return "test_sites", "foo_site", foo_site_extras()
 
     foo_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler, request_id_header='X-Request-ID')
     foo_site_client = foo_site_app.test_client()
     response = foo_site_client.get("/", headers={"X-Request-ID": "custom_req"})
+    assert response.status_code == 200
     assert foo_site_app.global_proxy.request_id == "custom_req"
 
     foo_site_app = cylinder.get_app(
@@ -144,16 +148,18 @@ def test_txt_gz(foo_site_client):
     assert response.status_code == 200
 
 
-def test_early_hook_returns_string(foo_site_client):
+def test_early_hook_returns_int(foo_site_client):
     response = foo_site_client.delete("/early_delete")
     assert response.status_code == 500
-    assert b"return the same response passed in" in response.data
+    assert b"must return the response passed in" in response.data
+    assert b"got int" in response.data
 
 
-def test_late_hook_returns_string(foo_site_client):
+def test_late_hook_returns_dict(foo_site_client):
     response = foo_site_client.put("/faulty_late_hook")
     assert response.status_code == 500
-    assert b"return the same response passed in" in response.data
+    assert b"must return the response passed in" in response.data
+    assert b"got dict" in response.data
 
 
 def test_custom_raise(foo_site_client):
@@ -242,18 +248,19 @@ def test_not_implemented(foo_site_client):
     assert b"Not Implemented" in response.data
 
 
-def test_return_string(foo_site_client):
-    response = foo_site_client.get("/return_string")
+def test_return_other_response(foo_site_client):
+    response = foo_site_client.get("/return_other_response")
     assert response.headers["Late_hook"] == "good"
     assert response.status_code == 500
-    assert b"return the same response passed in" in response.data
+    assert b"must return the response passed in" in response.data
+    assert b"got a different Response" in response.data
 
 
-def test_error_returns_string(foo_site_client):
-    response = foo_site_client.get("/error_returns_string")
+def test_error_returns_other_response(foo_site_client):
+    response = foo_site_client.get("/error_returns_other_response")
     assert response.headers["Late_hook"] == "good"
     assert response.status_code == 500
-    assert b"return the same response passed in" in response.data
+    assert b"must return the response passed in" in response.data
 
 
 def test_no_method_bypass(foo_site_client):
@@ -280,7 +287,7 @@ def test_default_order(minimum_site_client):
     assert b"default here." in response.data
 
 def test_minimum_site_exception(caplog):
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site", {"init": inittest}
 
     minimum_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
@@ -294,7 +301,7 @@ def test_minimum_site_exception(caplog):
 
 
 def test_minimum_site_exception_in_exception_handler(caplog):
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site", {"init": inittest}
 
     minimum_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
@@ -308,7 +315,7 @@ def test_minimum_site_exception_in_exception_handler(caplog):
 
 
 def test_minimum_site_logging(caplog):
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site"
 
     minimum_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
@@ -327,7 +334,7 @@ def test_no_hook_fail_site(no_hook_fail_site_client):
 
 def test_request_wait(capsys):
 
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site"
 
     minimum_site_app = cylinder.get_app(app_map_func, logging.DEBUG)
@@ -351,7 +358,7 @@ def test_request_wait(capsys):
 
 def test_request_nowait(capsys):
 
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site"
 
     minimum_site_app = cylinder.get_app(app_map_func, logging.DEBUG)
@@ -383,7 +390,7 @@ def test_invalid_app_map(capsys):
 
 def test_logger_full(capsys):
 
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site"
 
     cylinder.log_queue_length = 1
@@ -409,8 +416,8 @@ def test_logger_full(capsys):
 
 
 def test_faulty_late_hook(caplog):
-    def app_map_func(request, g):
-        return "test_sites", "foo_site", {"init": inittest}
+    def app_map_func(request):
+        return "test_sites", "foo_site", foo_site_extras()
 
     foo_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
     foo_site_client = foo_site_app.test_client()
@@ -445,7 +452,7 @@ def test_late_redirect_no_late_hook(no_hook_fail_site_client):
 
 def test_late_abort():
 
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "foo_site", {"init": inittest, "g": SimpleNamespace()}
 
     foo_site_app = cylinder.get_app(app_map_func)
@@ -461,3 +468,255 @@ def test_late_abort():
     assert foo_site_app.global_proxy.param_dict['g'].late_hook_run_count == 1, (
         "late hook should only run once"
     )
+
+
+def test_remainder_empty_on_exact_match(remainder_site_client):
+    response = remainder_site_client.get("/users")
+    assert response.status_code == 200
+    assert response.get_json(force=True) == []
+
+
+def test_remainder_holds_segments_below_the_handler(remainder_site_client):
+    response = remainder_site_client.get("/users/123/orders")
+    assert response.get_json(force=True) == ["123", "orders"]
+
+
+def test_remainder_is_relative_to_the_handler_not_the_url_depth(remainder_site_client):
+    # the site root handler is one level shallower than users.ex.get.py
+    response = remainder_site_client.get("/other/123")
+    assert response.get_json(force=True) == ["other", "123"]
+    response = remainder_site_client.get("/")
+    assert response.get_json(force=True) == []
+
+
+def test_remainder_ignores_empty_and_parent_segments(remainder_site_client):
+    response = remainder_site_client.get("/users//123/../")
+    assert response.get_json(force=True) == ["123"]
+
+
+def test_remainder_in_hooks_matches_the_page_handler(remainder_site_client):
+    # the hooks live at the site root, but see the remainder of users.ex.get.py
+    response = remainder_site_client.get("/users/123")
+    assert response.headers["Early-Hook-Remainder"] == '["123"]'
+    assert response.headers["Late-Hook-Remainder"] == '["123"]'
+
+
+def test_remainder_empty_for_static_file(remainder_site_client):
+    response = remainder_site_client.get("/users/static.txt")
+    assert response.data.strip() == b"static file"
+    assert response.headers["Late-Hook-Remainder"] == "[]"
+
+
+def test_remainder_in_error_handler_matches_the_page_handler(remainder_site_client):
+    response = remainder_site_client.delete("/users/123")
+    assert response.status_code == 404
+    assert response.get_json(force=True) == {"error_handler_saw": ["123"]}
+
+
+def test_remainder_is_whole_path_when_no_page_handler_matches(remainder_site_client):
+    response = remainder_site_client.post("/users/123")
+    assert response.status_code == 501
+    assert response.get_json(force=True) == {"error_handler_saw": ["users", "123"]}
+
+
+def test_remainder_ignores_current_dir_segments(remainder_site_client):
+    response = remainder_site_client.post("/./users/./123")
+    assert response.status_code == 501
+    assert response.get_json(force=True) == {"error_handler_saw": ["users", "123"]}
+
+
+def test_head_falls_back_to_get_handler_without_body(head_site_client):
+    get_response = head_site_client.get("/")
+    head_response = head_site_client.head("/")
+    assert head_response.status_code == 200
+    assert head_response.headers["Page"] == "root-get"
+    assert head_response.data == b""
+    assert head_response.headers["Content-Length"] == get_response.headers["Content-Length"]
+
+
+def test_head_falls_back_to_get_hooks(head_site_client):
+    response = head_site_client.head("/")
+    assert response.headers["Early-Hook"] == "get"
+    assert response.headers["Late-Hook"] == "get"
+
+
+def test_head_handler_and_hook_win_over_get_at_the_same_path(head_site_client):
+    response = head_site_client.head("/custom")
+    assert response.headers["Page"] == "custom-head"
+    assert response.headers["Early-Hook"] == "head"
+    assert response.data == b""
+    assert head_site_client.get("/custom").headers["Page"] == "custom-get"
+
+
+def test_head_prefers_more_specific_get_over_less_specific_head(head_site_client):
+    response = head_site_client.head("/custom/deep")
+    assert response.headers["Page"] == "deep-get"
+
+
+def test_head_prefers_get_over_default_at_the_same_path(head_site_client):
+    assert head_site_client.head("/both").headers["Page"] == "both-get"
+    assert head_site_client.put("/both").headers["Page"] == "both-default"
+
+
+def test_head_uses_default_when_it_is_more_specific_than_get(head_site_client):
+    response = head_site_client.head("/only_default")
+    assert response.headers["Page"] == "only-default"
+    assert response.data == b""
+
+
+def test_head_static_file(head_site_client):
+    get_response = head_site_client.get("/static.txt")
+    head_response = head_site_client.head("/static.txt")
+    assert head_response.status_code == 200
+    assert head_response.data == b""
+    assert head_response.headers["Content-Type"] == get_response.headers["Content-Type"]
+    assert head_response.headers["Content-Length"] == get_response.headers["Content-Length"]
+    assert head_response.headers["Late-Hook"] == "get"
+
+
+def _get_and_close(close_site, path):
+    response = close_site.client.get(path)
+    assert close_site.closed == []  # the callback must wait for the WSGI server to close the response
+    response.close()
+    return response
+
+
+def test_call_on_close_runs_after_normal_response(close_site):
+    assert _get_and_close(close_site, "/").status_code == 200
+    assert close_site.closed == ["/"]
+
+
+def test_call_on_close_runs_after_abort(close_site):
+    assert _get_and_close(close_site, "/missing").status_code == 404
+    assert close_site.closed == ["/missing"]
+
+
+def test_call_on_close_runs_after_redirect(close_site):
+    assert _get_and_close(close_site, "/redirect").status_code == 302
+    assert close_site.closed == ["/redirect"]
+
+
+def test_call_on_close_runs_after_uncaught_exception(close_site):
+    assert _get_and_close(close_site, "/exception").status_code == 500
+    assert close_site.closed == ["/exception"]
+
+
+def test_call_on_close_runs_after_exception_in_error_handler(close_site):
+    assert _get_and_close(close_site, "/teapot").status_code == 500
+    assert close_site.closed == ["/teapot"]
+
+
+def test_call_on_close_runs_once_when_aborting_with_the_response_itself(close_site):
+    assert _get_and_close(close_site, "/abort_response").status_code == 409
+    assert close_site.closed == ["/abort_response"]
+
+
+def test_static_file_with_dots_in_name_is_served(static_site_client):
+    response = static_site_client.get("/sub/file.name.txt")
+    assert response.status_code == 200
+    assert response.data.strip() == b"public"
+
+
+def test_static_refuses_hidden_and_python_derived_files(static_site_client):
+    refused = [
+        "/.env",
+        "/.hidden/file.txt",
+        "/handler.py~",
+        "/handler.py.bak",
+        "/UPPER.PY.orig",
+        "/archive.pyz",
+    ]
+    for path in refused:
+        response = static_site_client.get(path)
+        assert response.status_code != 200, path
+        assert b"secret" not in response.data, path
+
+
+def test_decorated_handler_receives_its_parameters(inject_site_client):
+    response = inject_site_client.get("/some/path")
+    assert response.status_code == 200
+    assert response.data == b"path is /some/path"
+    assert response.headers["Decorated"] == "yes"
+
+
+def test_site_dir_does_not_need_to_be_normalized(unnormalized_site_dir_client):
+    response = unnormalized_site_dir_client.get("/users")
+    assert response.status_code == 200
+    assert response.get_json(force=True) == []
+
+
+def test_unknown_parameter_is_an_error_naming_the_parameter(inject_site_client):
+    response = inject_site_client.get("/unknown")
+    assert response.status_code == 500
+    assert b"main()" in response.data
+    assert b"'req'" in response.data
+    assert b"unknown.ex.get.py" in response.data
+    # the message lists what could have been asked for
+    assert b"Available parameters: abort, e, logger, remainder, request, response" in response.data
+
+
+def test_unknown_parameter_with_a_default_keeps_its_default(inject_site_client):
+    response = inject_site_client.get("/optional")
+    assert response.status_code == 200
+    assert response.data == b"fallback"
+
+
+def test_e_is_none_when_no_exception_was_raised(inject_site_client):
+    response = inject_site_client.get("/no_exception")
+    assert response.status_code == 200
+    assert response.data == b"None"
+
+
+def test_unknown_parameter_in_app_map_is_an_error():
+    def app_map_func(request, remainder):
+        return "test_sites", "inject_site"
+
+    client = cylinder.get_app(app_map_func, logging.DEBUG).test_client()
+    with pytest.raises(TypeError, match=r"app_map_func\(\) .* asks for the parameter 'remainder'"):
+        client.get("/")
+
+
+def test_only_positional_parameters_are_injected(inject_site_client):
+    response = inject_site_client.get("/variadic")
+    assert response.status_code == 200
+    assert response.data == b"() keyword-default {}"
+
+
+def test_returning_str_sets_the_body(return_site_client):
+    response = return_site_client.get("/")
+    assert response.status_code == 200
+    assert response.data == b"text body"
+    assert response.headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert response.headers["Content-Length"] == "9"
+
+
+def test_returning_bytes_sets_the_body(return_site_client):
+    response = return_site_client.get("/bytes")
+    assert response.status_code == 200
+    assert response.data == b"bytes body"
+
+
+def test_returning_str_keeps_what_was_set_on_the_response(return_site_client):
+    response = return_site_client.get("/html")
+    assert response.status_code == 201
+    assert response.data == b"<p>html body</p>"
+    assert response.headers["Content-Type"] == "text/html; charset=utf-8"
+
+
+def test_early_hook_returning_str_sets_the_body(return_site_client):
+    response = return_site_client.get("/hooked")
+    assert response.status_code == 200
+    assert response.data == b"from early hook"
+    assert response.headers["Early-Hook"] == "ran"
+
+
+def test_late_hook_returning_str_replaces_the_body(return_site_client):
+    response = return_site_client.get("/late")
+    assert response.status_code == 200
+    assert response.data == b"from late hook"
+
+
+def test_error_handler_returning_str_keeps_the_status(return_site_client):
+    response = return_site_client.get("/missing")
+    assert response.status_code == 404
+    assert response.data == b"custom not found"

@@ -1,8 +1,12 @@
 import json
+import os
 import subprocess
 
 
 def main():
+    # output goes into the site directory, which CI publishes to GitHub Pages
+    os.makedirs("site/reports", exist_ok=True)
+    os.makedirs("site/shields", exist_ok=True)
 
     result = subprocess.run(
         ["ruff", "check", ".", "--output-format", "concise"],
@@ -17,7 +21,7 @@ def main():
         if line.strip() and not line.startswith("Found") and ":" in line
     )
 
-    problems_path = ".repo-reports/ruff-report.txt"
+    problems_path = "site/reports/ruff-report.txt"
     with open(problems_path, "w+", encoding="utf-8", newline="\n") as f:
         f.write("output from ruff check:\n")
         f.write(report)
@@ -32,7 +36,7 @@ def main():
         score_color = "red"
         message = f"{warning_count} warnings"
 
-    shield_path = ".repo-shields/quality_shield.json"
+    shield_path = "site/shields/quality_shield.json"
     with open(shield_path, "w+", encoding="utf-8", newline="\n") as f:
         f.write(
             json.dumps(
