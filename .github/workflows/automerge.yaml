@@ -30,7 +30,10 @@ jobs:
           echo "actor approved": ${{contains(fromJSON(env.USER_ALLOWLIST), github.actor)}}
           echo "pull request user approved": ${{contains(fromJSON(env.USER_ALLOWLIST), github.event.pull_request.user.login)}}
 
-      - name: automerge with GITHUB_TOKEN
+      # The PAT is used, not GITHUB_TOKEN, because GitHub raises no push event for a merge made by
+      # auto-merge that GITHUB_TOKEN enabled. Without that event the testing workflow does not run on
+      # main and the site is not published.
+      - name: automerge with PAT
         if: >-
           ${{
             contains(fromJSON(env.USER_ALLOWLIST), github.actor) &&
@@ -38,6 +41,6 @@ jobs:
           }}
         uses: peter-evans/enable-pull-request-automerge@v2
         with:
-          token: ${{secrets.GITHUB_TOKEN}}
+          token: ${{secrets.PAT}}
           pull-request-number: ${{github.event.pull_request.number}}
           merge-method: squash
