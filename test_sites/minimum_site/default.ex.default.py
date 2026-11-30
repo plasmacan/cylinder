@@ -1,3 +1,3 @@
-def main(request, response, init, g, logger, whatever_man):
+def main(request, response, init, logger):
     response.data = 'default here.'
     return response

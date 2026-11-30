@@ -3,8 +3,11 @@ import pathlib
 import sys
 import time
 
+import pytest
+
 from src import cylinder
 from test_sites import init as inittest
+from tests.conftest import foo_site_extras
 from types import SimpleNamespace
 
 def test_root_tripple(foo_site_client):
@@ -93,12 +96,13 @@ def test_csv(foo_site_client):
 
 
 def test_req_id(caplog):
-    def app_map_func(request, g):
-        return "test_sites", "foo_site", {"init": inittest}
+    def app_map_func(request):
+        return "test_sites", "foo_site", foo_site_extras()
 
     foo_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler, request_id_header='X-Request-ID')
     foo_site_client = foo_site_app.test_client()
     response = foo_site_client.get("/", headers={"X-Request-ID": "custom_req"})
+    assert response.status_code == 200
     assert foo_site_app.global_proxy.request_id == "custom_req"
 
     foo_site_app = cylinder.get_app(
@@ -280,7 +284,7 @@ def test_default_order(minimum_site_client):
     assert b"default here." in response.data
 
 def test_minimum_site_exception(caplog):
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site", {"init": inittest}
 
     minimum_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
@@ -294,7 +298,7 @@ def test_minimum_site_exception(caplog):
 
 
 def test_minimum_site_exception_in_exception_handler(caplog):
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site", {"init": inittest}
 
     minimum_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
@@ -308,7 +312,7 @@ def test_minimum_site_exception_in_exception_handler(caplog):
 
 
 def test_minimum_site_logging(caplog):
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site"
 
     minimum_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
@@ -327,7 +331,7 @@ def test_no_hook_fail_site(no_hook_fail_site_client):
 
 def test_request_wait(capsys):
 
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site"
 
     minimum_site_app = cylinder.get_app(app_map_func, logging.DEBUG)
@@ -351,7 +355,7 @@ def test_request_wait(capsys):
 
 def test_request_nowait(capsys):
 
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site"
 
     minimum_site_app = cylinder.get_app(app_map_func, logging.DEBUG)
@@ -383,7 +387,7 @@ def test_invalid_app_map(capsys):
 
 def test_logger_full(capsys):
 
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "minimum_site"
 
     cylinder.log_queue_length = 1
@@ -409,8 +413,8 @@ def test_logger_full(capsys):
 
 
 def test_faulty_late_hook(caplog):
-    def app_map_func(request, g):
-        return "test_sites", "foo_site", {"init": inittest}
+    def app_map_func(request):
+        return "test_sites", "foo_site", foo_site_extras()
 
     foo_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
     foo_site_client = foo_site_app.test_client()
@@ -445,7 +449,7 @@ def test_late_redirect_no_late_hook(no_hook_fail_site_client):
 
 def test_late_abort():
 
-    def app_map_func(request, g):
+    def app_map_func(request):
         return "test_sites", "foo_site", {"init": inittest, "g": SimpleNamespace()}
 
     foo_site_app = cylinder.get_app(app_map_func)
@@ -636,3 +640,40 @@ def test_site_dir_does_not_need_to_be_normalized(unnormalized_site_dir_client):
     response = unnormalized_site_dir_client.get("/users")
     assert response.status_code == 200
     assert response.get_json(force=True) == []
+
+
+def test_unknown_parameter_is_an_error_naming_the_parameter(inject_site_client):
+    response = inject_site_client.get("/unknown")
+    assert response.status_code == 500
+    assert b"main()" in response.data
+    assert b"'req'" in response.data
+    assert b"unknown.ex.get.py" in response.data
+    # the message lists what could have been asked for
+    assert b"Available parameters: abort, e, logger, remainder, request, response" in response.data
+
+
+def test_unknown_parameter_with_a_default_keeps_its_default(inject_site_client):
+    response = inject_site_client.get("/optional")
+    assert response.status_code == 200
+    assert response.data == b"fallback"
+
+
+def test_e_is_none_when_no_exception_was_raised(inject_site_client):
+    response = inject_site_client.get("/no_exception")
+    assert response.status_code == 200
+    assert response.data == b"None"
+
+
+def test_unknown_parameter_in_app_map_is_an_error():
+    def app_map_func(request, remainder):
+        return "test_sites", "inject_site"
+
+    client = cylinder.get_app(app_map_func, logging.DEBUG).test_client()
+    with pytest.raises(TypeError, match=r"app_map_func\(\) .* asks for the parameter 'remainder'"):
+        client.get("/")
+
+
+def test_only_positional_parameters_are_injected(inject_site_client):
+    response = inject_site_client.get("/variadic")
+    assert response.status_code == 200
+    assert response.data == b"() keyword-default {}"

@@ -101,6 +101,8 @@ def get_app(
         site_dir, site_name, appended_args = (*app_map_response, None)[:3]
 
         global_proxy.param_dict.update(appended_args or {})
+        # there is no exception yet; set here so that handlers can always ask for "e"
+        global_proxy.param_dict["e"] = None
 
         # resolved so that a symlink, a "..", or (on windows) different letter case in the working
         # directory or site_dir cannot fail the exact-path comparisons made when matching files
@@ -385,11 +387,23 @@ def get_search_paths(site_path, url_path_str):
 
 
 def run_func_with_dict(input_dict, func):
-    # inspect.signature() sees through decorators that use functools.wraps
+    """Call func, passing each of its positional parameters the value of the same name in input_dict."""
     positional_kinds = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    params = inspect.signature(func).parameters.values()
-    names = [param.name for param in params if param.kind in positional_kinds]
-    return func(*(input_dict.get(name) for name in names))
+    values = []
+    # inspect.signature() sees through decorators that use functools.wraps
+    for param in inspect.signature(func).parameters.values():
+        if param.kind not in positional_kinds:
+            continue
+        if param.name in input_dict:
+            values.append(input_dict[param.name])
+        elif param.default is not param.empty:
+            values.append(param.default)
+        else:
+            raise TypeError(
+                f"{func.__name__}() in {func.__module__} asks for the parameter {param.name!r}, "
+                f"which is not available. Available parameters: {', '.join(sorted(input_dict))}"
+            )
+    return func(*values)
 
 
 class DirectFileServe:

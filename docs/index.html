@@ -65,7 +65,10 @@
 <li class="toctree-l2"><a class="reference internal" href="#request-lifecycle">Request lifecycle</a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#the-request-and-response-objects">The request and response objects</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#handler-parameters">Handler Parameters</a></li>
-<li class="toctree-l3"><a class="reference internal" href="#hooks">Hooks</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#hooks">Hooks</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#only-one-hook-of-each-kind-runs">Only one hook of each kind runs</a></li>
+</ul>
+</li>
 </ul>
 </li>
 <li class="toctree-l2"><a class="reference internal" href="#error-handling">Error handling</a><ul>
@@ -88,7 +91,10 @@
 </li>
 <li class="toctree-l2"><a class="reference internal" href="#operations-and-development">Operations and development</a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#testing">Testing</a></li>
-<li class="toctree-l3"><a class="reference internal" href="#import-caching-and-reload-behavior">Import caching and reload behavior</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#import-caching-and-reload-behavior">Import caching and reload behavior</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="#what-belongs-at-the-top-of-a-handler-file">What belongs at the top of a handler file</a></li>
+</ul>
+</li>
 <li class="toctree-l3"><a class="reference internal" href="#logging-configuration">Logging configuration</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#request-id-header">request_id_header</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#streaming">Streaming</a><ul>
@@ -267,7 +273,7 @@ you open several tabs in your editor and they all have the same name, even thoug
 different routes.</p>
 <p>Cylinder avoids that by naming each handler after the final path segment it handles. That keeps route
 structure visible in the filesystem while also making files easier to recognize in an editor.</p>
-<p>For example, if you are working on <code class="docutils literal notranslate"><span class="pre">/api/v2/reports/company/payments</span></code>, the relevant handlers might look
+<p>For example, if you are working on <code class="docutils literal notranslate"><span class="pre">/API/v2/reports/company/payments</span></code>, the relevant handlers might look
 like this:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>~/cylinder_sites
     |-- cylinder_main.py
@@ -284,7 +290,7 @@ like this:</p>
 </pre></div>
 </div>
 <p>In this example, only <code class="docutils literal notranslate"><span class="pre">GET</span></code> handlers are shown. If you also wanted to support
-<code class="docutils literal notranslate"><span class="pre">PUT</span> <span class="pre">/api/v2/reports/company/payments</span></code>, you could add <code class="docutils literal notranslate"><span class="pre">payments.ex.put.py</span></code> in the same directory, or use
+<code class="docutils literal notranslate"><span class="pre">PUT</span> <span class="pre">/API/v2/reports/company/payments</span></code>, you could add <code class="docutils literal notranslate"><span class="pre">payments.ex.put.py</span></code> in the same directory, or use
 <code class="docutils literal notranslate"><span class="pre">payments.ex.default.py</span></code> if you want one file to handle multiple methods.</p>
 <p>The important thing to notice is that there is no <code class="docutils literal notranslate"><span class="pre">index.ex.get.py</span></code>, because there does not need to be.</p>
 <p>In Cylinder, a route segment can correspond to both a directory and a file. So even though
@@ -410,6 +416,15 @@ fallback handler, which in this case is foo.ex.default.py.</p>
 <p>If there were no <code class="docutils literal notranslate"><span class="pre">bar.400.py</span></code>, then <code class="docutils literal notranslate"><span class="pre">webapp1.400.py</span></code> would handle that error instead.</p>
 <p>The main idea is simple: Cylinder prefers the most specific file available for the request, and then
 applies hooks and error handlers around that choice.</p>
+<p>Two more details are worth knowing:</p>
+<ul class="simple">
+<li><p>Matching is case-sensitive on every operating system, including Windows. A directory named <code class="docutils literal notranslate"><span class="pre">API</span></code>
+matches <code class="docutils literal notranslate"><span class="pre">/API/...</span></code> and does not match <code class="docutils literal notranslate"><span class="pre">/api/...</span></code>.</p></li>
+<li><p>If no page handler matches at all, the response is <code class="docutils literal notranslate"><span class="pre">501</span> <span class="pre">Not</span> <span class="pre">Implemented</span></code>, not <code class="docutils literal notranslate"><span class="pre">404</span></code>. This only happens
+when there is no handler for the request’s method anywhere between the URL and the site root, because a
+handler at the root catches everything beneath it. To return <code class="docutils literal notranslate"><span class="pre">404</span></code> for unknown URLs, have your handlers
+<a class="reference internal" href="#accessing-the-remaining-path">check <code class="docutils literal notranslate"><span class="pre">remainder</span></code></a>.</p></li>
+</ul>
 </section>
 <section id="static-files">
 <h3>Static files<a class="headerlink" href="#static-files" title="Link to this heading"></a></h3>
@@ -631,10 +646,26 @@ object for the current request</p></li>
 extended with support for redirect-style HTTP exceptions such as <code class="docutils literal notranslate"><span class="pre">301</span></code>, <code class="docutils literal notranslate"><span class="pre">302</span></code>, <code class="docutils literal notranslate"><span class="pre">303</span></code>, <code class="docutils literal notranslate"><span class="pre">307</span></code>, and <code class="docutils literal notranslate"><span class="pre">308</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">remainder</span></code> — the list of URL path segments left over after the page handler’s file was matched, as
 described in <a class="reference internal" href="#accessing-the-remaining-path">Accessing the remaining path</a></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">e</span></code> — the exception object, available only in exception handlers</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">e</span></code> — the exception object in exception handlers, and in a late hook that runs after one. It is <code class="docutils literal notranslate"><span class="pre">None</span></code>
+when no exception has been raised</p></li>
 </ul>
 <p>You do not need to declare parameters you are not using. Cylinder only passes the ones your <code class="docutils literal notranslate"><span class="pre">main()</span></code>
 function asks for.</p>
+<p>Asking for a parameter that does not exist is an error. For example, asking for <code class="docutils literal notranslate"><span class="pre">req</span></code> when the parameter is
+named <code class="docutils literal notranslate"><span class="pre">request</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">req</span><span class="p">,</span> <span class="n">response</span><span class="p">):</span>
+    <span class="o">...</span>
+</pre></div>
+</div>
+<p>raises a <code class="docutils literal notranslate"><span class="pre">TypeError</span></code> that names the function, its file, the parameter, and the parameters that are
+available. In a handler or hook that becomes a <code class="docutils literal notranslate"><span class="pre">500</span></code> response.</p>
+<p>If a parameter is only sometimes available, such as an <a class="reference internal" href="#extra-parameters-on-main">extra parameter</a> that
+only some of your webapps provide, give it a default value. Cylinder uses the default when it has nothing
+to pass:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">response</span><span class="p">,</span> <span class="n">render_template</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+    <span class="o">...</span>
+</pre></div>
+</div>
 <p>These are the built-in parameters provided by the framework.</p>
 <p><code class="docutils literal notranslate"><span class="pre">app_map()</span></code> can receive the same built-in framework parameters as page handlers, in any order, except for
 <code class="docutils literal notranslate"><span class="pre">remainder</span></code> and <code class="docutils literal notranslate"><span class="pre">e</span></code>: <code class="docutils literal notranslate"><span class="pre">app_map()</span></code> runs before any file has been matched.</p>
@@ -705,6 +736,21 @@ enforce final response behavior, because they run after the page handler and get
 </div>
 <p>then a different <code class="docutils literal notranslate"><span class="pre">Content-Security-Policy</span></code> set earlier in <code class="docutils literal notranslate"><span class="pre">company.ex.get.py</span></code> would be overwritten by the
 late hook.</p>
+<section id="only-one-hook-of-each-kind-runs">
+<h4>Only one hook of each kind runs<a class="headerlink" href="#only-one-hook-of-each-kind-runs" title="Link to this heading"></a></h4>
+<p>For each request Cylinder runs at most one early hook and one late hook: the most specific match for each.
+Hooks do not chain. A hook deeper in the tree replaces a hook higher up; it does not run in addition to it.</p>
+<p>In the layout above, adding <code class="docutils literal notranslate"><span class="pre">company.eh.get.py</span></code> inside <code class="docutils literal notranslate"><span class="pre">/reports</span></code> would mean that <code class="docutils literal notranslate"><span class="pre">GET</span></code> requests under
+<code class="docutils literal notranslate"><span class="pre">/API/v2/reports/company/*</span></code> run that hook and no longer run <code class="docutils literal notranslate"><span class="pre">reports.eh.get.py</span></code>.</p>
+<p>This matters most for hooks that enforce something, such as an authentication check or security headers at
+the site root. Adding a more specific hook for part of the site switches the root hook off for that part,
+so the new hook has to repeat whatever must still apply. Keeping that shared logic in a normal Python
+module that both hooks import avoids duplicating it.</p>
+<p>Hooks are also matched by method, in the same way as page handlers. <code class="docutils literal notranslate"><span class="pre">reports.eh.get.py</span></code> runs for <code class="docutils literal notranslate"><span class="pre">GET</span></code> and
+<code class="docutils literal notranslate"><span class="pre">HEAD</span></code> requests only. Use <code class="docutils literal notranslate"><span class="pre">.default</span></code>, as in <code class="docutils literal notranslate"><span class="pre">reports.eh.default.py</span></code>, for a hook that should run for every
+method. As with page handlers, the more specific path wins over the more specific method, so a deeper
+<code class="docutils literal notranslate"><span class="pre">.default</span></code> hook is chosen over a shallower <code class="docutils literal notranslate"><span class="pre">.get</span></code> hook.</p>
+</section>
 </section>
 </section>
 <section id="error-handling">
@@ -801,7 +847,7 @@ failures, or normalize all API errors into a consistent JSON format.</p>
 <li><p><code class="docutils literal notranslate"><span class="pre">foo.400.py</span></code> handles <code class="docutils literal notranslate"><span class="pre">400</span></code> errors under <code class="docutils literal notranslate"><span class="pre">/foo/*</span></code></p></li>
 </ul>
 <p>This makes it easy to return HTML error pages for most of a site while returning JSON errors for a specific
-subtree such as <code class="docutils literal notranslate"><span class="pre">/api/</span></code>.</p>
+subtree such as <code class="docutils literal notranslate"><span class="pre">/API/</span></code>.</p>
 </section>
 <section id="uncaught-exceptions">
 <h3>Uncaught Exceptions<a class="headerlink" href="#uncaught-exceptions" title="Link to this heading"></a></h3>
@@ -809,6 +855,9 @@ subtree such as <code class="docutils literal notranslate"><span class="pre">/ap
 <p>For that reason, you generally should not call <code class="docutils literal notranslate"><span class="pre">abort(500)</span></code> yourself. If you need to signal an expected
 failure, use the most specific status code that fits the situation, such as <code class="docutils literal notranslate"><span class="pre">501</span></code> or <code class="docutils literal notranslate"><span class="pre">503</span></code>, or a custom
 status code with <a class="reference internal" href="#abort-extra">abort_extra</a></p>
+<p>The exception to this is <code class="docutils literal notranslate"><span class="pre">app_map()</span></code>. It runs before Cylinder knows which webapp the request belongs to, so
+an exception raised inside <code class="docutils literal notranslate"><span class="pre">app_map()</span></code> is not routed to any error handler or hook. It propagates to your
+WSGI server, which will typically log it and return its own plain <code class="docutils literal notranslate"><span class="pre">500</span></code> response.</p>
 <p>When an unhandled exception occurs, Cylinder routes it to your <code class="docutils literal notranslate"><span class="pre">500</span></code> error handler if one exists. In that
 handler, the <code class="docutils literal notranslate"><span class="pre">e</span></code> parameter will be a
 <a class="reference external" href="https://werkzeug.palletsprojects.com/en/stable/exceptions/#werkzeug.exceptions.InternalServerError">Werkzeug <code class="docutils literal notranslate"><span class="pre">InternalServerError</span></code></a>,
@@ -1033,7 +1082,7 @@ the root:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>~/cylinder_sites
     |-- cylinder_main.py
     |-- /my_webapps
-        |-- webapp1.eh.get.py
+        |-- webapp1.eh.default.py
         |-- webapp1.ex.get.py
         |-- /webapp1
             |-- /API
@@ -1045,14 +1094,16 @@ the root:</p>
                             |-- payments.ex.get.py
 </pre></div>
 </div>
-<p>In this example, <code class="docutils literal notranslate"><span class="pre">webapp1.eh.get.py</span></code> could contain:</p>
+<p>In this example, <code class="docutils literal notranslate"><span class="pre">webapp1.eh.default.py</span></code> could contain:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">request</span><span class="p">,</span> <span class="n">response</span><span class="p">):</span>
     <span class="n">response</span><span class="o">.</span><span class="n">access_control_allow_origin</span> <span class="o">=</span> <span class="s2">&quot;*&quot;</span>
     <span class="k">return</span> <span class="n">response</span>
 </pre></div>
 </div>
 <p>Because this early hook is at the root of the site, and there are no more specific hooks overriding it,
-that header would be applied throughout the site.</p>
+that header would be applied throughout the site. It is named <code class="docutils literal notranslate"><span class="pre">.default</span></code> so that it runs for every HTTP
+method; a hook named <code class="docutils literal notranslate"><span class="pre">webapp1.eh.get.py</span></code> would only run for <code class="docutils literal notranslate"><span class="pre">GET</span></code> and <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> requests. See
+<a class="reference internal" href="#only-one-hook-of-each-kind-runs">Only one hook of each kind runs</a>.</p>
 <p>In short, Cylinder does not separate “configuration” from application code very aggressively. Most
 configuration is simply expressed in Python, using the same routing, parameter, and hook mechanisms as the
 rest of the framework.</p>
@@ -1368,14 +1419,35 @@ process when your route logic changes.</p>
 environment, or otherwise initializes an object once and then passes that object through <code class="docutils literal notranslate"><span class="pre">app_map()</span></code>, that
 object will remain cached for the life of the process. Changes to that code will not take effect until the
 application is restarted.</p>
+<p>The same is true of any module that a handler file imports. An <code class="docutils literal notranslate"><span class="pre">import</span></code> inside a handler goes through
+Python’s normal import system, so the imported module is loaded once and then cached. Editing
+<code class="docutils literal notranslate"><span class="pre">users.ex.get.py</span></code> takes effect on the next request; editing a <code class="docutils literal notranslate"><span class="pre">models.py</span></code> that it imports requires a
+restart.</p>
+<section id="what-belongs-at-the-top-of-a-handler-file">
+<h4>What belongs at the top of a handler file<a class="headerlink" href="#what-belongs-at-the-top-of-a-handler-file" title="Link to this heading"></a></h4>
+<p>Loading handler files at request time means that each one is executed again on every request that uses it.
+A handler file behaves more like a script that runs per request than like a normal imported module, and
+that has two consequences for code outside <code class="docutils literal notranslate"><span class="pre">main()</span></code>:</p>
+<ul class="simple">
+<li><p>Module-level state does not persist. A counter, cache, or connection pool defined at the top of a
+handler file is created again for each request, so it never accumulates anything.</p></li>
+<li><p>Code that must only run once will fail or misbehave when it runs again. Declaring a SQLAlchemy model in
+a handler file is a common example: the second request raises an error because the table is already
+defined.</p></li>
+</ul>
+<p>Keep the top of a handler file to imports, constants, and helper functions. Anything that must live longer
+than one request belongs in a normal module that the handler imports, or in an object created in
+<code class="docutils literal notranslate"><span class="pre">cylinder_main.py</span></code> and passed in through <a class="reference internal" href="#extra-parameters-on-main"><code class="docutils literal notranslate"><span class="pre">app_map()</span></code></a>.</p>
 <p>In summary:</p>
 <ul class="simple">
 <li><p>changes to page handlers, hooks, and error handlers are picked up dynamically</p></li>
 <li><p>changes to <code class="docutils literal notranslate"><span class="pre">cylinder_main.py</span></code> require a restart</p></li>
 <li><p>changes to modules or objects initialized once from <code class="docutils literal notranslate"><span class="pre">cylinder_main.py</span></code> also require a restart</p></li>
+<li><p>changes to modules imported by handler files also require a restart</p></li>
 </ul>
 <p>In practice, this means most request-handling code behaves dynamically, while application bootstrap code
 behaves like normal long-lived Python process state.</p>
+</section>
 </section>
 <section id="logging-configuration">
 <h3>Logging configuration<a class="headerlink" href="#logging-configuration" title="Link to this heading"></a></h3>
@@ -1416,6 +1488,15 @@ logs.</p></li>
 <p>Cylinder uses a queue for logging so that request handling does not have to wait on the log handler before
 returning a response. This is especially useful when the handler is slow, such as
 <a class="reference external" href="https://docs.python.org/3/library/logging.handlers.html#smtphandler"><code class="docutils literal notranslate"><span class="pre">SMTPHandler</span></code></a>.</p>
+<p>The queue holds at most 1000 records. If the handler falls that far behind, Cylinder discards the oldest
+waiting records to make room for new ones, without reporting that it did so. Request handling is never
+blocked by logging, but log records can be lost under sustained load with a slow handler. To change the
+limit, set <code class="docutils literal notranslate"><span class="pre">cylinder.log_queue_length</span></code> before calling <code class="docutils literal notranslate"><span class="pre">get_app()</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">cylinder</span>
+
+<span class="n">cylinder</span><span class="o">.</span><span class="n">log_queue_length</span> <span class="o">=</span> <span class="mi">10000</span>
+</pre></div>
+</div>
 </section>
 <section id="request-id-header">
 <h3>request_id_header<a class="headerlink" href="#request-id-header" title="Link to this heading"></a></h3>

@@ -19,15 +19,15 @@ def render_template(template_name, **context):
     return t.render(context)
 
 
+def foo_site_extras():
+    """Return the extra parameters that the foo_site handlers ask for, with a fresh g for each request."""
+    return {"init": inittest, "render_template": render_template, 'g': SimpleNamespace()}
+
+
 @pytest.fixture()
 def foo_site_app():
     def app_map_func(request):
-
-        return (
-            "test_sites",
-            "foo_site",
-            {"init": inittest, "render_template": render_template, 'g': SimpleNamespace()},
-        )
+        return "test_sites", "foo_site", foo_site_extras()
 
     app = cylinder.get_app(app_map_func, logging.DEBUG)
     app.wait_for_logs = True
@@ -60,7 +60,7 @@ def foo_site_client(foo_site_app):
 @pytest.fixture()
 def minimum_site_client(caplog):
 
-    def app_map_func(request, g):
+    def app_map_func(request):
         return (
             "test_sites",
             "minimum_site",
