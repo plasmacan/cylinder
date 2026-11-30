@@ -142,8 +142,8 @@ def test_txt_gz(foo_site_client):
     response = foo_site_client.get("/static.txt.gz")
     assert response.headers["Early_hook"] == "good"
     assert response.headers["Late_hook"] == "good"
-    assert response.headers["Content-Type"] == "text/plain; charset=utf-8"
-    assert response.headers["Content-Encoding"] == "gzip"
+    assert response.headers["Content-Type"] == "application/gzip"
+    assert "Content-Encoding" not in response.headers
     assert b"static.txt" in response.data
     assert response.status_code == 200
 
@@ -763,3 +763,36 @@ def test_headers_are_kept_through_a_failing_error_handler(carry_site_client):
     assert response.status_code == 500
     assert response.headers.getlist("X-Page") == ["kept"]
     assert len(response.headers.getlist("Set-Cookie")) == 1
+
+
+def test_drive_letter_segment_is_an_ordinary_segment(remainder_site_client):
+    # on windows, pathlib treats "D:foo" as a path on another drive when it is joined to a path
+    response = remainder_site_client.get("/users/D:foo")
+    assert response.status_code == 200
+    assert response.get_json(force=True) == ["D:foo"]
+
+
+def test_same_drive_letter_segment_is_not_an_alias(remainder_site_client):
+    # on windows, joining "C:users" to a path on drive C gave the same result as joining "users"
+    drive = pathlib.Path.cwd().drive or "C:"
+    response = remainder_site_client.get(f"/{drive}users/123")
+    assert response.status_code == 200
+    assert response.get_json(force=True) == [f"{drive}users", "123"]
+
+
+def test_static_file_is_sent_without_content_encoding(static_site_client):
+    response = static_site_client.get("/sub/file.name.txt")
+    assert "Content-Encoding" not in response.headers
+
+
+def test_compressed_static_file_is_served_as_the_compressed_file(static_site_client):
+    expected_types = {
+        "/bundle.tar.gz": "application/gzip",
+        "/data.xz": "application/x-xz",
+        "/script.js.br": "application/octet-stream",
+    }
+    for path, content_type in expected_types.items():
+        response = static_site_client.get(path)
+        assert response.status_code == 200, path
+        assert response.headers["Content-Type"] == content_type, path
+        assert "Content-Encoding" not in response.headers, path
