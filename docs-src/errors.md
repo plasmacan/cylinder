@@ -37,9 +37,27 @@ A second argument replaces the description:
 abort(400, "The id parameter is required")
 ```
 
-When a request is aborted, the response the handler was building is discarded and the error response takes
-its place. Headers and cookies set on `response` before the call to `abort()` are not sent. To put a header
-on error responses as well, set it in a [late hook](hooks.md), which runs on the error response.
+### What survives an abort
+
+When a request is aborted, the error response takes the place of the one the handler was building. The
+status and body come from the error. The headers and cookies that hooks and handlers had already set are
+kept:
+
+| Set before `abort()`                                          | On the error response     |
+| ------------------------------------------------------------- | ------------------------- |
+| Headers such as `Content-Security-Policy` or `X-Request-ID`   | Kept                      |
+| Cookies                                                       | Kept                      |
+| The body, and the status code                                 | Replaced by the error's   |
+| `Content-Type`, `Content-Length`, and similar body headers    | Replaced by the error's   |
+| A header the error sets itself, such as `Location` or `Allow` | The error's value is used |
+
+The same applies to redirects and to uncaught exceptions. So a security header set in an early hook is
+still present on a `404`, and a session cookie set before a redirect to a login page still reaches the
+browser.
+
+One consequence to keep in mind: a header that only makes sense for a successful response, such as
+`Cache-Control: public`, is kept too if it was set before the abort. Set headers like that after the last
+point where the handler might abort.
 
 ## Error handler files
 

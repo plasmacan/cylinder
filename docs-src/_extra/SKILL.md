@@ -107,8 +107,9 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 6.  **Hooks do not chain.** Only the most specific early hook and the most specific late hook run. A hook
     deeper in the tree replaces a shallower one, so it must repeat any check that still has to apply. Name
     hooks that enforce something `.default` so they cover every HTTP method.
-7.  **Set must-have headers in a late hook.** `abort()`, redirects, and exceptions produce a new response,
-    so headers set earlier are not on it. Late hooks run on that new response.
+7.  **Headers and cookies survive `abort()`.** An error or redirect replaces the status and body, and keeps
+    headers and cookies set earlier. Set success-only headers such as `Cache-Control: public` after the
+    last point where the handler might abort.
 8.  **Keep non-public files out of the webapp directory.** Everything in it is served, except paths with a
     segment starting with `.` and filenames containing `.py`. Templates, databases, and configuration go
     beside it.
@@ -153,7 +154,7 @@ the directory that contains the webapps directory.
 | Unknown URLs return `200`                       | A handler above them does not check `remainder`             |
 | `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
-| A header is missing on error pages              | It was set before `abort()`; set it in a late hook          |
+| An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
 | A root hook stopped running for one section     | A more specific hook replaced it                            |
 | A module-level cache is always empty            | It is in a handler file, which runs on every request        |
 | An edit has no effect                           | The file is an imported module; restart the process         |

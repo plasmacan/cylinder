@@ -720,3 +720,46 @@ def test_error_handler_returning_str_keeps_the_status(return_site_client):
     response = return_site_client.get("/missing")
     assert response.status_code == 404
     assert response.data == b"custom not found"
+
+
+def test_headers_and_cookies_set_before_abort_are_kept(carry_site_client):
+    response = carry_site_client.get("/missing")
+    assert response.status_code == 404
+    assert response.headers["X-Early"] == "kept"
+    assert response.headers["X-Page"] == "kept"
+    cookies = response.headers.getlist("Set-Cookie")
+    assert [cookie.split("=")[0] for cookie in cookies] == ["session_id", "second"]
+
+
+def test_headers_describing_the_discarded_body_are_not_kept(carry_site_client):
+    response = carry_site_client.get("/missing")
+    assert response.headers["Content-Type"] == "text/html; charset=utf-8"
+    assert response.headers.getlist("Content-Type") == ["text/html; charset=utf-8"]
+    assert int(response.headers["Content-Length"]) == len(response.data)
+    assert b"thrown away" not in response.data
+
+
+def test_headers_and_cookies_set_before_redirect_are_kept(carry_site_client):
+    response = carry_site_client.get("/redirect")
+    assert response.status_code == 302
+    assert response.headers["X-Early"] == "kept"
+    assert response.headers.getlist("Set-Cookie")[0].startswith("session_id=abc")
+
+
+def test_the_replacement_response_wins_a_header_it_sets_itself(carry_site_client):
+    response = carry_site_client.get("/redirect")
+    assert response.headers.getlist("Location") == ["/right"]
+
+
+def test_headers_set_before_uncaught_exception_are_kept(carry_site_client):
+    response = carry_site_client.get("/exception")
+    assert response.status_code == 500
+    assert response.headers["X-Early"] == "kept"
+    assert response.headers["X-Page"] == "kept"
+
+
+def test_headers_are_kept_through_a_failing_error_handler(carry_site_client):
+    response = carry_site_client.get("/teapot")
+    assert response.status_code == 500
+    assert response.headers.getlist("X-Page") == ["kept"]
+    assert len(response.headers.getlist("Set-Cookie")) == 1

@@ -288,10 +288,9 @@ A few details:
 -   A `session_id` cookie is only honored if that ID is already in the store. Anything else is replaced
     with a freshly generated ID, so a client cannot choose its own session ID. This prevents session
     fixation, where an attacker plants a known ID in a victim's browser.
--   The cookie is set on the response that `app_map()` receives. A request that ends in `abort()` or a
-    redirect is answered with a new response, which does not carry it. A visitor's first request therefore
-    has to complete normally for the session to start. To send the cookie on every response, set it from a
-    late hook.
+-   The cookie is sent however the request ends. Cookies set before an `abort()` or a redirect are
+    [kept on the response](errors.md#what-survives-an-abort), so a visitor who is redirected to a login
+    page on their first request still receives a session.
 -   The session is saved when you assign or delete a top-level key. Changing a nested value in place, such
     as `session["cart"].append(item)`, is not saved; assign the key again afterwards.
 

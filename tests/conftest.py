@@ -133,3 +133,8 @@ def unnormalized_site_dir_client():
 @pytest.fixture()
 def return_site_client():
     return _client_for("test_sites", "return_site")
+
+
+@pytest.fixture()
+def carry_site_client():
+    return _client_for("test_sites", "carry_site")
