@@ -228,6 +228,9 @@ from the file extension, using Python's standard
 [`mimetypes`](https://docs.python.org/3/library/mimetypes.html) module. A `HEAD` request returns the same
 headers without reading the file.
 
+A compressed file is sent as the compressed file it is. `/backup.tar.gz` is served as `application/gzip`,
+so a browser saves it unchanged. Cylinder does not set a `Content-Encoding` header on static files.
+
 Static files pass through [hooks](hooks.md) like any other response, so a late hook can add caching or
 security headers to them.
 
