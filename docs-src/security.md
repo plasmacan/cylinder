@@ -53,13 +53,24 @@ hook at the root, and someone adds a hook for one section, the root hook no long
 
 See [Only one hook of each kind runs](hooks.md#only-one-hook-of-each-kind-runs).
 
-## Headers that must be on every response belong in a late hook
+## Put headers that must be on every response in a hook at the root
 
-When a request ends in `abort()`, a redirect, or an exception, Cylinder sends a new response. Headers and
-cookies that were set on the original response before that point are not on it.
+Headers and cookies set before a request is aborted are
+[kept on the error response](errors.md#what-survives-an-abort), so a security header set in a hook is sent
+with error pages and redirects as well as with successful pages.
 
-Late hooks run on that new response, so a security header set in a late hook is sent with error pages and
-redirects as well as with successful pages. A header set in an early hook or a page handler is not.
+Two things can still leave a header off a response:
+
+-   **A more specific hook.** It replaces the root hook for its section, as described above.
+-   **A request that no page handler matches.** It gets a `501` before the early hook runs. A late hook
+    still runs on it.
+
+A late hook at the root, named `.default`, covers both. It runs last on every response, including the ones
+an early hook never saw, and it gets the final say over anything a handler set.
+
+The reverse also applies: a header set before an abort stays on the error response. Do not set
+`Cache-Control: public` or a similar success-only header before the last point where a handler might abort,
+or an error page could be cached.
 
 ## Choose the webapp from a fixed table
 

@@ -32,6 +32,7 @@ import traceback
 from collections import deque
 
 import werkzeug
+import werkzeug.http
 import werkzeug.local
 import werkzeug.test
 
@@ -284,10 +285,24 @@ def process_module(module, response, params, logger, shallow_request=False):
 
 
 def replace_response(old_response, new_response):
-    """Return new_response, set to run old_response's call_on_close() callbacks when it is closed."""
+    """Return new_response, carrying over what hooks and handlers had set up on old_response.
+
+    The headers and cookies set on old_response are copied, and its call_on_close() callbacks will run
+    when new_response is closed. Headers that describe old_response's body are left behind, and a header
+    that new_response sets itself, such as the Location of a redirect, is not overridden.
+    """
     # abort(response) raises an exception whose response is the one already in use
-    if new_response is not old_response:
-        new_response.call_on_close(old_response.close)
+    if new_response is old_response:
+        return new_response
+
+    own_header_names = {name.lower() for name, _ in new_response.headers}
+    for name, value in old_response.headers:
+        is_cookie = name.lower() == "set-cookie"
+        describes_old_body = werkzeug.http.is_entity_header(name)
+        if is_cookie or (name.lower() not in own_header_names and not describes_old_body):
+            new_response.headers.add(name, value)
+
+    new_response.call_on_close(old_response.close)
     return new_response
 
 
