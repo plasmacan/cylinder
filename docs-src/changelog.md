@@ -21,11 +21,8 @@ upgrade.
     header such as `Cache-Control: public` and then aborts, that header is now sent with the error. See
     [What survives an abort](errors.md#what-survives-an-abort).
 
--   **Compressed static files.** A file such as `backup.tar.gz` is now served as `application/gzip` with no
-    `Content-Encoding` header. It used to be served as `application/x-tar` with `Content-Encoding: gzip`,
-    which made browsers decompress it and save a file whose contents did not match its name. A `.txt.gz`
-    file is therefore downloaded as a gzip file where it used to be displayed as text. Static files no
-    longer carry `Content-Encoding: identity` either.
+-   **No `Content-Encoding: identity`.** Static files that are not compressed no longer carry this header.
+    Compressed files are served as before, with their compression as the `Content-Encoding`.
 
 -   **Static files are sent with `Cache-Control: no-cache`,** so browsers check with the server before
     reusing a cached copy. They used to be sent with no caching headers at all. A late hook can override

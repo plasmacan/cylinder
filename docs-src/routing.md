@@ -228,9 +228,6 @@ from the file extension, using Python's standard
 [`mimetypes`](https://docs.python.org/3/library/mimetypes.html) module. A `HEAD` request returns the same
 headers without reading the file.
 
-A compressed file is sent as the compressed file it is. `/backup.tar.gz` is served as `application/gzip`,
-so a browser saves it unchanged. Cylinder does not set a `Content-Encoding` header on static files.
-
 Static files pass through [hooks](hooks.md) like any other response, so a late hook can add caching or
 security headers to them.
 
@@ -261,6 +258,56 @@ def main(response):
     response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return response
 ```
+
+### Pre-compressed assets
+
+A file with a compression suffix is described as what is inside it, with the compression as its
+`Content-Encoding`:
+
+| File            | `Content-Type`      | `Content-Encoding` |
+| --------------- | ------------------- | ------------------ |
+| `script.js.br`  | `text/javascript`   | `br`               |
+| `site.css.gz`   | `text/css`          | `gzip`             |
+| `backup.tar.gz` | `application/x-tar` | `gzip`             |
+
+A browser decompresses such a response before using it. That lets you compress an asset once, ahead of
+time, and link to the compressed copy directly:
+
+```html
+<script src="/script.js.br"></script>
+```
+
+Every current browser accepts gzip, and accepts Brotli over HTTPS. Cylinder sends the file whether or not
+the client says it accepts the encoding, so link to a compressed copy only where you know it will be
+understood.
+
+### Compressed downloads
+
+The same rule applies to a compressed file that is meant to be downloaded, where it is not what you want. A
+browser that downloads `/backup.tar.gz` removes the gzip layer in transit and saves a plain tar archive
+under a name that still ends in `.tar.gz`.
+
+To serve compressed files as they are stored, keep them in their own directory and add a late hook beside
+it that describes them as plain gzip files:
+
+```text
+        |-- downloads.lh.get.py
+        |-- /downloads
+            |-- backup.tar.gz
+```
+
+`downloads.lh.get.py`:
+
+```python
+def main(request, response):
+    if request.path.endswith(".gz"):
+        response.content_type = "application/gzip"
+        del response.headers["Content-Encoding"]
+    return response
+```
+
+The file is still served as a static file, so conditional requests and resumable downloads keep working.
+The hook is named `.get`, which also covers `HEAD`.
 
 ### What is never served
 
