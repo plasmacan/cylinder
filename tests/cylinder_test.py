@@ -461,3 +461,58 @@ def test_late_abort():
     assert foo_site_app.global_proxy.param_dict['g'].late_hook_run_count == 1, (
         "late hook should only run once"
     )
+
+
+def test_remainder_empty_on_exact_match(remainder_site_client):
+    response = remainder_site_client.get("/users")
+    assert response.status_code == 200
+    assert response.get_json(force=True) == []
+
+
+def test_remainder_holds_segments_below_the_handler(remainder_site_client):
+    response = remainder_site_client.get("/users/123/orders")
+    assert response.get_json(force=True) == ["123", "orders"]
+
+
+def test_remainder_is_relative_to_the_handler_not_the_url_depth(remainder_site_client):
+    # the site root handler is one level shallower than users.ex.get.py
+    response = remainder_site_client.get("/other/123")
+    assert response.get_json(force=True) == ["other", "123"]
+    response = remainder_site_client.get("/")
+    assert response.get_json(force=True) == []
+
+
+def test_remainder_ignores_empty_and_parent_segments(remainder_site_client):
+    response = remainder_site_client.get("/users//123/../")
+    assert response.get_json(force=True) == ["123"]
+
+
+def test_remainder_in_hooks_matches_the_page_handler(remainder_site_client):
+    # the hooks live at the site root, but see the remainder of users.ex.get.py
+    response = remainder_site_client.get("/users/123")
+    assert response.headers["Early-Hook-Remainder"] == '["123"]'
+    assert response.headers["Late-Hook-Remainder"] == '["123"]'
+
+
+def test_remainder_empty_for_static_file(remainder_site_client):
+    response = remainder_site_client.get("/users/static.txt")
+    assert response.data.strip() == b"static file"
+    assert response.headers["Late-Hook-Remainder"] == "[]"
+
+
+def test_remainder_in_error_handler_matches_the_page_handler(remainder_site_client):
+    response = remainder_site_client.delete("/users/123")
+    assert response.status_code == 404
+    assert response.get_json(force=True) == {"error_handler_saw": ["123"]}
+
+
+def test_remainder_is_whole_path_when_no_page_handler_matches(remainder_site_client):
+    response = remainder_site_client.post("/users/123")
+    assert response.status_code == 501
+    assert response.get_json(force=True) == {"error_handler_saw": ["users", "123"]}
+
+
+def test_remainder_ignores_current_dir_segments(remainder_site_client):
+    response = remainder_site_client.post("/./users/./123")
+    assert response.status_code == 501
+    assert response.get_json(force=True) == {"error_handler_saw": ["users", "123"]}

@@ -104,6 +104,8 @@ def get_app(
         site_path = pathlib.Path.cwd() / site_dir
         site_root = site_path / site_name
         global_proxy.search_paths = get_search_paths(site_root, request.path)
+        # nothing in the URL is accounted for until get_processors() matches a page handler
+        global_proxy.param_dict["remainder"] = get_remainder(len(global_proxy.search_paths) - 1)
 
         global_proxy.site_path = site_path
         global_proxy.start_time = time.time()
@@ -291,7 +293,7 @@ def get_module(path):
 
 
 def get_http_error_handler(error_code):
-    file_path = find_processor_path([error_code])
+    file_path, _ = find_processor([error_code])
     return get_module(file_path)
 
 
@@ -304,7 +306,8 @@ def get_processors(http_method):
 
         lower_method = http_method.lower()
 
-        early_hook = get_module(find_processor_path([f"eh.{lower_method}", "eh.default"]))
+        early_hook_path, _ = find_processor([f"eh.{lower_method}", "eh.default"])
+        early_hook = get_module(early_hook_path)
 
         direct_path = global_proxy.search_paths[0]
         if (
@@ -314,10 +317,16 @@ def get_processors(http_method):
             and str(pathlib.Path(direct_path).resolve()) == str(direct_path)
         ):
             processor = DirectFileServe
+            page_depth = 0
         else:
-            processor = get_module(find_processor_path([f"ex.{lower_method}", "ex.default"]))
+            page_path, page_depth = find_processor([f"ex.{lower_method}", "ex.default"])
+            processor = get_module(page_path)
 
-        late_hook = get_module(find_processor_path([f"lh.{lower_method}", "lh.default"]))
+        if processor:
+            global_proxy.param_dict["remainder"] = get_remainder(page_depth)
+
+        late_hook_path, _ = find_processor([f"lh.{lower_method}", "lh.default"])
+        late_hook = get_module(late_hook_path)
 
         return (early_hook, processor, late_hook)
 
@@ -325,8 +334,9 @@ def get_processors(http_method):
         raise werkzeug.exceptions.InternalServerError(original_exception=e)
 
 
-def find_processor_path(suffix_list):
-    for path in global_proxy.search_paths:
+def find_processor(suffix_list):
+    """Return (file, depth) for the most specific match, where depth is its index in search_paths."""
+    for depth, path in enumerate(global_proxy.search_paths):
         for suffix in suffix_list:
             potential_file = f"{path}.{suffix}.py"
             # pathlib .resolve() is here to handle the case-insensitivity of windows. Enforces case to match
@@ -334,8 +344,14 @@ def find_processor_path(suffix_list):
                 os.path.isfile(potential_file)
                 and str(pathlib.Path(potential_file).resolve()) == potential_file
             ):
-                return potential_file
-    return None
+                return potential_file, depth
+    return None, None
+
+
+def get_remainder(depth):
+    """Return the URL segments below search_paths[depth], in URL order."""
+    unmatched_paths = list(global_proxy.search_paths)[:depth]
+    return [path.name for path in reversed(unmatched_paths)]
 
 
 def get_search_paths(site_path, url_path_str):
@@ -344,7 +360,8 @@ def get_search_paths(site_path, url_path_str):
     results = deque()
     results.append(site_path)
     for part in part_list:
-        if part and part != "..":  # path traversal protection
+        # ".." is dropped as path traversal protection; "." because pathlib would discard it anyway
+        if part and part != ".." and part != ".":
             results.insert(0, results[0] / part)
     return results
 

@@ -315,13 +315,17 @@ method for <code class="docutils literal notranslate"><span class="pre">/foo/bar
 specific match.</p>
 <p>To behave like a typical web app and return 404 responses for any unimplemented pages, you could edit
 <code class="docutils literal notranslate"><span class="pre">webapp1.ex.get.py</span></code> like so:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">request</span><span class="p">,</span> <span class="n">response</span><span class="p">,</span> <span class="n">abort</span><span class="p">):</span>
-    <span class="k">if</span> <span class="n">request</span><span class="o">.</span><span class="n">path</span> <span class="o">!=</span> <span class="s2">&quot;/&quot;</span><span class="p">:</span> <span class="n">abort</span><span class="p">(</span><span class="mi">404</span><span class="p">)</span>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">response</span><span class="p">,</span> <span class="n">remainder</span><span class="p">,</span> <span class="n">abort</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">remainder</span><span class="p">:</span>
+        <span class="n">abort</span><span class="p">(</span><span class="mi">404</span><span class="p">)</span>
     <span class="n">response</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="s2">&quot;Hello World!&quot;</span>
     <span class="k">return</span> <span class="n">response</span>
 </pre></div>
 </div>
-<p>More details about the abort() function are documented in the <a class="reference internal" href="#abort">abort()</a> section below.</p>
+<p><code class="docutils literal notranslate"><span class="pre">remainder</span></code> is the list of URL path segments that come after the part this file matched, so it is empty
+only for a request to <code class="docutils literal notranslate"><span class="pre">/</span></code> itself. It is covered in
+<a class="reference internal" href="#accessing-the-remaining-path">Accessing the remaining path</a>. More details about the abort() function are
+documented in the <a class="reference internal" href="#abort">abort()</a> section below.</p>
 </section>
 <section id="how-requests-are-matched">
 <h3>How requests are matched<a class="headerlink" href="#how-requests-are-matched" title="Link to this heading"></a></h3>
@@ -422,8 +426,8 @@ or modify the response just as they can for page handlers.</p>
 <li><p><code class="docutils literal notranslate"><span class="pre">DELETE</span> <span class="pre">/API/v1/users/&lt;id&gt;</span></code> to delete a specific user</p></li>
 </ul>
 <p>Cylinder does not use named dynamic route declarations. Instead, it matches each request to the most
-specific handler on disk, and any remaining path information stays available on the request object for your
-application code to interpret.</p>
+specific handler on disk, and passes any remaining path segments to your handler in the <code class="docutils literal notranslate"><span class="pre">remainder</span></code>
+parameter for your application code to interpret.</p>
 <p>A layout for the example above might look like this:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>~/cylinder_sites
     |-- cylinder_main.py
@@ -447,16 +451,17 @@ application code to interpret.</p>
 <li><p><code class="docutils literal notranslate"><span class="pre">DELETE</span> <span class="pre">/API/v1/users/&lt;id&gt;</span></code> is handled by <code class="docutils literal notranslate"><span class="pre">users.ex.delete.py</span></code></p></li>
 </ul>
 <p>The important point is that Cylinder routes the request to the most specific matching handler file. It does
-not matter that <code class="docutils literal notranslate"><span class="pre">/users/&lt;id&gt;</span></code> contains dynamic path data after <code class="docutils literal notranslate"><span class="pre">/users</span></code>; that remaining path can be
-interpreted by your handler code using the request object.</p>
+not matter that <code class="docutils literal notranslate"><span class="pre">/users/&lt;id&gt;</span></code> contains dynamic path data after <code class="docutils literal notranslate"><span class="pre">/users</span></code>; that remaining path is handed to
+your handler as <code class="docutils literal notranslate"><span class="pre">remainder</span></code>.</p>
 <p>For example, a <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> request to <code class="docutils literal notranslate"><span class="pre">/API/v1/users</span></code> would be handled by <code class="docutils literal notranslate"><span class="pre">v1.ex.default.py</span></code>, because there is
 no more specific <code class="docutils literal notranslate"><span class="pre">HEAD</span></code> handler for that route. A <code class="docutils literal notranslate"><span class="pre">GET</span></code> request to <code class="docutils literal notranslate"><span class="pre">/API/v1/users</span></code> would still be handled
 by <code class="docutils literal notranslate"><span class="pre">users.ex.get.py</span></code>.</p>
 <section id="accessing-the-remaining-path">
 <h4>Accessing the remaining path<a class="headerlink" href="#accessing-the-remaining-path" title="Link to this heading"></a></h4>
 <p>Cylinder does not parse dynamic path segments into named route parameters for you.</p>
-<p>Instead, your handler receives the normal Werkzeug <code class="docutils literal notranslate"><span class="pre">request</span></code> object, and you can inspect the request path
-directly and interpret any remaining segments however your application needs.</p>
+<p>Instead, your handler can ask for the <code class="docutils literal notranslate"><span class="pre">remainder</span></code> parameter: a list of the URL path segments that come
+after the part of the path the handler’s file matched. You interpret those segments however your
+application needs.</p>
 <p>For example, with this layout:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>~/cylinder_sites
     |-- cylinder_main.py
@@ -469,26 +474,45 @@ directly and interpret any remaining segments however your application needs.</p
 </pre></div>
 </div>
 <p>a <code class="docutils literal notranslate"><span class="pre">GET</span></code> request to <code class="docutils literal notranslate"><span class="pre">/API/v1/users</span></code> and a request to <code class="docutils literal notranslate"><span class="pre">/API/v1/users/123</span></code> would both be handled by
-<code class="docutils literal notranslate"><span class="pre">users.ex.get.py</span></code>.</p>
-<p>Inside that handler, you can examine <code class="docutils literal notranslate"><span class="pre">request.path</span></code> and parse the remainder yourself:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">request</span><span class="p">,</span> <span class="n">response</span><span class="p">):</span>
-    <span class="n">path</span> <span class="o">=</span> <span class="n">request</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">rstrip</span><span class="p">(</span><span class="s2">&quot;/&quot;</span><span class="p">)</span>
-    <span class="n">parts</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">&quot;/&quot;</span><span class="p">)</span>
-
-    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">parts</span><span class="p">)</span> <span class="o">==</span> <span class="mi">4</span><span class="p">:</span>
-        <span class="c1"># /API/v1/users</span>
+<code class="docutils literal notranslate"><span class="pre">users.ex.get.py</span></code>, with these values for <code class="docutils literal notranslate"><span class="pre">remainder</span></code>:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/API/v1/users</span></code> → <code class="docutils literal notranslate"><span class="pre">[]</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/API/v1/users/123</span></code> → <code class="docutils literal notranslate"><span class="pre">[&quot;123&quot;]</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/API/v1/users/123/orders</span></code> → <code class="docutils literal notranslate"><span class="pre">[&quot;123&quot;,</span> <span class="pre">&quot;orders&quot;]</span></code></p></li>
+</ul>
+<p>Inside that handler, you decide which of those shapes are valid:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">response</span><span class="p">,</span> <span class="n">remainder</span><span class="p">,</span> <span class="n">abort</span><span class="p">):</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">remainder</span><span class="p">:</span>
         <span class="n">response</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="s2">&quot;list users&quot;</span>
-    <span class="k">elif</span> <span class="nb">len</span><span class="p">(</span><span class="n">parts</span><span class="p">)</span> <span class="o">==</span> <span class="mi">5</span><span class="p">:</span>
-        <span class="c1"># /API/v1/users/123</span>
-        <span class="n">user_id</span> <span class="o">=</span> <span class="n">parts</span><span class="p">[</span><span class="mi">4</span><span class="p">]</span>
+    <span class="k">elif</span> <span class="nb">len</span><span class="p">(</span><span class="n">remainder</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="n">user_id</span> <span class="o">=</span> <span class="n">remainder</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
         <span class="n">response</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;get user </span><span class="si">{</span><span class="n">user_id</span><span class="si">}</span><span class="s2">&quot;</span>
     <span class="k">else</span><span class="p">:</span>
-        <span class="n">response</span><span class="o">.</span><span class="n">status_code</span> <span class="o">=</span> <span class="mi">404</span>
-        <span class="n">response</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="s2">&quot;not found&quot;</span>
+        <span class="n">abort</span><span class="p">(</span><span class="mi">404</span><span class="p">)</span>
 
     <span class="k">return</span> <span class="n">response</span>
 </pre></div>
 </div>
+<p>Because <code class="docutils literal notranslate"><span class="pre">remainder</span></code> is relative to the handler’s own file, this code does not depend on how deep the file
+sits in the tree. It keeps working unchanged if you move <code class="docutils literal notranslate"><span class="pre">users.ex.get.py</span></code> to <code class="docutils literal notranslate"><span class="pre">/API/v2/</span></code>.</p>
+<p>A handler that takes no dynamic segments should reject them, otherwise it will also answer for every path
+beneath it:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">response</span><span class="p">,</span> <span class="n">remainder</span><span class="p">,</span> <span class="n">abort</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">remainder</span><span class="p">:</span>
+        <span class="n">abort</span><span class="p">(</span><span class="mi">404</span><span class="p">)</span>
+    <span class="n">response</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="s2">&quot;Hello Bar!&quot;</span>
+    <span class="k">return</span> <span class="n">response</span>
+</pre></div>
+</div>
+<p>A few details are worth knowing:</p>
+<ul class="simple">
+<li><p>Empty, <code class="docutils literal notranslate"><span class="pre">.</span></code> and <code class="docutils literal notranslate"><span class="pre">..</span></code> segments are dropped, so <code class="docutils literal notranslate"><span class="pre">/API/v1/users//123/</span></code> also gives <code class="docutils literal notranslate"><span class="pre">[&quot;123&quot;]</span></code>.</p></li>
+<li><p>When a static file is served, <code class="docutils literal notranslate"><span class="pre">remainder</span></code> is <code class="docutils literal notranslate"><span class="pre">[]</span></code>.</p></li>
+<li><p>Hooks and exception handlers receive the same <code class="docutils literal notranslate"><span class="pre">remainder</span></code> as the page handler for the request, not one
+relative to their own file.</p></li>
+<li><p>If no page handler matches at all (a <code class="docutils literal notranslate"><span class="pre">501</span></code> response), <code class="docutils literal notranslate"><span class="pre">remainder</span></code> holds every segment of the path.</p></li>
+<li><p>The full path is still available as <code class="docutils literal notranslate"><span class="pre">request.path</span></code> if you need it.</p></li>
+</ul>
 <p>Query string parameters continue to work normally through Werkzeug as well:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="n">request</span><span class="p">,</span> <span class="n">response</span><span class="p">):</span>
     <span class="n">last_name</span> <span class="o">=</span> <span class="n">request</span><span class="o">.</span><span class="n">args</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;lname&quot;</span><span class="p">)</span>
@@ -564,12 +588,15 @@ object for the current request</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">abort</span></code> — the
 <a class="reference external" href="https://werkzeug.palletsprojects.com/en/stable/exceptions/#simple-aborting">Werkzeug <code class="docutils literal notranslate"><span class="pre">abort()</span></code> function</a>,
 extended with support for redirect-style HTTP exceptions such as <code class="docutils literal notranslate"><span class="pre">301</span></code>, <code class="docutils literal notranslate"><span class="pre">302</span></code>, <code class="docutils literal notranslate"><span class="pre">303</span></code>, <code class="docutils literal notranslate"><span class="pre">307</span></code>, and <code class="docutils literal notranslate"><span class="pre">308</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">remainder</span></code> — the list of URL path segments left over after the page handler’s file was matched, as
+described in <a class="reference internal" href="#accessing-the-remaining-path">Accessing the remaining path</a></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">e</span></code> — the exception object, available only in exception handlers</p></li>
 </ul>
 <p>You do not need to declare parameters you are not using. Cylinder only passes the ones your <code class="docutils literal notranslate"><span class="pre">main()</span></code>
 function asks for.</p>
 <p>These are the built-in parameters provided by the framework.</p>
-<p><code class="docutils literal notranslate"><span class="pre">app_map()</span></code> can receive the same built-in framework parameters as page handlers, in any order.</p>
+<p><code class="docutils literal notranslate"><span class="pre">app_map()</span></code> can receive the same built-in framework parameters as page handlers, in any order, except for
+<code class="docutils literal notranslate"><span class="pre">remainder</span></code> and <code class="docutils literal notranslate"><span class="pre">e</span></code>: <code class="docutils literal notranslate"><span class="pre">app_map()</span></code> runs before any file has been matched.</p>
 <p>The most common form is <code class="docutils literal notranslate"><span class="pre">app_map(request)</span></code>, but you can include the others if you need them:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">app_map</span><span class="p">(</span><span class="n">request</span><span class="p">,</span> <span class="n">response</span><span class="p">,</span> <span class="n">logger</span><span class="p">,</span> <span class="n">abort</span><span class="p">):</span>
     <span class="o">...</span>
@@ -830,8 +857,8 @@ modify headers on redirect responses.</p>
 <section id="extra-parameters-on-main">
 <h3>Extra parameters on <code class="docutils literal notranslate"><span class="pre">main()</span></code><a class="headerlink" href="#extra-parameters-on-main" title="Link to this heading"></a></h3>
 <p>In addition to the built-in parameters provided by the framework (<code class="docutils literal notranslate"><span class="pre">request</span></code>, <code class="docutils literal notranslate"><span class="pre">response</span></code>, <code class="docutils literal notranslate"><span class="pre">logger</span></code>, <code class="docutils literal notranslate"><span class="pre">abort</span></code>,
-and, in exception handlers, <code class="docutils literal notranslate"><span class="pre">e</span></code>), your handlers can also receive arbitrary extra parameters defined by your
-application.</p>
+<code class="docutils literal notranslate"><span class="pre">remainder</span></code>, and, in exception handlers, <code class="docutils literal notranslate"><span class="pre">e</span></code>), your handlers can also receive arbitrary extra parameters
+defined by your application.</p>
 <p>These extra parameters come from an optional third value in the tuple returned by <code class="docutils literal notranslate"><span class="pre">app_map()</span></code>.</p>
 <p>That third value is a dictionary where you define any additional objects, helpers, or application resources
 you want Cylinder to make available to your page modules.</p>

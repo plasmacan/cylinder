@@ -219,13 +219,17 @@ To behave like a typical web app and return 404 responses for any unimplemented 
 `webapp1.ex.get.py` like so:
 
 ```python
-def main(request, response, abort):
-    if request.path != "/": abort(404)
+def main(response, remainder, abort):
+    if remainder:
+        abort(404)
     response.data = "Hello World!"
     return response
 ```
 
-More details about the abort() function are documented in the [abort()](#abort) section below.
+`remainder` is the list of URL path segments that come after the part this file matched, so it is empty
+only for a request to `/` itself. It is covered in
+[Accessing the remaining path](#accessing-the-remaining-path). More details about the abort() function are
+documented in the [abort()](#abort) section below.
 
 ### How requests are matched
 
@@ -338,8 +342,8 @@ For example, in a REST API you might expect:
 -   `DELETE /API/v1/users/<id>` to delete a specific user
 
 Cylinder does not use named dynamic route declarations. Instead, it matches each request to the most
-specific handler on disk, and any remaining path information stays available on the request object for your
-application code to interpret.
+specific handler on disk, and passes any remaining path segments to your handler in the `remainder`
+parameter for your application code to interpret.
 
 A layout for the example above might look like this:
 
@@ -366,8 +370,8 @@ In this layout:
 -   `DELETE /API/v1/users/<id>` is handled by `users.ex.delete.py`
 
 The important point is that Cylinder routes the request to the most specific matching handler file. It does
-not matter that `/users/<id>` contains dynamic path data after `/users`; that remaining path can be
-interpreted by your handler code using the request object.
+not matter that `/users/<id>` contains dynamic path data after `/users`; that remaining path is handed to
+your handler as `remainder`.
 
 For example, a `HEAD` request to `/API/v1/users` would be handled by `v1.ex.default.py`, because there is
 no more specific `HEAD` handler for that route. A `GET` request to `/API/v1/users` would still be handled
@@ -377,8 +381,9 @@ by `users.ex.get.py`.
 
 Cylinder does not parse dynamic path segments into named route parameters for you.
 
-Instead, your handler receives the normal Werkzeug `request` object, and you can inspect the request path
-directly and interpret any remaining segments however your application needs.
+Instead, your handler can ask for the `remainder` parameter: a list of the URL path segments that come
+after the part of the path the handler's file matched. You interpret those segments however your
+application needs.
 
 For example, with this layout:
 
@@ -394,28 +399,49 @@ For example, with this layout:
 ```
 
 a `GET` request to `/API/v1/users` and a request to `/API/v1/users/123` would both be handled by
-`users.ex.get.py`.
+`users.ex.get.py`, with these values for `remainder`:
 
-Inside that handler, you can examine `request.path` and parse the remainder yourself:
+-   `GET /API/v1/users` → `[]`
+-   `GET /API/v1/users/123` → `["123"]`
+-   `GET /API/v1/users/123/orders` → `["123", "orders"]`
+
+Inside that handler, you decide which of those shapes are valid:
 
 ```python
-def main(request, response):
-    path = request.path.rstrip("/")
-    parts = path.split("/")
-
-    if len(parts) == 4:
-        # /API/v1/users
+def main(response, remainder, abort):
+    if not remainder:
         response.data = "list users"
-    elif len(parts) == 5:
-        # /API/v1/users/123
-        user_id = parts[4]
+    elif len(remainder) == 1:
+        user_id = remainder[0]
         response.data = f"get user {user_id}"
     else:
-        response.status_code = 404
-        response.data = "not found"
+        abort(404)
 
     return response
 ```
+
+Because `remainder` is relative to the handler's own file, this code does not depend on how deep the file
+sits in the tree. It keeps working unchanged if you move `users.ex.get.py` to `/API/v2/`.
+
+A handler that takes no dynamic segments should reject them, otherwise it will also answer for every path
+beneath it:
+
+```python
+def main(response, remainder, abort):
+    if remainder:
+        abort(404)
+    response.data = "Hello Bar!"
+    return response
+```
+
+A few details are worth knowing:
+
+-   Empty, `.` and `..` segments are dropped, so `/API/v1/users//123/` also gives `["123"]`.
+-   When a static file is served, `remainder` is `[]`.
+-   Hooks and exception handlers receive the same `remainder` as the page handler for the request, not one
+    relative to their own file.
+-   If no page handler matches at all (a `501` response), `remainder` holds every segment of the path.
+-   The full path is still available as `request.path` if you need it.
 
 Query string parameters continue to work normally through Werkzeug as well:
 
@@ -503,6 +529,8 @@ The built-in parameters are:
 -   `abort` — the
     [Werkzeug `abort()` function](https://werkzeug.palletsprojects.com/en/stable/exceptions/#simple-aborting),
     extended with support for redirect-style HTTP exceptions such as `301`, `302`, `303`, `307`, and `308`
+-   `remainder` — the list of URL path segments left over after the page handler's file was matched, as
+    described in [Accessing the remaining path](#accessing-the-remaining-path)
 -   `e` — the exception object, available only in exception handlers
 
 You do not need to declare parameters you are not using. Cylinder only passes the ones your `main()`
@@ -510,7 +538,8 @@ function asks for.
 
 These are the built-in parameters provided by the framework.
 
-`app_map()` can receive the same built-in framework parameters as page handlers, in any order.
+`app_map()` can receive the same built-in framework parameters as page handlers, in any order, except for
+`remainder` and `e`: `app_map()` runs before any file has been matched.
 
 The most common form is `app_map(request)`, but you can include the others if you need them:
 
@@ -821,8 +850,8 @@ modify headers on redirect responses.
 ### Extra parameters on `main()`
 
 In addition to the built-in parameters provided by the framework (`request`, `response`, `logger`, `abort`,
-and, in exception handlers, `e`), your handlers can also receive arbitrary extra parameters defined by your
-application.
+`remainder`, and, in exception handlers, `e`), your handlers can also receive arbitrary extra parameters
+defined by your application.
 
 These extra parameters come from an optional third value in the tuple returned by `app_map()`.
 

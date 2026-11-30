@@ -77,3 +77,11 @@ def no_hook_fail_site_client(
     no_hook_fail_site_app,
 ):
     return no_hook_fail_site_app.test_client()
+
+
+@pytest.fixture()
+def remainder_site_client():
+    def app_map_func(request):
+        return "test_sites", "remainder_site"
+
+    return cylinder.get_app(app_map_func, logging.DEBUG).test_client()
