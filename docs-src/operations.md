@@ -22,6 +22,53 @@ Anything else is ordinary long-lived Python and needs a restart:
 Loading at request time has a consequence for what you put at the top of a handler file, which
 [Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file) explains.
 
+### Restarting automatically during development
+
+You do not have to do those restarts by hand. Werkzeug, which is installed with Cylinder, has a development
+server that watches the project's Python files and restarts the process when one changes. Use it while you
+work, and keep a production server for everything else:
+
+```python
+# cylinder_main.py
+import sys
+
+import cylinder
+import waitress
+from werkzeug.serving import run_simple
+
+def main():
+    app = cylinder.get_app(app_map)
+    if "--dev" in sys.argv:
+        run_simple("127.0.0.1", 8080, app, use_reloader=True, exclude_patterns=["*/my_webapps/*"])
+    else:
+        waitress.serve(app, host="127.0.0.1", port=8080)
+
+def app_map(request):
+    return "my_webapps", "webapp1"
+
+if __name__ == "__main__":
+    main()
+```
+
+Start it with `python cylinder_main.py --dev`. Edit a module that a handler imports, and about a second
+later requests are answered by the new code.
+
+A few things to know:
+
+-   **`exclude_patterns` leaves the handler files to Cylinder.** The reloader watches every `.py` file in
+    the project, not only imported modules. Without the pattern, saving a handler file restarts the process
+    too, which is slower than Cylinder loading it on the next request and discards anything held in memory.
+-   **Only Python files are watched.** To restart when another file changes, such as a configuration file
+    read at startup, list it in `extra_files`.
+-   **`cylinder_main.py` runs twice at startup.** The reloader runs it once to watch and once more, in a
+    child process, to serve. Anything it does at startup, including Cylinder's first log line, happens in
+    both.
+-   **A module that fails to import stops the server.** If an edit leaves a syntax error in a module that
+    `cylinder_main.py` imports, the restart fails, the traceback is printed, and the process exits. Fix the
+    error and start it again.
+
+The Werkzeug server is for development only. [Deployment](#deployment) covers production.
+
 ## Logging
 
 Every handler can ask for `logger`, a standard Python logger:

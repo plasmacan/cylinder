@@ -29,8 +29,9 @@ with an assistant. These are the reasons:
     a choice.
 -   **The feedback loop is tight.** A handler is loaded when it is requested, so the loop is edit, then
     `curl`, with no restart, and a traceback points at one file. Changes to ordinary modules that handlers
-    import do need a restart, which [a reloading server](large-applications.md#development-at-scale)
-    handles during development.
+    import do need a restart, which
+    [a reloading server](operations.md#restarting-automatically-during-development) handles during
+    development.
 
 ## What the skill file is
 

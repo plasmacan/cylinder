@@ -89,6 +89,10 @@ def main(response):
 Open <http://127.0.0.1:8080/foo/bar>. You did not restart anything: Cylinder loads handler files when a
 request arrives.
 
+That covers handler files. Once handlers import modules of your own, a change to one of those needs a
+restart, and [a reloading server](operations.md#restarting-automatically-during-development) does it for
+you.
+
 ## Step 3: another HTTP method
 
 To accept a `POST` at the same URL, add a file with `.post` in its name:
