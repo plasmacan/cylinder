@@ -249,6 +249,12 @@ Static files are sent with `Cache-Control: no-cache`. Despite the name, that all
 browser to check with the server before reusing its copy. The check costs one small `304` response, and it
 means an edited file is never shown stale.
 
+Cylinder tells whether a file has changed by its modification time and its size, as most web servers do. A
+file that is replaced by one with the same size and the same modification time looks unchanged, and
+browsers keep the copy they have. That can happen when a build gives every file a fixed time, as some
+container image builds do. If yours does, put a version or a hash of the content in the file's name, so
+that a changed file has a new URL.
+
 For files that never change at a given URL, such as assets with a version in their name, a late hook can
 tell browsers to stop checking:
 

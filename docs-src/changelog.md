@@ -3,6 +3,23 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
+## 0.3.3
+
+### Fixed in 0.3.3
+
+-   **An error or redirect no longer carries the `ETag` of the response it replaced.** When a request was
+    aborted after an `ETag` had been set, most often by a late hook that refused a static file, the error
+    response kept the `ETag` and `Accept-Ranges` headers of the file. A browser could store the error page
+    under the file's `ETag`, and later be told that the page was still current. Both headers are now
+    dropped, as `Location` already was. See [What survives an abort](errors.md#what-survives-an-abort).
+
+### Documentation in 0.3.3
+
+-   Routing explains
+    [how Cylinder tells that a static file has changed](routing.md#caching-and-partial-downloads), and when
+    a changed file can look unchanged.
+-   The package summary shown on PyPI was missing a word.
+
 ## 0.3.2
 
 ### Fixed in 0.3.2

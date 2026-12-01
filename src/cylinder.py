@@ -41,7 +41,7 @@ __author__ = "Chris Wheeler, Nick Gray"
 __copyright__ = "Copyright 2026, The Plasma Foundation Inc."
 __credits__ = ["Chris Wheeler", "Nick Gray"]
 __license__ = "Apache-2.0"
-__version__ = "v0.3.2"
+__version__ = "v0.3.3"
 __email__ = "Chris Wheeler <grintor@gmail.com>"
 __status__ = "Production"
 
@@ -266,8 +266,8 @@ def replace_response(old_response, new_response):
 
     The headers and cookies set on old_response are copied, and its call_on_close() callbacks will run
     when new_response is closed. Headers that describe old_response's body are left behind, and a header
-    that new_response sets itself, such as the Location of a redirect, is not overridden. A Location on
-    old_response is left behind too.
+    that new_response sets itself, such as the Location of a redirect, is not overridden. A Location, an
+    ETag and an Accept-Ranges on old_response are left behind too.
     """
     # abort(response) raises an exception whose response is the one already in use
     if new_response is old_response:
@@ -276,8 +276,14 @@ def replace_response(old_response, new_response):
     own_header_names = {name.lower() for name, _ in new_response.headers}
     for name, value in old_response.headers:
         is_cookie = name.lower() == "set-cookie"
-        # a Location belongs to the redirect or the "201 Created" that it was set for
-        is_tied_to_old_response = werkzeug.http.is_entity_header(name) or name.lower() == "location"
+        # A Location belongs to the redirect or the "201 Created" that it was set for. An ETag and an
+        # Accept-Ranges belong to the body they were sent with: on an error, a browser could store the
+        # error page under the ETag of the file, and later be told that the page is still current.
+        is_tied_to_old_response = werkzeug.http.is_entity_header(name) or name.lower() in (
+            "location",
+            "etag",
+            "accept-ranges",
+        )
         if is_cookie or (name.lower() not in own_header_names and not is_tied_to_old_response):
             new_response.headers.add(name, value)
 
