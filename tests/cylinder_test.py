@@ -1,4 +1,5 @@
 import logging
+import os
 import pathlib
 import re
 import sys
@@ -973,3 +974,68 @@ def test_app_map_can_redirect(caplog):
     response = _escape_site_app(caplog, app_map_func).test_client().get("/")
     assert response.status_code == 302
     assert response.headers["Location"] == "/maintenance"
+
+
+def _tmp_site_client(tmp_path, caplog):
+    """Return a client for a site whose root handler is tmp_path/site.ex.get.py."""
+
+    def app_map_func(request):
+        return tmp_path, "site"
+
+    return cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client()
+
+
+def test_edited_handler_takes_effect_on_the_next_request(tmp_path, caplog):
+    handler = tmp_path / "site.ex.get.py"
+    client = _tmp_site_client(tmp_path, caplog)
+
+    handler.write_text('def main():\n    return "first"\n')
+    assert client.get("/").text == "first"
+
+    handler.write_text('def main():\n    return "second, and longer"\n')
+    assert client.get("/").text == "second, and longer"
+
+
+def test_edit_that_keeps_the_length_takes_effect_within_the_same_second(tmp_path, caplog, monkeypatch):
+    # Python's bytecode cache cannot tell these two saves apart: it compares whole seconds and the length.
+    # Writing bytecode is the default, and is turned on here in case the environment turned it off.
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    handler = tmp_path / "site.ex.get.py"
+    client = _tmp_site_client(tmp_path, caplog)
+    saved_at = 1_800_000_000 * 10**9  # in nanoseconds; the two saves below are a millisecond apart
+
+    handler.write_text('def main():\n    return "1"\n')
+    os.utime(handler, ns=(saved_at, saved_at))
+    assert client.get("/").text == "1"
+
+    handler.write_text('def main():\n    return "2"\n')
+    os.utime(handler, ns=(saved_at + 10**6, saved_at + 10**6))
+    assert client.get("/").text == "2"
+
+
+def test_handler_file_runs_again_on_every_request(tmp_path, caplog):
+    # module-level state must not carry over from one request to the next
+    (tmp_path / "site.ex.get.py").write_text(
+        "calls = []\n\ndef main():\n    calls.append(1)\n    return str(len(calls))\n"
+    )
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/").text == "1"
+    assert client.get("/").text == "1"
+
+
+def test_handler_with_a_syntax_error_works_once_it_is_fixed(tmp_path, caplog):
+    handler = tmp_path / "site.ex.get.py"
+    client = _tmp_site_client(tmp_path, caplog)
+
+    handler.write_text("def main(:\n")
+    assert client.get("/").status_code == 500
+
+    handler.write_text('def main():\n    return "fixed"\n')
+    assert client.get("/").text == "fixed"
+
+
+def test_handler_file_knows_where_it_is(tmp_path, caplog):
+    (tmp_path / "site.ex.get.py").write_text("def main():\n    return __file__\n")
+
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == str(tmp_path.resolve() / "site.ex.get.py")

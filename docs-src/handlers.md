@@ -146,8 +146,9 @@ alongside `main()`.
 
 There is one thing to know. Cylinder loads handler files at request time, which is what lets you edit a
 page and see the change without restarting. It also means each handler file is executed again on every
-request that uses it. A handler file behaves more like a script that runs per request than like a normal
-imported module, and that has two consequences for code outside `main()`:
+request that uses it. Cylinder compiles a file only when it changes, but it runs the file every time. A
+handler file behaves more like a script that runs per request than like a normal imported module, and that
+has two consequences for code outside `main()`:
 
 -   **Module-level state does not persist.** A counter, cache, or connection pool defined at the top of a
     handler file is created again for each request, so it never accumulates anything.

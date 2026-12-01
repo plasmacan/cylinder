@@ -12,6 +12,17 @@ upgrade.
     same ID and their log records could not be told apart. The ID is now random. It keeps its form, `req_`
     followed by 13 hexadecimal digits. See [Request IDs](operations.md#request-ids).
 
+-   **An edit is no longer missed when it keeps a handler file's length.** If a handler file was saved
+    twice within one second and the second save left its length unchanged, such as changing a `1` to a `2`,
+    Cylinder kept running the first version. It now runs the second. See
+    [Reloading and restarts](operations.md#reloading-and-restarts).
+
+### Improved since 0.3.1
+
+-   **Requests are faster.** Cylinder compiles a handler file only when the file changes, and still runs it
+    for every request. In a benchmark of small pages, a request took 21% to 26% less time on Linux and 30%
+    to 39% less on Windows. Cylinder no longer writes `__pycache__` directories beside handler files.
+
 ## 0.3.1
 
 ### Fixed in 0.3.1
