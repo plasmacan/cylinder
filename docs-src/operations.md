@@ -229,6 +229,84 @@ app = ProxyFix(cylinder.get_app(app_map), x_for=1, x_proto=1, x_host=1)
 Set each number to the count of proxies you actually run that set that header. Trusting a header that no
 proxy of yours sets lets a client forge it.
 
+### Running under an ASGI server
+
+Cylinder is a WSGI framework, and it also runs under any ASGI server through an adapter. That lets you use
+servers such as Uvicorn or Hypercorn, deploy to hosting that expects ASGI, and run a Cylinder site in the
+same process as async code.
+
+Install [a2wsgi](https://pypi.org/project/a2wsgi/) and wrap the app:
+
+```python
+# cylinder_main.py
+import cylinder
+from a2wsgi import WSGIMiddleware
+
+def app_map(request):
+    return "my_webapps", "webapp1"
+
+app = cylinder.get_app(app_map)
+asgi_app = WSGIMiddleware(app)
+```
+
+Then point the ASGI server at the wrapped app, for example `uvicorn cylinder_main:asgi_app`.
+
+The adapter runs each request on a worker thread, so nothing about your handlers changes. These were
+checked with a2wsgi 1.10 on Uvicorn 0.55: pages, form and JSON posts, `abort()` and redirects, static files
+with conditional and range requests, `HEAD`, responses streamed a piece at a time, and
+[cleanup callbacks](composition.md#cleaning-up-after-a-request).
+
+#### Next to async code
+
+The main reason to do this is to put a Cylinder site beside something that needs async, such as a WebSocket
+endpoint. Mount the wrapped app inside an async framework. With [Starlette](https://www.starlette.io/):
+
+```python
+import cylinder
+from a2wsgi import WSGIMiddleware
+from starlette.applications import Starlette
+from starlette.routing import Mount, WebSocketRoute
+
+def app_map(request):
+    return "my_webapps", "webapp1"
+
+async def echo(websocket):
+    await websocket.accept()
+    async for message in websocket.iter_text():
+        await websocket.send_text(f"echo: {message}")
+
+cylinder_app = cylinder.get_app(app_map)
+
+asgi_app = Starlette(
+    routes=[
+        WebSocketRoute("/ws", echo),
+        Mount("/", app=WSGIMiddleware(cylinder_app)),
+    ]
+)
+```
+
+`/ws` is handled by the async endpoint, and every other URL goes to Cylinder.
+
+#### What the adapter does not change
+
+-   **Handlers are still synchronous.** A handler cannot be `async def`. Each request in progress occupies
+    a worker thread, so this brings no extra concurrency.
+-   **Cylinder itself does not handle WebSockets.** They belong to the async app you mount it in.
+-   **A request body sent without a `Content-Length` arrives empty.** Werkzeug only reads a chunked body
+    when the server says the input stream ends cleanly, and the adapter does not say so. It does end
+    cleanly, so you can say it yourself:
+
+    ```python
+    def input_terminated(environ, start_response):
+        environ["wsgi.input_terminated"] = True
+        return app(environ, start_response)
+
+    asgi_app = WSGIMiddleware(input_terminated)
+    ```
+
+    Browsers and most clients send a `Content-Length`, so this only matters for clients that stream an
+    upload.
+
 ### Static files in production
 
 Cylinder serves static files in chunks without reading them into memory. It

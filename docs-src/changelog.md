@@ -45,6 +45,8 @@ upgrade.
 -   A [skill file for AI coding assistants](ai-assistants.md) is published with the documentation.
 -   A new page covers [large applications](large-applications.md): why the model scales, how to lay out a
     big project, and the limits.
+-   Operations explains how to [run under an ASGI server](operations.md#running-under-an-asgi-server),
+    alone or beside async code.
 
 ## 0.2.3
 

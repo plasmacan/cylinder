@@ -78,8 +78,10 @@ Cylinder suits anything that answers HTTP requests with pages or data: server-re
 tools, JSON APIs, and large applications made of all three. One process can serve several sites, each in
 its own directory.
 
-It is a WSGI framework, so it does not do async request handling or WebSockets. If you need those, or you
-want an ORM, an admin interface, and form handling built in, a different framework will serve you better.
+It is a WSGI framework, so its handlers are synchronous and it does not handle WebSockets itself. It can
+[run under an ASGI server](operations.md#running-under-an-asgi-server), mounted beside async code that
+does. If you want async handlers throughout, or an ORM, an admin interface, and form handling built in, a
+different framework will serve you better.
 
 ## A tour of the documentation
 
