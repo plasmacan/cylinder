@@ -7,7 +7,8 @@ requests, and deployment.
 
 Cylinder has no development mode. Page handlers, hooks, and error handlers are loaded when a request
 arrives, so a change to one of those files takes effect on the next request, in development and in
-production alike.
+production alike. Cylinder sees a change as a different modification time or size, so a tool that replaces
+a file and keeps both will not be noticed.
 
 Anything else is ordinary long-lived Python and needs a restart:
 

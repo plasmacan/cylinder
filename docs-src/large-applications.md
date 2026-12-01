@@ -188,6 +188,7 @@ shows how to set it up.
     shown above.
 -   **A handler answers for the paths beneath it.** Handlers that take no dynamic segments should
     [reject them](routing.md#returning-404-for-paths-you-do-not-serve).
--   **Handler files run on every request.** They are loaded from disk each time. Keep work out of the top
-    of a handler file, as [Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file) explains.
+-   **Handler files run on every request.** They are checked on disk and run again each time. Keep work out
+    of the top of a handler file, as [Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file)
+    explains.
 -   **Cylinder brings no ORM, forms, or admin interface.** You choose those libraries and pass them in.

@@ -41,7 +41,7 @@ __author__ = "Chris Wheeler, Nick Gray"
 __copyright__ = "Copyright 2026, The Plasma Foundation Inc."
 __credits__ = ["Chris Wheeler", "Nick Gray"]
 __license__ = "Apache-2.0"
-__version__ = "v0.3.1"
+__version__ = "v0.3.2"
 __email__ = "Chris Wheeler <grintor@gmail.com>"
 __status__ = "Production"
 
@@ -49,6 +49,8 @@ __status__ = "Production"
 log_queue_length = 1000
 werkzeug_local = werkzeug.local.Local()
 global_proxy = werkzeug_local("global_proxy")
+# the compiled code of every handler file used so far, as {path: (version, code)}; see get_code()
+handler_code = {}
 
 log_formatter = logging.Formatter(
     "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n",
@@ -301,8 +303,24 @@ def get_module(path):
         return None
     spec = importlib.util.spec_from_file_location(path, path)
     dynamic_module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(dynamic_module)
+    exec(get_code(spec.loader, path), dynamic_module.__dict__)
     return dynamic_module
+
+
+def get_code(loader, path):
+    """Return the compiled code of a handler file, compiling it only when the file has changed.
+
+    Compiling is most of the cost of loading a file, and the code is still run for every request, so a
+    handler file keeps no state between requests. The code is compiled from the source and not taken
+    from python's bytecode cache: that cache compares modification times in whole seconds, so it misses
+    an edit that keeps the file's length and is made within a second of the last one.
+    """
+    stat = os.stat(path)
+    version = (stat.st_mtime_ns, stat.st_size)
+    cached = handler_code.get(path)
+    if not cached or cached[0] != version:
+        cached = handler_code[path] = (version, loader.source_to_code(loader.get_data(path), path))
+    return cached[1]
 
 
 def get_http_error_handler(error_code):
@@ -349,8 +367,8 @@ def is_static_file(path):
     is_hidden = any(part.startswith(".") for part in url_parts)
     # also covers .pyc and .pyz, and leftover copies of source such as .py~ and .py.bak
     is_python = ".py" in path.name.lower()
-    # .resolve() enforces case to match, as in find_processor()
-    return not is_hidden and not is_python and os.path.isfile(path) and str(path.resolve()) == str(path)
+    # realpath() enforces case to match, as in find_processor()
+    return not is_hidden and not is_python and os.path.isfile(path) and os.path.realpath(path) == str(path)
 
 
 def find_processor(suffix_list):
@@ -358,11 +376,8 @@ def find_processor(suffix_list):
     for depth, path in enumerate(global_proxy.search_paths):
         for suffix in suffix_list:
             potential_file = f"{path}.{suffix}.py"
-            # pathlib .resolve() is here to handle the case-insensitivity of windows. Enforces case to match
-            if (
-                os.path.isfile(potential_file)
-                and str(pathlib.Path(potential_file).resolve()) == potential_file
-            ):
+            # realpath() is here to handle the case-insensitivity of windows. Enforces case to match
+            if os.path.isfile(potential_file) and os.path.realpath(potential_file) == potential_file:
                 return potential_file, depth
     return None, None
 
