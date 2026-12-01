@@ -71,3 +71,16 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
     home page such as `#static-files`, so `docs-src/index.md` keeps a target for each of them. A test lists
     them.
 -   **Run the examples.** Code in the documentation should be code that was run.
+
+## Releasing
+
+1.  Set `__version__` in `src/cylinder.py` to the new version, with a leading `v`, such as `v0.3.0`.
+2.  In `docs-src/changelog.md`, rename the `Unreleased` section to the version number, and its headings
+    from "since" the old version to "in" the new one. Headings must be unique within the page, which is why
+    they carry the version.
+3.  Merge that change to `main`.
+4.  Publish a GitHub release whose tag is the same version, such as `v0.3.0`. The release workflow checks
+    that the tag matches `__version__`, then uploads to Test PyPI and to PyPI.
+
+A tag on its own does not publish anything; the workflow runs when a release is published. The README at
+that commit becomes the project description on PyPI and cannot be changed afterwards.
