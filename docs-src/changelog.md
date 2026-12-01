@@ -3,6 +3,15 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
+## Unreleased
+
+### Fixed since 0.3.0
+
+-   **A failing `500` handler runs once.** A `500` error handler that raised an exception, or called
+    `abort(500)`, was run a second time to answer for its own failure, so anything it did before failing,
+    such as sending an alert, happened twice. The client still gets a plain `500`, and the traceback is
+    still logged. See [Cylinder always answers](errors.md#cylinder-always-answers).
+
 ## 0.3.0
 
 ### Added in 0.3.0
