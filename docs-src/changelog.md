@@ -52,6 +52,9 @@ upgrade.
     Windows.
 -   Deployment explains how to use every core by running
     [a process for each core](deployment.md#a-process-for-each-core) behind nginx.
+-   Routing and Security describe a webapp directory as
+    [code and content in one tree](routing.md#static-files): Python files run, and every other file is
+    served as it is. What is served has not changed.
 
 ## 0.3.3
 

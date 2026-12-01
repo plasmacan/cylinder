@@ -59,7 +59,7 @@ A handler file is named `<name>.<kind>.<method>.py`.
 -   `<kind>` is `ex` (page handler), `eh` (early hook), or `lh` (late hook).
 -   `<method>` is the HTTP method in lowercase, or `default` for any method without its own file.
 -   `<name>.<status>.py`, such as `webapp1.404.py`, is an error handler for that status code.
--   Any other file in the webapp directory is a static file.
+-   Any other file in the webapp directory is content: a static file, served as it is at its own path.
 
 There are no `index` files. `/foo` is handled by `foo.ex.get.py`, and pages beneath it live in a `foo`
 directory next to that file.
@@ -115,9 +115,10 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     headers and cookies set earlier. Set success-only headers such as `Cache-Control: public` after the
     last point where the handler might abort. A late hook runs on errors and redirects too, so check
     `response.status_code` there; for static files accept `200`, `206`, and `304`.
-8.  **Keep non-public files out of the webapp directory.** Everything in it is served, except paths with a
-    segment starting with `.` and filenames containing `.py`. Templates, databases, and configuration go
-    beside it.
+8.  **Treat the webapp directory as code plus public content.** It works like the directory of a PHP site:
+    Python files run and are never served, and every other file is served as it is, except paths with a
+    segment starting with `.`. Put images, stylesheets, and scripts for the browser in it, beside the pages
+    that use them. Templates, databases, and configuration go beside the directory, not in it.
 9.  **Match the case of the URL.** Matching is case-sensitive on every operating system.
 
 ## Matching, in brief
