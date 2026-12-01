@@ -28,8 +28,10 @@ Every handler file is named in three parts:
 The file that handles `/foo/bar` is named `bar` and lives in the `foo` directory. The file that handles the
 root of the site is named after the webapp and lives beside the webapp's directory.
 
-Matching is case-sensitive on every operating system, including Windows. A directory named `API` matches
-`/API/...` and does not match `/api/...`.
+Matching is case-sensitive on every operating system. A directory named `API` matches `/API/...` and does
+not match `/api/...`. That holds on Windows and macOS too, where the filesystem itself would open the
+directory under either spelling, so a site answers the same URLs on a developer's machine as on a Linux
+server.
 
 ## Why there are no index files
 
@@ -72,7 +74,8 @@ The method is part of the filename, so one URL can have a separate file for each
 -   `.get`, `.post`, `.put`, `.delete` and so on handle that one method.
 -   `.default` handles any method that has no file of its own at that path.
 -   Custom methods work too. `bar.ex.move.py` handles `MOVE /foo/bar`. Method names must be alphabetic, and
-    `DEFAULT` is reserved.
+    `DEFAULT` is reserved. No file can be named for any other method, such as `M-SEARCH`, so a request that
+    uses one [gets a `501`](#when-nothing-matches).
 
 ### HEAD requests
 
@@ -146,6 +149,10 @@ If no page handler serves the request, the response depends on the method:
 A `GET` asks what is at a URL, and the answer is that nothing is. For any other method, Cylinder cannot
 tell a URL that does not exist from one that does not accept that method, so it answers that nothing
 implements the method there.
+
+A method that no file can be named for is answered the same way. That is a method that is not alphabetic,
+such as `M-SEARCH`, or the reserved `DEFAULT`. No page handler serves it, not even a `.default` one, so the
+response is a `501`. The `.default` hooks run for it as they do for any request.
 
 A site therefore needs no code to turn down a URL that nobody wrote a page for. The response is built like
 any other error: the [early hooks](hooks.md) run first, then the
@@ -240,6 +247,64 @@ A few details about `remainder`:
 -   To see whether a handler asks, Cylinder loads its file. A handler that is passed over is not called,
     but the code at [the top of its file](handlers.md#what-belongs-at-the-top-of-a-handler-file) runs.
 -   The full path is still available as `request.path`, and the query string as `request.args`.
+
+### Keep URLs flat
+
+A dynamic segment ends the part of a URL that the tree can route. No directory stands for "any value", so
+nothing can be placed beneath `/users/123`. For `/users/123/posts/456`, the handler for `/users` receives
+`["123", "posts", "456"]` and has to take it apart itself.
+
+So do not nest one resource under another. Give each kind of resource a path of its own, with its ID as the
+only dynamic segment, and say how resources are related in the query string:
+
+| Instead of                      | Use                  |
+| ------------------------------- | -------------------- |
+| `/users/123/posts`              | `/posts?user=123`    |
+| `/users/123/posts/456`          | `/posts/456`         |
+| `/users/123/posts/456/comments` | `/comments?post=456` |
+
+```text
+        |-- /API
+            |-- /v1
+                |-- comments.ex.get.py
+                |-- posts.ex.get.py
+                |-- users.ex.get.py
+```
+
+`posts.ex.get.py` returns one post by its ID, or lists the posts that the query string asks for:
+
+```python
+import json
+
+def main(request, remainder, abort, posts):
+    if not remainder:
+        user = request.args.get("user")
+        return json.dumps([post for post in posts.values() if not user or post["user"] == user])
+
+    if len(remainder) > 1 or remainder[0] not in posts:
+        abort(404)
+
+    return json.dumps(posts[remainder[0]])
+```
+
+Here `posts` is an [extra parameter](composition.md#extra-parameters-on-main) that stands in for a
+database.
+
+Flat URLs are the better shape for an API on any framework, not a way around a limit:
+
+-   **They are easier to keep in your head.** Each kind of resource is in one place, and the code for
+    `/posts/456` is in `posts.ex.get.py`, at a path you can work out.
+-   **They are easier to call.** A program that holds the ID of a post builds the URL from that one value.
+    It does not have to know which user the post belongs to, or carry that around.
+-   **Filters combine.** `/posts?user=123&tag=python` needs no new path. A nested URL can name one parent.
+
+This relies on an ID that identifies a resource without its parent, as a database key does. Whether a
+visitor may see a post is decided from the post and the visitor, in either shape: a parent in the URL is
+not a permission check.
+
+If a nested URL has to exist, for example to match an API that is already published, the handler above the
+first dynamic segment asks for `remainder` and checks each shape it serves, as in
+[Accessing the remaining path](#accessing-the-remaining-path).
 
 ## Static files
 

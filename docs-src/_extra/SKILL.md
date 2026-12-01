@@ -138,6 +138,11 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 **Add a page.** Create `<dir>/<name>.ex.get.py` with a `main()`. No restart is needed for handler, hook, or
 error handler files. Changes to `cylinder_main.py` or to imported modules need a restart.
 
+**Choose URLs for an API.** Keep them flat. Nothing can be routed beneath a dynamic segment, so do not nest
+one resource under another. Give each kind of resource its own path, with its ID as the only dynamic
+segment, and relate resources in the query string: `/posts/456` and `/posts?user=123`, not
+`/users/123/posts/456`.
+
 **Share an object with handlers.** Create it once in `cylinder_main.py`, add it to the dictionary returned
 by `app_map()`, and name it as a parameter in the handlers that need it.
 

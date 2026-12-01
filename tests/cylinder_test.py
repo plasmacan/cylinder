@@ -50,15 +50,12 @@ def test_g(foo_site_client):
 
 def test_reserved_method(foo_site_client):
     response = foo_site_client.open("/", method="DEFAULT")
-    assert response.status_code == 500
-    assert b"is reserved" in response.data
+    assert response.status_code == 501
 
 
 def test_bad_method_case(foo_site_client):
     response = foo_site_client.open("/", method="f12")
-    assert response.status_code == 500
-    print(response.data)
-    assert b"only alpha" in response.data
+    assert response.status_code == 501
 
 
 def test_bad_case(foo_site_client):
@@ -1307,3 +1304,121 @@ def test_late_hooks_above_still_run_after_one_below_them_fails(tmp_path, caplog)
     assert response.status_code == 500
     # the root hook has the last word on the error too, and the hook that failed is not run again
     assert response.headers.getlist("Ran") == ["page", "admin-late", "root-late"]
+
+
+def test_method_that_cannot_name_a_file_runs_the_default_hooks_and_no_page(tmp_path, caplog):
+    client = _hook_chain_site(tmp_path, caplog, {
+        "site.eh.default.py": _hook("root-early"),
+        "site.lh.default.py": _hook("root-late"),
+    })
+
+    assert client.open("/admin/reports", method="MOVE").headers.getlist("Ran") == [
+        "root-early", "page", "root-late"
+    ]
+    for method in ("DEFAULT", "M-SEARCH"):
+        response = client.open("/admin/reports", method=method)
+
+        # reports.ex.default.py answers for every method that could have a file of its own, and no other
+        assert response.status_code == 501, method
+        assert response.headers.getlist("Ran") == ["root-early", "root-late"], method
+
+
+def test_method_that_cannot_name_a_file_is_answered_by_the_error_handler(tmp_path, caplog):
+    (tmp_path / "site.ex.default.py").write_text(HOME_PAGE)
+    (tmp_path / "site.501.py").write_text('def main(request):\n    return "no " + request.method\n')
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.open("/", method="M-SEARCH").text == "no M-SEARCH"
+
+
+def test_url_below_a_static_file_is_not_the_file(tmp_path, caplog):
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "notes.txt").write_text("notes")
+    (tmp_path / "site.ex.get.py").write_text(PAGE_THAT_ASKS_FOR_REMAINDER)
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/notes.txt").text == "notes"
+    assert client.get("/notes.txt/extra").text == "saw notes.txt/extra"
+
+
+def test_url_below_a_missing_directory_costs_no_more_for_being_longer(tmp_path, caplog, monkeypatch):
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site.404.py").write_text('def main(remainder):\n    return str(len(remainder))\n')
+    client = _tmp_site_client(tmp_path, caplog)
+    probes = []
+    is_file = os.path.isfile
+    monkeypatch.setattr(os.path, "isfile", lambda path: probes.append(path) or is_file(path))
+
+    assert client.get("/missing/a").text == "2"
+    probes_for_a_short_url = len(probes)
+    probes.clear()
+
+    # every segment is still in remainder, but no file is looked for below a directory that is not there
+    assert client.get("/missing/" + "a/" * 2000).text == "2001"
+    assert len(probes) == probes_for_a_short_url
+
+
+def _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch):
+    """Return a client for a site on a filesystem like the default one on macOS.
+
+    There a file opens by its name in any letter case, and realpath() returns the case it was given. The
+    filesystem of windows has the first half of that, and the second half is put on here, so that a test
+    means the same on windows as on macOS. Where the filesystem tells letter case apart, it turns down
+    the same names by itself.
+    """
+    monkeypatch.setattr(cylinder, "realpath_gives_spelling", False)
+    monkeypatch.setattr(os.path, "realpath", lambda path, **options: os.path.abspath(path))
+    (tmp_path / "site" / "Admin" / "2024").mkdir(parents=True)
+    (tmp_path / "site" / "Admin.eh.default.py").write_text(_hook("admin-hook"))
+    (tmp_path / "site" / "Admin" / "Report.ex.get.py").write_text('def main():\n    return "report"\n')
+    (tmp_path / "site" / "Admin" / "Logo.txt").write_text("logo")
+    (tmp_path / "site" / "Admin" / "2024" / "Notes.txt").write_text("notes")
+    return _tmp_site_client(tmp_path, caplog)
+
+
+def test_names_are_matched_in_the_letter_case_they_have_on_disk(tmp_path, caplog, monkeypatch):
+    client = _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch)
+    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+
+    assert client.get("/").text == "home"
+    response = client.get("/Admin/Report")
+    assert (response.text, response.headers.getlist("Ran")) == ("report", ["admin-hook"])
+    assert client.get("/Admin/Logo.txt").text == "logo"
+    # a name without letters has one spelling only
+    assert client.get("/Admin/2024/Notes.txt").text == "notes"
+
+
+@pytest.mark.parametrize("url", [
+    "/Admin/report",  # a page handler
+    "/Admin/logo.txt",  # a static file
+    "/admin/Report",  # a directory above a page handler
+    "/ADMIN/Logo.txt",  # a directory above a static file
+    "/Admin/2024/notes.txt",
+])
+def test_name_in_another_letter_case_is_not_found(tmp_path, caplog, monkeypatch, url):
+    client = _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch)
+
+    response = client.get(url)
+
+    assert response.status_code == 404
+    # the hook is passed over along with the page: nothing ran that the URL did not spell exactly
+    assert response.headers.getlist("Ran") == (["admin-hook"] if url.startswith("/Admin/") else [])
+
+
+def test_site_name_in_another_letter_case_finds_nothing(tmp_path, caplog, monkeypatch):
+    _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch)
+    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+    client = cylinder.get_app(lambda request: (tmp_path, "SITE"), log_handler=caplog.handler).test_client()
+
+    assert client.get("/").status_code == 404
+    assert client.get("/Admin/Report").status_code == 404
+
+
+def test_name_is_found_where_its_other_spelling_exists_too(tmp_path, caplog, monkeypatch):
+    client = _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch)
+    # Where the filesystem tells letter case apart, these are two files. Where it does not, the second
+    # line writes to the first file. Either way the first name is the one on disk.
+    (tmp_path / "site" / "aB.txt").write_text("first")
+    (tmp_path / "site" / "Ab.txt").write_text("second")
+
+    assert client.get("/aB.txt").status_code == 200

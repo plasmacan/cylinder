@@ -181,5 +181,7 @@ The fourth request returns a `404` with a JSON body, and the fifth a `405` with 
     one error handler per status.
 -   Adding `/API/orders` means adding `orders.ex.get.py`. The content type and error format already apply
     to it.
+-   Each kind of resource gets a path of its own. The orders of one user are `/API/orders?user=1`, not
+    `/API/users/1/orders`. See [Keep URLs flat](routing.md#keep-urls-flat).
 -   Protecting the API takes one more file, an
     [early hook](hooks.md#example-protecting-a-section-of-a-site) named `API.eh.default.py`.

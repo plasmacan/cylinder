@@ -141,9 +141,9 @@ Set these on the `cylinder` module before calling `get_app()`.
 | Status | When                                                                        |
 | ------ | --------------------------------------------------------------------------- |
 | `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
-| `500`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |
 | `404`  | No page handler serves a `GET` or `HEAD` request                            |
 | `501`  | No page handler serves a request with any other method                      |
+| `501`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |
 | others | Whatever a handler passes to `abort()`                                      |
 
 Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`.
