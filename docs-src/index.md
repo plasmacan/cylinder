@@ -81,7 +81,7 @@ tools, JSON APIs, and large applications made of all three. One process can serv
 its own directory.
 
 It is a WSGI framework, so its handlers are synchronous and it does not handle WebSockets itself. It can
-[run under an ASGI server](operations.md#running-under-an-asgi-server), mounted beside async code that
+[run under an ASGI server](deployment.md#running-under-an-asgi-server), mounted beside async code that
 does. If you want async handlers throughout, or an ORM, an admin interface, and form handling built in, a
 different framework will serve you better.
 
@@ -106,7 +106,8 @@ code and hidden files held back.
 (dynamic-paths-dynamic-route-handling)=
 
 **[Paths with dynamic parts](routing.md#dynamic-paths).** For a URL such as `/users/123`, the handler for
-`/users` receives `["123"]` as its `remainder`.
+`/users` asks for `remainder` and receives `["123"]`. A handler that does not ask serves its own path only,
+so a URL nobody wrote a page for is a `404`.
 
 ### Handlers
 
@@ -162,7 +163,8 @@ together, and one on [large applications](large-applications.md).
 
 ### Operations and development
 
-Running, testing, and deploying. See [Testing](testing.md) and [Operations](operations.md).
+Running, testing, and deploying. See [Testing](testing.md), [Operations](operations.md), and
+[Deployment](deployment.md).
 
 (testing)=
 
@@ -179,6 +181,9 @@ Running, testing, and deploying. See [Testing](testing.md) and [Operations](oper
 (thread-safety)=
 
 **[Thread safety](operations.md#thread-safety).** Share state between requests safely.
+
+**[Deployment](deployment.md).** WSGI and ASGI servers, reverse proxies, more threads for requests that
+wait, and a process for each core.
 
 ## Reference and project pages
 

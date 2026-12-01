@@ -74,8 +74,10 @@ my_webapps
             |-- bar.ex.get.py
 ```
 
-`webapp1.404.py` now builds every `404` response on the site, and `webapp1.400.py` every `400`. An error
-handler is a `main()` function like any other:
+`webapp1.404.py` now builds every `404` response on the site, and `webapp1.400.py` every `400`. That
+includes the `404` Cylinder raises itself for a URL that
+[no page handler serves](routing.md#when-nothing-matches). An error handler is a `main()` function like any
+other:
 
 ```python
 def main(request, response):
@@ -192,7 +194,7 @@ def main(request, response, abort):
 The supported redirect codes are `301`, `302`, `303`, `307`, and `308`.
 
 Redirects do not use error handler files. Cylinder builds the redirect response itself. Late hooks still
-run on it, so they can add headers, unless the redirect was raised by the late hook.
+run on it, so they can add headers. A late hook that raises the redirect itself is not run again.
 
 ## Custom status codes
 
@@ -227,10 +229,14 @@ error. Without such a file, the response is built from the class's name and desc
 
 For a request that ends in an error, Cylinder runs:
 
-1.  the early hook, if there is one
+1.  the early hooks, from the site root down
 2.  the page handler, up to the point where it calls `abort()` or raises
 3.  the most specific error handler for that status code, if there is one
-4.  the late hook, if there is one
+4.  the late hooks, from the URL back up
+
+When no page handler serves the request, there is nothing to run at step 2, and the error is the `404` or
+`501` that Cylinder raises in its place. The early hooks have already run by then. When an early hook is
+what raises the error, the early hooks below it are skipped along with the page handler.
 
 Given this layout:
 

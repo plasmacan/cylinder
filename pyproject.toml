@@ -17,7 +17,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
 ]
-dependencies = ["werkzeug"]
+dependencies = ["werkzeug>=3.1.7"]
 
 [[project.authors]]
 name = "Chris Wheeler"
@@ -38,7 +38,7 @@ package-dir = {"" = "src"}
 version = {attr = "cylinder.__version__"}
 
 [tool.ruff]
-target-version = "py313"
+target-version = "py310"
 line-length = 107 # 107 is the Github diff-view line-wrap limit on a 1080 monitor at 1x zoom
 exclude = [
     "tests/*",

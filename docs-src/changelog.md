@@ -3,6 +3,56 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
+## 0.4.0
+
+### Changed in 0.4.0
+
+-   **A page handler serves the paths beneath it only if it asks for `remainder`.** A handler used to
+    answer for every path beneath its own that had no closer match, so an unknown URL returned `200` unless
+    the handler checked `remainder` and called `abort(404)`. A handler without `remainder` in its signature
+    now serves its own path only. For a path beneath it, it is passed over as if it were not there, and the
+    request goes to the nearest handler above that does ask. A handler that already asks for `remainder`
+    behaves as before. **If a handler of yours answers for deeper paths without asking, for example a root
+    handler that looks at `request.path`, add `remainder` to its parameters.** A check such as
+    `if remainder: abort(404)` in a handler that takes no dynamic segments can be removed, together with
+    the parameter. See [Dynamic paths](routing.md#dynamic-paths).
+-   **A `GET` or `HEAD` that no page handler serves gets `404 Not Found`.** It used to get
+    `501 Not Implemented`, which every other method still gets. This is also the answer for a static file
+    that does not exist, on a site with no page handler above it. See
+    [When nothing matches](routing.md#when-nothing-matches).
+-   **The early hook runs before a request that no page handler serves is turned down.** It used to be
+    skipped for such a request. A hook that checks authentication now answers before the `404` does, and
+    the headers and cookies an early hook sets are on the `404` or `501` response.
+-   **Every hook between the site root and the URL runs.** Cylinder used to run one early hook and one late
+    hook for a request, the closest of each, so a hook added for a section switched off the hooks above it
+    there. Early hooks now run from the site root down to the URL, and late hooks from the URL back up,
+    with one hook of each kind per path. An authentication check in a hook at the root can no longer be
+    lost, and a late hook at the root has the last word on every response. **If a hook of yours repeats
+    what a hook above it does, that work now happens twice, so remove the repeat. If a hook was added to
+    replace one above it, move the exception into the hook above.** After a late hook fails, the late hooks
+    above it still run, on the error. See
+    [Every hook on the path runs](hooks.md#every-hook-on-the-path-runs).
+-   **Requires Werkzeug 3.1.7 or newer.** The package metadata now says so. It is the oldest release that
+    passes Cylinder's tests: earlier ones leave the `Accept-Ranges` header off a static file that is sent
+    whole.
+
+### Documentation in 0.4.0
+
+-   **Deployment has its own page.** The sections on WSGI servers, reverse proxies, ASGI servers, and
+    static files in production moved from Operations to [Deployment](deployment.md), and kept their
+    anchors. An old link to one of them now opens the Operations page at the top.
+-   **The reverse proxy instructions now work under Waitress.** They said to wrap the app in `ProxyFix`.
+    Waitress removes the forwarding headers before the app sees them, so under Waitress that had no effect,
+    and `request.remote_addr`, `request.scheme`, and `request.host` stayed the proxy's. Deployment now
+    shows Waitress's own `trusted_proxy` settings. If you followed the earlier instructions with Waitress,
+    switch to them. See [Behind a reverse proxy](deployment.md#behind-a-reverse-proxy).
+-   Deployment explains how to serve
+    [many slow requests at once](deployment.md#many-slow-requests-at-once): Waitress starts with 4 threads
+    and 100 connections, how to raise both, and why `connection_limit` must stay at 500 or below on
+    Windows.
+-   Deployment explains how to use every core by running
+    [a process for each core](deployment.md#a-process-for-each-core) behind nginx.
+
 ## 0.3.3
 
 ### Fixed in 0.3.3
@@ -107,7 +157,7 @@ upgrade.
 -   A [skill file for AI coding assistants](ai-assistants.md) is published with the documentation.
 -   A new page covers [large applications](large-applications.md): why the model scales, how to lay out a
     big project, and the limits.
--   Operations explains how to [run under an ASGI server](operations.md#running-under-an-asgi-server),
+-   Operations explains how to [run under an ASGI server](deployment.md#running-under-an-asgi-server),
     alone or beside async code.
 
 ## 0.2.3

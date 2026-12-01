@@ -144,25 +144,15 @@ def main(response):
 `.lh` marks a late hook, and `.default` means it runs for every HTTP method. Every response from the site
 now carries that header, including the pages you wrote before the hook existed.
 
-## Step 5: a real 404
+## Step 5: a custom 404 page
 
-Try <http://127.0.0.1:8080/no/such/page>. You get `Hello World!`, because a handler also answers for every
-path beneath it that has no closer match. The root handler is the closest match for a URL nobody wrote a
-file for.
+Try <http://127.0.0.1:8080/no/such/page>. You get Werkzeug's plain `404` page. Nobody wrote a file for that
+URL, and a handler answers for its own path only, so `webapp1.ex.get.py` is not run for it.
 
-A handler can ask what was left over. `remainder` is the list of path segments that come after the part of
-the URL the handler's file matched. Change `webapp1.ex.get.py` to refuse them:
+A handler that should answer for the paths beneath it, such as `/users/123`, asks for them.
+[Routing](routing.md#dynamic-paths) shows how.
 
-```python
-def main(response, remainder, abort):
-    if remainder:
-        abort(404)
-    response.data = "Hello World!"
-    return response
-```
-
-Now the unknown URL returns Werkzeug's plain `404` page. To use your own, add an error handler file named
-after the status code:
+To use your own `404` page, add an error handler file named after the status code:
 
 ```text
     |-- /my_webapps

@@ -67,6 +67,19 @@ def test_framework_is_as_small_as_the_docs_say():
         assert code_lines < int(claim[1]), f"{path.name} says: {claim[0]}"
 
 
+def test_ci_tests_the_oldest_versions_that_the_package_and_the_docs_allow():
+    pyproject = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+    workflow = (REPO / ".github" / "workflows" / "testing.yaml").read_text(encoding="utf-8")
+    reference = (REPO / "docs-src" / "reference.md").read_text(encoding="utf-8")
+    oldest_python = re.search(r'requires-python = ">=([\d.]+)"', pyproject)[1]
+    oldest_werkzeug = re.search(r'"werkzeug>=([\d.]+)"', pyproject)[1]
+
+    assert f'python-version: "{oldest_python}"' in workflow
+    assert f'"werkzeug=={oldest_werkzeug}"' in workflow
+    assert f"Python {oldest_python} or newer" in reference
+    assert f"{oldest_werkzeug} or newer" in reference
+
+
 def test_docs_home_keeps_the_anchors_the_published_readme_links_to():
     home = (REPO / "docs-src" / "index.md").read_text(encoding="utf-8")
     explicit_targets = set(re.findall(r"^\(([a-z0-9-]+)\)=$", home, re.M))

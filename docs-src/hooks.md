@@ -102,31 +102,70 @@ hook is named `.default` so that it covers every HTTP method, and `config` is an
 None of the handlers under `/admin` mention authentication. A page added to that directory next year is
 protected without anyone remembering to protect it.
 
-## Only one hook of each kind runs
+## Every hook on the path runs
 
-For each request Cylinder runs at most one early hook and one late hook: the most specific match for each.
-Hooks do not chain. A hook deeper in the tree replaces a hook higher up; it does not run in addition to it.
+A request runs every hook between the site root and its URL, not only the closest one:
 
-In the first layout above, adding `company.eh.get.py` inside `/reports` would mean that `GET` requests
-under `/API/v2/reports/company` run that hook and no longer run `reports.eh.get.py`.
+-   **Early hooks run from the site root down.** The hook at the root runs first, and the one closest to
+    the URL runs last, just before the page handler.
+-   **Late hooks run from the URL back up.** The hook closest to the URL runs first, and the hook at the
+    root runs last.
 
-This matters most for hooks that enforce something, such as an authentication check or security headers at
-the site root. Adding a more specific hook for part of the site switches the root hook off for that part,
-so the new hook has to repeat whatever must still apply. Keep that shared logic in a normal Python module
-that both hooks import:
+Given these hooks:
+
+```text
+my_webapps
+    |-- webapp1.eh.default.py
+    |-- webapp1.lh.default.py
+    |-- /webapp1
+        |-- admin.eh.default.py
+        |-- admin.lh.default.py
+        |-- /admin
+            |-- reports.eh.default.py
+            |-- reports.ex.get.py
+```
+
+a `GET` request to `/admin/reports` runs:
+
+1.  `webapp1.eh.default.py`
+2.  `admin.eh.default.py`
+3.  `reports.eh.default.py`
+4.  `reports.ex.get.py`
+5.  `admin.lh.default.py`
+6.  `webapp1.lh.default.py`
+
+The order is what makes hooks safe to rely on:
+
+-   **A hook can only add to the ones above it.** If authentication for the whole site lives in the early
+    hook at the root, a hook added later for `/admin` runs after it, and cannot switch it off. When an
+    early hook calls `abort()`, the early hooks below it and the page handler do not run.
+-   **The root has the last word on the response.** A header set in the late hook at the root is set after
+    every other hook and handler has run, so nothing deeper in the tree can change it.
+
+A hook for a section therefore holds only what is particular to that section:
 
 ```python
 # admin/reports.eh.default.py
-from my_checks import require_admin
-
-def main(request, response, abort, config):
-    require_admin(request, abort, config)
-    # checks that apply only to reports go here
+def main(response, abort, g):
+    # the hooks above this one have already checked that the visitor is signed in
+    if "reports" not in g.permissions:
+        abort(403)
     return response
 ```
 
-One hook per request keeps the flow easy to follow: you can always name the single early hook and the
-single late hook that apply to a URL.
+To see which hooks apply to a URL, list the directories above it. Every file there with `.eh.` or `.lh.` in
+its name, for the request's method, runs.
+
+A hook cannot opt out of the ones above it. When one part of a protected section has to be public, such as
+`/admin/login`, make the exception in the hook that does the protecting, where it can be seen:
+
+```python
+# admin.eh.default.py
+def main(request, response, abort):
+    if request.path != "/admin/login" and not request.cookies.get("session_id"):
+        abort(302, "/admin/login")
+    return response
+```
 
 ## Hooks and HTTP methods
 
@@ -136,10 +175,12 @@ Hooks are matched by method in the same way as page handlers:
 -   `reports.eh.post.py` runs for `POST` requests only.
 -   `reports.eh.default.py` runs for any method that has no hook of its own at that path.
 
-As with page handlers, a deeper path wins over a more exact method, so a deeper `.default` hook is chosen
-over a shallower `.get` hook.
+The method only chooses between the hooks at one path. With both `reports.eh.get.py` and
+`reports.eh.default.py`, a `GET` runs the `.get` file and not the `.default` one. The hooks at the paths
+above are chosen separately, each by the same rule.
 
-For a hook that must apply to everything, such as authentication or CORS, use `.default`.
+For a hook that must apply to everything, such as authentication or CORS, use `.default`. A hook named
+`.get` does not run for a `POST`, wherever it is in the tree.
 
 ## Example: a header on every response
 
@@ -163,21 +204,29 @@ def main(response):
     return response
 ```
 
-Because the hook is at the root and nothing more specific overrides it, the header is applied throughout
-the site.
+Because the hook is at the root, it runs for every request to the site, whatever other hooks a section
+adds.
 
 ## What hooks can and cannot do
 
 -   **Early hooks cannot read the request body** unless they opt in. See
     [the rules Cylinder enforces](handlers.md#request-bodies-cannot-be-read-in-early-hooks).
+-   **Hooks run whether or not a page is found.** A request for a URL that
+    [no page handler serves](routing.md#when-nothing-matches) passes through the early hooks before it is
+    answered with a `404` or `501`, and through the late hooks afterwards. So a hook that checks
+    authentication turns an anonymous visitor away without revealing which URLs exist, and a header set in
+    a hook is on that `404` too.
+-   **A hook covers the paths beneath it without asking for `remainder`.** Asking for
+    [`remainder`](routing.md#dynamic-paths) is how a page handler takes on the paths beneath it. Hooks and
+    error handlers always cover theirs.
 -   **Late hooks run after errors and redirects too.** If a page handler calls `abort()` or raises an
     exception, the late hook still runs on the error response, so a security header set there is never
     skipped. In a late hook, the `e` parameter is the exception, or `None` if the request succeeded. A
     header that only suits a successful response, such as a long `Cache-Control`, needs a check on
     `response.status_code` first. For static files, see
     [what a late hook sees](routing.md#what-a-late-hook-sees-for-a-static-file).
--   **A late hook that fails does not run twice.** If the late hook itself raises, the error response is
-    sent without running it again.
+-   **A late hook that fails does not run twice.** If a late hook raises, the error takes the place of the
+    response, and that hook is not run again. The late hooks above it still run, on the error.
 -   **Hooks share the response with the page handler.** Whatever an early hook sets on `response` is still
     there when the page handler runs. To pass other data from a hook to a handler, see
     [the `g` object](composition.md#the-g-object).

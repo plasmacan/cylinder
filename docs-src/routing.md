@@ -95,8 +95,10 @@ Cylinder chooses the most specific file on disk:
 2.  At the same path, an exact method match wins over `.default`.
 3.  For a `HEAD` request at the same path, `.head` wins over `.get`, which wins over `.default`.
 4.  A static file is served only when the URL matches its path exactly, for `GET` and `HEAD` requests.
+5.  A page handler serves its own path. It serves the paths beneath it only if it asks for the
+    [`remainder`](#dynamic-paths) parameter.
 
-A handler also answers for every path beneath it that has no closer match. Given this layout:
+Given this layout, in which `foo.ex.default.py` asks for `remainder` and the other handlers do not:
 
 ```text
 my_webapps
@@ -113,28 +115,41 @@ requests are matched like this:
 
 | Request              | Handled by                             |
 | -------------------- | -------------------------------------- |
+| `GET /`              | `webapp1.ex.get.py`                    |
 | `GET /foo/bar`       | `bar.ex.get.py`                        |
 | `POST /foo/bar`      | `bar.ex.post.py`                       |
 | `HEAD /foo/bar`      | `bar.ex.get.py`, with the body dropped |
 | `PUT /foo/bar`       | `foo.ex.default.py`                    |
-| `GET /foo/bar/extra` | `bar.ex.get.py`                        |
+| `GET /foo/bar/extra` | `foo.ex.default.py`                    |
 | `GET /foo/bar.txt`   | the static file `bar.txt`              |
-| `GET /anything-else` | `webapp1.ex.get.py`                    |
+| `GET /anything-else` | no handler, so the response is `404`   |
 
 `PUT /foo/bar` has no file of its own, so Cylinder walks up the tree to the nearest file that accepts the
-method, which is `foo.ex.default.py`.
+method and serves the path, which is `foo.ex.default.py`.
+
+`GET /foo/bar/extra` walks up in the same way. `bar.ex.get.py` does not ask for `remainder`, so for a path
+beneath its own it is passed over as if it were not there. `GET /anything-else` walks all the way up: the
+only handler above it is `webapp1.ex.get.py`, which does not ask for `remainder` either.
 
 Rule 1 takes priority over rule 2. A deeper `.default` file is chosen over a shallower file with the exact
 method.
 
 ### When nothing matches
 
-If no page handler matches at all, the response is `501 Not Implemented`. This only happens when there is
-no handler for the request's method anywhere between the URL and the site root, because a handler at the
-root catches everything beneath it.
+If no page handler serves the request, the response depends on the method:
 
-That is also why an unknown URL does not return `404` on its own: some handler higher up usually accepts
-it. The next section shows how a handler turns down paths it does not serve.
+| Method           | Response              |
+| ---------------- | --------------------- |
+| `GET` and `HEAD` | `404 Not Found`       |
+| any other method | `501 Not Implemented` |
+
+A `GET` asks what is at a URL, and the answer is that nothing is. For any other method, Cylinder cannot
+tell a URL that does not exist from one that does not accept that method, so it answers that nothing
+implements the method there.
+
+A site therefore needs no code to turn down a URL that nobody wrote a page for. The response is built like
+any other error: the [early hooks](hooks.md) run first, then the
+[error handler file](errors.md#error-handler-files) for `404` or `501`, then the late hooks.
 
 ## Dynamic paths
 
@@ -144,8 +159,8 @@ Not every URL has a file of its own. In a REST API you might expect:
 -   `GET /API/v1/users/123` to return one user
 -   `PUT /API/v1/users/123` to update one user
 
-Cylinder does not use route patterns such as `/users/<id>`. The request goes to the most specific handler
-on disk, and the handler receives whatever is left of the path:
+Cylinder does not use route patterns such as `/users/<id>`. A handler that asks for the `remainder`
+parameter serves the paths beneath its own as well, and receives whatever is left of the path:
 
 ```text
         |-- /API
@@ -154,12 +169,13 @@ on disk, and the handler receives whatever is left of the path:
                 |-- users.ex.put.py
 ```
 
-Both `GET /API/v1/users` and `GET /API/v1/users/123` are handled by `users.ex.get.py`.
+With `remainder` in its signature, `users.ex.get.py` handles both `GET /API/v1/users` and
+`GET /API/v1/users/123`.
 
 ### Accessing the remaining path
 
-A handler can ask for the `remainder` parameter: a list of the URL path segments that come after the part
-of the path the handler's file matched.
+`remainder` is a list of the URL path segments that come after the part of the path the handler's file
+matched.
 
 | Request                        | `remainder`         |
 | ------------------------------ | ------------------- |
@@ -185,29 +201,44 @@ def main(response, remainder, abort):
 Because `remainder` is relative to the handler's own file, this code does not depend on how deep the file
 sits in the tree. It keeps working unchanged if you move `users.ex.get.py` to `/API/v2/`.
 
-### Returning 404 for paths you do not serve
+### Paths a handler does not serve
 
-A handler that takes no dynamic segments should reject them. Otherwise it also answers for every path
-beneath it:
+A handler that does not ask for `remainder` serves its own path and nothing beneath it:
 
 ```python
-def main(response, remainder, abort):
-    if remainder:
-        abort(404)
+def main(response):
     response.data = "Hello Bar!"
     return response
 ```
 
-Doing this in the handler at the root of the site makes unknown URLs return `404`, as in
-[step 5 of the Quickstart](quickstart.md#step-5-a-real-404).
+As `bar.ex.get.py`, this answers `GET /foo/bar`. For `GET /foo/bar/extra` Cylinder passes it over and looks
+further up the tree for a handler that does ask for `remainder`. If there is none, the response is a
+[`404`](#when-nothing-matches).
+
+A handler that asks for `remainder` has taken on every path beneath it that has no closer match. It should
+turn down the ones it does not serve, as the example above does with `abort(404)`.
+
+What counts is the signature, not what the handler does with the value. A handler can ask for `remainder`
+only to answer for a whole section of the site:
+
+```python
+# old-shop.ex.get.py
+def main(remainder, abort):
+    abort(301, "/store")
+```
 
 A few details about `remainder`:
 
 -   Empty, `.` and `..` segments are dropped, so `/API/v1/users//123/` also gives `["123"]`.
 -   When a static file is served, `remainder` is `[]`.
 -   Hooks and error handlers receive the same `remainder` as the page handler for the request, not one
-    relative to their own file.
--   If no page handler matches at all, `remainder` holds every segment of the path.
+    relative to their own file. Asking for it there has no effect on routing: a hook or an error handler
+    always covers the paths beneath it.
+-   If no page handler serves the request, `remainder` holds every segment of the path.
+-   It counts as asked for when it is an ordinary parameter of `main()`, with or without a default value.
+    Cylinder never passes a keyword-only parameter, so one of those does not count.
+-   To see whether a handler asks, Cylinder loads its file. A handler that is passed over is not called,
+    but the code at [the top of its file](handlers.md#what-belongs-at-the-top-of-a-handler-file) runs.
 -   The full path is still available as `request.path`, and the query string as `request.args`.
 
 ## Static files

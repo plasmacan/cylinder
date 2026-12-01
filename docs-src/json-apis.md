@@ -37,8 +37,9 @@ Late hooks also run on error responses, so errors are labeled as JSON too.
 
 ## Reading and listing
 
-`users.ex.get.py` handles both `GET /API/users` and `GET /API/users/<id>`. The part of the path after
-`/API/users` arrives as [`remainder`](routing.md#accessing-the-remaining-path):
+`users.ex.get.py` handles both `GET /API/users` and `GET /API/users/<id>`. It asks for
+[`remainder`](routing.md#accessing-the-remaining-path), which makes it the handler for the paths beneath
+`/API/users` and gives it the part of the path after `/API/users`:
 
 ```python
 import json
@@ -65,10 +66,7 @@ database.
 ```python
 import json
 
-def main(request, response, remainder, abort, users):
-    if remainder:
-        abort(404)
-
+def main(request, response, abort, users):
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or "name" not in body:
         abort(400, "A JSON object with a name is required")
@@ -84,13 +82,17 @@ def main(request, response, remainder, abort, users):
 `request.get_json()` is Werkzeug's. With `silent=True` it returns `None` for a body that is not valid JSON,
 which the handler turns into a `400`.
 
+This handler does not ask for `remainder`, so it serves `POST /API/users` and nothing beneath it. A `POST`
+to `/API/users/1` is not its business, and goes to the file in the next section.
+
 ## Refusing other methods
 
-`users.ex.default.py` catches every method that has no file of its own:
+`users.ex.default.py` catches every method that has no file of its own. It asks for `remainder`, so it also
+answers for the paths beneath `/API/users`, where `POST` is not allowed:
 
 ```python
-def main(abort):
-    abort(405, valid_methods=["GET", "HEAD", "POST"])
+def main(remainder, abort):
+    abort(405, valid_methods=["GET", "HEAD"] if remainder else ["GET", "HEAD", "POST"])
 ```
 
 Werkzeug's `405` exception takes the list of allowed methods and puts it in the `Allow` header of the error

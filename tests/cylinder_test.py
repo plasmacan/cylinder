@@ -215,7 +215,7 @@ def test_404(foo_site_client):
 
 
 def test_put(foo_site_client):
-    response = foo_site_client.put("/test", data="{}")
+    response = foo_site_client.put("/", data="{}")
     assert response.headers["Late_hook"] == "good"
     assert response.headers["Early_hook"] == "good"
     assert b"PutteD!" in response.data
@@ -224,7 +224,7 @@ def test_put(foo_site_client):
 
 def test_broken_put(foo_site_client):
     response = foo_site_client.put(
-        "/test", data="{", headers={"Content-Type": "application/json"}
+        "/", data="{", headers={"Content-Type": "application/json"}
     )
     assert response.headers["Late_hook"] == "good"
     assert b"Bad Request" in response.data
@@ -261,7 +261,7 @@ def test_case_bypass(foo_site_client):
 
 
 def test_not_implemented(foo_site_client):
-    response = foo_site_client.delete("/")
+    response = foo_site_client.patch("/")
     assert response.headers["Late_hook"] == "good"
     assert response.status_code == 501
     assert b"Not Implemented" in response.data
@@ -285,7 +285,8 @@ def test_error_returns_other_response(foo_site_client):
 def test_no_method_bypass(foo_site_client):
     response = foo_site_client.open("/", method="early")
     assert response.status_code == 501
-    assert "Early_hook" not in response.headers
+    # the early hook ran as a hook, before the request was turned down, and not as the page
+    assert response.headers["Early_hook"] == "good"
 
 
 def test_custom_method(foo_site_client):
@@ -297,7 +298,7 @@ def test_custom_method(foo_site_client):
 
 
 def test_minimum_site(minimum_site_client):
-    response = minimum_site_client.get("/test")
+    response = minimum_site_client.get("/")
     assert response.status_code == 200
     assert b"hello world" in response.data
 
@@ -360,8 +361,8 @@ def test_request_wait(capsys):
 
     minimum_site_app.wait_for_logs = True
     test_client = minimum_site_app.test_client()
-    test_client.get("/test")
-    test_client.get("/test")
+    test_client.get("/")
+    test_client.get("/")
 
     captured1 = capsys.readouterr()
 
@@ -384,8 +385,8 @@ def test_request_nowait(capsys):
 
     minimum_site_app.wait_for_logs = False
     test_client = minimum_site_app.test_client()
-    test_client.get("/test")
-    test_client.get("/test")
+    test_client.get("/")
+    test_client.get("/")
 
     captured1 = capsys.readouterr()
     sys.stderr.write(captured1.err)
@@ -443,7 +444,8 @@ def test_faulty_late_hook(caplog):
 
     response = foo_site_client.get("/faulty_late_hook")
 
-    assert "Late_hook" not in response.headers
+    # the late hook at the site root runs after the faulty one, on the error it caused
+    assert response.headers["Late_hook"] == "good"
     assert response.status_code == 500
     assert b"division by zero" in response.data
 
@@ -454,7 +456,8 @@ def test_faulty_late_hook(caplog):
 
 def test_late_redirect(foo_site_client, no_hook_fail_site_client):
     response = foo_site_client.get("/late_redir")
-    assert not response.headers.get("Late_hook")
+    # the late hook at the site root runs after the one that redirects, and does not undo the redirect
+    assert response.headers["Late_hook"] == "good"
     assert response.status_code == 301
     assert response.headers["Location"] == "/"
 
@@ -1067,7 +1070,7 @@ def test_etag_set_before_a_redirect_is_dropped(tmp_path, caplog):
 def test_download_hook_leaves_the_error_for_a_missing_download_alone(static_site_client):
     response = static_site_client.get("/downloads/missing.tar.gz")
 
-    assert response.status_code == 501
+    assert response.status_code == 404
     assert response.headers["Content-Type"].startswith("text/html")
 
 
@@ -1100,5 +1103,207 @@ def test_assets_hook_from_the_routing_guide_caches_the_file_and_nothing_else(tmp
     missing = client.get("/assets/missing.css")
     past_the_end = client.get("/assets/app.css", headers={"Range": "bytes=999-"})
     redirect = client.get("/assets/app.css?login=1")
-    assert [missing.status_code, past_the_end.status_code, redirect.status_code] == [501, 416, 302]
+    assert [missing.status_code, past_the_end.status_code, redirect.status_code] == [404, 416, 302]
     assert all("immutable" not in r.headers.get("Cache-Control", "") for r in (missing, past_the_end, redirect))
+
+
+HOME_PAGE = 'def main():\n    return "home"\n'
+PAGE_THAT_ASKS_FOR_REMAINDER = 'def main(remainder):\n    return "saw " + "/".join(remainder)\n'
+
+
+def test_handler_that_does_not_ask_for_remainder_serves_only_its_own_path(tmp_path, caplog):
+    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/").text == "home"
+    for path in ("/missing", "/missing/deeper"):
+        response = client.get(path)
+        assert response.status_code == 404, path
+        assert "home" not in response.text, path
+
+
+def test_path_below_a_handler_is_not_found_for_head_as_it_is_for_get(tmp_path, caplog):
+    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.head("/").status_code == 200
+    assert client.head("/missing").status_code == 404
+
+
+def test_path_below_a_handler_is_not_implemented_for_other_methods(tmp_path, caplog):
+    (tmp_path / "site.ex.post.py").write_text('def main():\n    return "posted"\n')
+    (tmp_path / "site.ex.default.py").write_text('def main():\n    return "anything"\n')
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.post("/").text == "posted"
+    assert client.post("/missing").status_code == 501
+    assert client.put("/").text == "anything"
+    assert client.put("/missing").status_code == 501
+    # the status follows the method of the request, not the name of the file that turned it down
+    assert client.get("/").text == "anything"
+    assert client.get("/missing").status_code == 404
+
+
+def test_remainder_with_a_default_value_still_asks_for_the_paths_below(tmp_path, caplog):
+    (tmp_path / "site.ex.get.py").write_text('def main(remainder=None):\n    return "saw " + "/".join(remainder)\n')
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/a/b").text == "saw a/b"
+
+
+def test_keyword_only_remainder_is_never_passed_so_it_does_not_ask(tmp_path, caplog):
+    (tmp_path / "site.ex.get.py").write_text('def main(*, remainder="unset"):\n    return remainder\n')
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/").text == "unset"
+    assert client.get("/missing").status_code == 404
+
+
+def test_path_below_a_handler_goes_to_the_nearest_handler_above_that_asks_for_remainder(tmp_path, caplog):
+    (tmp_path / "site" / "a" / "b").mkdir(parents=True)
+    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+    (tmp_path / "site" / "a" / "b.ex.get.py").write_text(PAGE_THAT_ASKS_FOR_REMAINDER)
+    (tmp_path / "site" / "a" / "b" / "c.ex.get.py").write_text('def main():\n    return "c"\n')
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/").text == "home"
+    assert client.get("/a/b/c").text == "c"
+    # c.ex.get.py does not ask for remainder, so it is passed over for b.ex.get.py, which does
+    assert client.get("/a/b/c/d").text == "saw c/d"
+    assert client.get("/a/b/other").text == "saw other"
+    # above /a/b only the root handler is left, and it does not ask either
+    assert client.get("/a/other").status_code == 404
+
+
+def test_handler_that_does_not_ask_is_passed_over_for_one_at_the_same_path_that_does(tmp_path, caplog):
+    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+    (tmp_path / "site.ex.default.py").write_text(PAGE_THAT_ASKS_FOR_REMAINDER)
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/").text == "home"
+    # for a path below it, site.ex.get.py is treated as if it were not there
+    assert client.get("/a/b").text == "saw a/b"
+    assert client.put("/a/b").text == "saw a/b"
+
+
+def test_early_hook_runs_before_a_url_that_no_page_serves_is_turned_down(tmp_path, caplog):
+    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+    (tmp_path / "site.eh.get.py").write_text(
+        "def main(request, response, abort):\n"
+        '    response.headers["X-Early"] = "ran"\n'
+        '    if "anonymous" in request.args:\n'
+        '        abort(302, "/login")\n'
+        "    return response\n"
+    )
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/").text == "home"
+    response = client.get("/missing")
+    assert response.status_code == 404
+    assert response.headers["X-Early"] == "ran"
+    # a hook that turns a visitor away answers first, so it does not reveal which URLs exist
+    assert client.get("/missing?anonymous=1").status_code == 302
+
+
+def test_url_that_no_page_serves_is_answered_by_the_error_handler_and_the_late_hook(tmp_path, caplog):
+    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+    (tmp_path / "site.ex.post.py").write_text(HOME_PAGE)
+    (tmp_path / "site.404.py").write_text('def main(remainder):\n    return "nothing at " + "/".join(remainder)\n')
+    (tmp_path / "site.501.py").write_text('def main(remainder):\n    return "no way to " + "/".join(remainder)\n')
+    (tmp_path / "site.lh.default.py").write_text(
+        'def main(response):\n    response.headers["X-Late"] = "ran"\n    return response\n'
+    )
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/").text == client.post("/").text == "home"
+    response = client.get("/a/b")
+    assert (response.status_code, response.text) == (404, "nothing at a/b")
+    assert response.headers["X-Late"] == "ran"
+
+    response = client.post("/a/b")
+    assert (response.status_code, response.text) == (501, "no way to a/b")
+    assert response.headers["X-Late"] == "ran"
+
+
+def _hook(name, body="return response"):
+    """Return the source of a hook that appends its name to the Ran header, then runs body."""
+    return f'def main(request, response, abort):\n    response.headers.add("Ran", "{name}")\n    {body}\n'
+
+
+def _hook_chain_site(tmp_path, caplog, files):
+    """Return a client for a site with a page at /admin/reports, and the given hook files."""
+    (tmp_path / "site" / "admin").mkdir(parents=True)
+    (tmp_path / "site" / "admin" / "reports.ex.default.py").write_text(_hook("page", 'return "reports"'))
+    for name, source in files.items():
+        (tmp_path / name).write_text(source)
+    return _tmp_site_client(tmp_path, caplog)
+
+
+def test_early_hooks_run_from_the_root_down_and_late_hooks_back_up(tmp_path, caplog):
+    client = _hook_chain_site(tmp_path, caplog, {
+        "site.eh.default.py": _hook("root-early"),
+        "site/admin.eh.default.py": _hook("admin-early"),
+        "site/admin/reports.eh.default.py": _hook("reports-early"),
+        "site/admin/reports.lh.default.py": _hook("reports-late"),
+        "site/admin.lh.default.py": _hook("admin-late"),
+        "site.lh.default.py": _hook("root-late"),
+    })
+
+    response = client.get("/admin/reports")
+
+    assert response.text == "reports"
+    assert response.headers.getlist("Ran") == [
+        "root-early", "admin-early", "reports-early", "page", "reports-late", "admin-late", "root-late"
+    ]
+
+
+def test_early_hook_above_still_applies_when_a_section_adds_its_own(tmp_path, caplog):
+    # the root hook is the site's authentication; the hook added for /admin must not switch it off
+    client = _hook_chain_site(tmp_path, caplog, {
+        "site.eh.default.py": _hook("root-early", 'abort(401) if "anonymous" in request.args else None\n    return response'),
+        "site/admin.eh.default.py": _hook("admin-early"),
+    })
+
+    assert client.get("/admin/reports").status_code == 200
+    response = client.get("/admin/reports?anonymous=1")
+    assert response.status_code == 401
+    # the hook that turned the request away is the last thing that ran before the error
+    assert response.headers.getlist("Ran") == ["root-early"]
+
+
+def test_late_hooks_all_run_after_an_early_hook_aborts(tmp_path, caplog):
+    client = _hook_chain_site(tmp_path, caplog, {
+        "site.eh.default.py": _hook("root-early", 'abort(403) if "blocked" in request.args else None\n    return response'),
+        "site/admin.lh.default.py": _hook("admin-late"),
+        "site.lh.default.py": _hook("root-late"),
+    })
+
+    assert client.post("/admin/reports").headers.getlist("Ran") == ["root-early", "page", "admin-late", "root-late"]
+    response = client.get("/admin/reports?blocked=1")
+
+    assert response.status_code == 403
+    assert response.headers.getlist("Ran") == ["root-early", "admin-late", "root-late"]
+
+
+def test_one_hook_runs_at_each_path_the_exact_method_before_default(tmp_path, caplog):
+    client = _hook_chain_site(tmp_path, caplog, {
+        "site.eh.default.py": _hook("root-default"),
+        "site/admin.eh.get.py": _hook("admin-get"),
+        "site/admin.eh.default.py": _hook("admin-default"),
+    })
+
+    assert client.get("/admin/reports").headers.getlist("Ran") == ["root-default", "admin-get", "page"]
+    assert client.post("/admin/reports").headers.getlist("Ran") == ["root-default", "admin-default", "page"]
+
+
+def test_late_hooks_above_still_run_after_one_below_them_fails(tmp_path, caplog):
+    client = _hook_chain_site(tmp_path, caplog, {
+        "site/admin.lh.default.py": _hook("admin-late", "1 / 0"),
+        "site.lh.default.py": _hook("root-late"),
+    })
+
+    response = client.get("/admin/reports")
+
+    assert response.status_code == 500
+    # the root hook has the last word on the error too, and the hook that failed is not run again
+    assert response.headers.getlist("Ran") == ["page", "admin-late", "root-late"]

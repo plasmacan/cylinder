@@ -41,6 +41,15 @@ On every push and pull request, CI:
 -   runs `pytest`, which requires 100% test coverage
 -   builds this documentation from `docs-src`, treating warnings as errors
 
+A second job runs the tests on the oldest versions that `pyproject.toml` allows: Python 3.10 with Werkzeug
+3.1.7. It is there so that code which needs something newer fails in CI and not for a user. That job does
+not install `requirements.txt`. The tools pinned there have stopped supporting Python 3.10, and the last
+releases of some of them that do run on it have known vulnerabilities. So the job installs only what the
+tests need, and leaves the documentation build to the first job.
+
+When you raise the oldest Python or Werkzeug in `pyproject.toml`, change that job and the
+[reference](../reference.md#requirements) to match. A test checks that the three agree.
+
 On a push to `main`, CI also publishes the built documentation to GitHub Pages, together with the coverage
 and code quality reports and the data behind the badges in the README. None of that generated output is
 kept in the repository: `docs-src` is the only copy of the documentation.
@@ -48,8 +57,8 @@ kept in the repository: `docs-src` is the only copy of the documentation.
 ## Changing dependencies
 
 `requirements.txt` is generated from `requirements.in` and is not edited by hand. After changing
-`requirements.in`, regenerate it on Linux with the Python version that CI uses, so that it contains the
-Linux-only packages:
+`requirements.in`, regenerate it on Linux with the Python version that the first CI job uses, so that it
+contains the Linux-only packages:
 
 ```bash
 pip-compile requirements.in --generate-hashes --strip-extras --allow-unsafe

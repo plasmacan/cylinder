@@ -94,6 +94,10 @@ The built-in parameters are:
 
 [rem]: routing.md#accessing-the-remaining-path
 
+`remainder` is the one parameter that also affects routing. A page handler that asks for it serves the
+paths beneath its own, such as `/users/123` for the handler of `/users`. A page handler that does not ask
+serves its own path only. See [Dynamic paths](routing.md#dynamic-paths).
+
 Your application can add its own parameters, such as a database session factory or a template renderer.
 [Composing an application](composition.md#extra-parameters-on-main) shows how.
 
