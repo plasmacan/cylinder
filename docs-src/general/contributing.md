@@ -1,6 +1,6 @@
 # Contributing to Plasma Cylinder
 
-Plasma Cylinder uses ([pre-commit](https://github.com/pre-commit/pre-commit) to enforce the the coding
+Plasma Cylinder uses [pre-commit](https://github.com/pre-commit/pre-commit) to enforce the coding
 standards. This is enforced in CI, but should be set up locally as well.
 
 Minimum system requirements are:
