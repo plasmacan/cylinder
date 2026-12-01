@@ -1039,3 +1039,26 @@ def test_handler_file_knows_where_it_is(tmp_path, caplog):
     (tmp_path / "site.ex.get.py").write_text("def main():\n    return __file__\n")
 
     assert _tmp_site_client(tmp_path, caplog).get("/").text == str(tmp_path.resolve() / "site.ex.get.py")
+
+
+def test_error_after_a_static_file_drops_the_headers_that_describe_the_file(tmp_path, caplog):
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "style.css").write_text("body { color: red }\n")
+    (tmp_path / "site.lh.get.py").write_text("def main(abort):\n    abort(403)\n")
+
+    response = _tmp_site_client(tmp_path, caplog).get("/style.css")
+
+    assert response.status_code == 403
+    assert "ETag" not in response.headers
+    assert "Accept-Ranges" not in response.headers
+
+
+def test_etag_set_before_a_redirect_is_dropped(tmp_path, caplog):
+    (tmp_path / "site.ex.get.py").write_text(
+        'def main(response, abort):\n    response.set_etag("of-the-page")\n    abort(302, "/login")\n'
+    )
+
+    response = _tmp_site_client(tmp_path, caplog).get("/")
+
+    assert response.status_code == 302
+    assert "ETag" not in response.headers

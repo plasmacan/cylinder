@@ -50,7 +50,7 @@ kept:
 | The body, and the status code                                 | Replaced by the error's   |
 | `Content-Type`, `Content-Length`, and similar body headers    | Replaced by the error's   |
 | A header the error sets itself, such as `Location` or `Allow` | The error's value is used |
-| A `Location` header                                           | Dropped                   |
+| A `Location`, `ETag`, or `Accept-Ranges` header               | Dropped                   |
 
 The same applies to redirects and to uncaught exceptions. So a security header set in an early hook is
 still present on a `404`, and a session cookie set before a redirect to a login page still reaches the
