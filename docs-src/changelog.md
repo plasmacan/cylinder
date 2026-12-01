@@ -3,6 +3,15 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
+## Unreleased
+
+### Fixed since 0.3.1
+
+-   **Request IDs no longer repeat.** A generated request ID was made from the time the request arrived, so
+    requests that started in the same instant, in different threads or worker processes, were given the
+    same ID and their log records could not be told apart. The ID is now random. It keeps its form, `req_`
+    followed by 13 hexadecimal digits. See [Request IDs](operations.md#request-ids).
+
 ## 0.3.1
 
 ### Fixed in 0.3.1

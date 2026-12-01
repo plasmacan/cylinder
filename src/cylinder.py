@@ -24,6 +24,7 @@ import mimetypes
 import os
 import pathlib
 import queue
+import secrets
 import sys
 import time
 from datetime import datetime
@@ -77,9 +78,10 @@ def get_app(
         request = werkzeug.wrappers.Request(environ, shallow=True)
         werkzeug_local.global_proxy = SimpleNamespace()
         global_proxy.start_time = time.time()
+        # Random, not taken from the clock: requests in other threads and worker processes can start in
+        # the same instant, and each needs an ID of its own.
         global_proxy.request_id = (
-            request.headers.get(request_id_header)
-            or f"req_{format(int(global_proxy.start_time * 1000000), 'X')[::-1]}"
+            request.headers.get(request_id_header) or f"req_{secrets.randbits(52):013X}"
         )
         # no handler file can be found until app_map() has chosen a site
         global_proxy.search_paths = deque()
