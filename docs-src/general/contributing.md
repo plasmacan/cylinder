@@ -70,6 +70,9 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
     description on PyPI, and it cannot be edited afterwards. The v0.2.3 README links to sections of the
     home page such as `#static-files`, so `docs-src/index.md` keeps a target for each of them. A test lists
     them.
+-   **Keep the framework as small as the documentation says.** The README and the home page say that
+    Cylinder is less than 400 lines of code. A test counts the lines of `src/cylinder.py`, leaving out
+    blank lines, comments, and docstrings, and fails when the count reaches the number those pages give.
 -   **Run the examples.** Code in the documentation should be code that was run.
 
 ## Releasing

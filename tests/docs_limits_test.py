@@ -1,3 +1,4 @@
+import ast
 import pathlib
 import re
 
@@ -29,6 +30,22 @@ LEGACY_HOME_ANCHORS = [
 ]
 
 
+def code_line_count(path):
+    """Count the lines of a python file that hold code: not blank lines, comments, or docstrings."""
+    source = path.read_text(encoding="utf-8")
+    docstring_lines = set()
+    for node in ast.walk(ast.parse(source)):
+        match node:
+            # a string that is a statement on its own
+            case ast.Expr(value=ast.Constant(value=str())):
+                docstring_lines.update(range(node.lineno, node.end_lineno + 1))
+    return sum(
+        1
+        for number, line in enumerate(source.splitlines(), start=1)
+        if line.strip() and not line.strip().startswith("#") and number not in docstring_lines
+    )
+
+
 def markdown_files():
     return [REPO / "README.md", *sorted((REPO / "docs-src").rglob("*.md"))]
 
@@ -40,6 +57,14 @@ def test_markdown_files_stay_short_enough_to_load_one_at_a_time():
         if len(path.read_text(encoding="utf-8").splitlines()) >= MAX_LINES
     }
     assert too_long == {}
+
+
+def test_framework_is_as_small_as_the_docs_say():
+    code_lines = code_line_count(REPO / "src" / "cylinder.py")
+    for path in (REPO / "README.md", REPO / "docs-src" / "index.md"):
+        claim = re.search(r"less\s+than\s+(\d+)\s+lines\s+of\s+code", path.read_text(encoding="utf-8"))
+        assert claim, f"{path.name} no longer says how many lines of code the framework has"
+        assert code_lines < int(claim[1]), f"{path.name} says: {claim[0]}"
 
 
 def test_docs_home_keeps_the_anchors_the_published_readme_links_to():
