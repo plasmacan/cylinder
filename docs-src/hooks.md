@@ -172,7 +172,10 @@ the site.
     [the rules Cylinder enforces](handlers.md#request-bodies-cannot-be-read-in-early-hooks).
 -   **Late hooks run after errors and redirects too.** If a page handler calls `abort()` or raises an
     exception, the late hook still runs on the error response, so a security header set there is never
-    skipped. In a late hook, the `e` parameter is the exception, or `None` if the request succeeded.
+    skipped. In a late hook, the `e` parameter is the exception, or `None` if the request succeeded. A
+    header that only suits a successful response, such as a long `Cache-Control`, needs a check on
+    `response.status_code` first. For static files, see
+    [what a late hook sees](routing.md#what-a-late-hook-sees-for-a-static-file).
 -   **A late hook that fails does not run twice.** If the late hook itself raises, the error response is
     sent without running it again.
 -   **Hooks share the response with the page handler.** Whatever an early hook sets on `response` is still

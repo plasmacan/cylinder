@@ -15,6 +15,16 @@ upgrade.
 
 ### Documentation in 0.3.3
 
+-   **The late hook examples in Routing no longer apply to errors.** The example that gives assets a long
+    `Cache-Control` set it on every response, so an error or a redirect under that directory was stored for
+    a year too. The example for compressed downloads described the error page for a missing file as a gzip
+    file. Both now check the status. If you copied either one, add the check. See
+    [Caching and partial downloads](routing.md#caching-and-partial-downloads).
+-   Routing explains
+    [what a late hook sees for a static file](routing.md#what-a-late-hook-sees-for-a-static-file): the four
+    statuses, and that the answer is chosen before the hook runs.
+-   Conditional and range requests for static files are now listed under **Changed** in 0.3.0, not
+    **Added**, because they changed which responses a late hook sees.
 -   Routing explains
     [how Cylinder tells that a static file has changed](routing.md#caching-and-partial-downloads), and when
     a changed file can look unchanged.
@@ -57,14 +67,14 @@ upgrade.
 
 ## 0.3.0
 
-### Added in 0.3.0
+### Changed in 0.3.0
 
 -   **Conditional and range requests for static files.** Static files are sent with `ETag`,
     `Last-Modified`, and `Accept-Ranges` headers. A client that already has the file gets a `304`, and a
-    `Range` request gets a `206` with that part of the file. See
-    [Caching and partial downloads](routing.md#caching-and-partial-downloads).
-
-### Changed in 0.3.0
+    `Range` request gets a `206` with that part of the file. A late hook on static files therefore sees
+    `304`, `206`, and `416` responses as well as `200`, so a hook that checks for `200` alone no longer
+    applies to all of them. See
+    [What a late hook sees for a static file](routing.md#what-a-late-hook-sees-for-a-static-file).
 
 -   **Headers and cookies survive `abort()`.** When a request ends in `abort()`, a redirect, or an uncaught
     exception, the headers and cookies already set on the response are now kept on the error or redirect

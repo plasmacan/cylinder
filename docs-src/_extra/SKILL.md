@@ -110,7 +110,8 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     hooks that enforce something `.default` so they cover every HTTP method.
 7.  **Headers and cookies survive `abort()`.** An error or redirect replaces the status and body, and keeps
     headers and cookies set earlier. Set success-only headers such as `Cache-Control: public` after the
-    last point where the handler might abort.
+    last point where the handler might abort. A late hook runs on errors and redirects too, so check
+    `response.status_code` there; for static files accept `200`, `206`, and `304`.
 8.  **Keep non-public files out of the webapp directory.** Everything in it is served, except paths with a
     segment starting with `.` and filenames containing `.py`. Templates, databases, and configuration go
     beside it.
