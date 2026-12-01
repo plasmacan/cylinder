@@ -191,7 +191,7 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
 -   A complete JSON API: <https://plasmacan.github.io/cylinder/_sources/json-apis.md.txt>
 -   Laying out a large project: <https://plasmacan.github.io/cylinder/_sources/large-applications.md.txt>
 -   The test client and pytest: <https://plasmacan.github.io/cylinder/_sources/testing.md.txt>
--   Logging, streaming, threads, deployment:
+-   Logging, streaming, threads, deployment, running under ASGI:
     <https://plasmacan.github.io/cylinder/_sources/operations.md.txt>
 -   Every filename, parameter, and option in tables:
     <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>

@@ -187,7 +187,9 @@ Use a production WSGI server for deployment, as [Operations](operations.md#deplo
 
 ## Limits to know about
 
--   **Cylinder is a WSGI framework.** It does not do async request handling or WebSockets.
+-   **Cylinder is a WSGI framework.** Handlers are synchronous, and it does not handle WebSockets itself.
+    It can [run under an ASGI server](operations.md#running-under-an-asgi-server) beside async code that
+    does.
 -   **Hooks do not chain.** One early and one late hook run per request. Shared logic goes in modules, as
     shown above.
 -   **A handler answers for the paths beneath it.** Handlers that take no dynamic segments should
