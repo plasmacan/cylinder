@@ -42,7 +42,7 @@ __author__ = "Chris Wheeler, Nick Gray"
 __copyright__ = "Copyright 2026, The Plasma Foundation Inc."
 __credits__ = ["Chris Wheeler", "Nick Gray"]
 __license__ = "Apache-2.0"
-__version__ = "v0.4.0"
+__version__ = "v0.4.1"
 __email__ = "Chris Wheeler <grintor@gmail.com>"
 __status__ = "Production"
 

@@ -3,9 +3,9 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
-## Unreleased
+## 0.4.1
 
-### Fixed since 0.4.0
+### Fixed in 0.4.1
 
 -   **A long URL no longer costs more than a short one.** Cylinder looked for handler files at every
     segment of a URL, including the segments below a directory that does not exist, where no file can be.
@@ -24,7 +24,7 @@ upgrade.
     Windows.** On a filesystem that ignores case, outside Windows, the spelling is read from the listing of
     the directory, so a request into a directory with thousands of files takes longer there.
 
-### Changed since 0.4.0
+### Changed in 0.4.1
 
 -   **A method that no file can be named for gets `501 Not Implemented`.** A request whose method is not
     alphabetic, such as `M-SEARCH`, or is the reserved `DEFAULT`, used to get a `500` and a logged
@@ -32,7 +32,7 @@ upgrade.
     other request that no page handler serves: the `.default` hooks run, and the error handler for `501`
     answers. See [When nothing matches](routing.md#when-nothing-matches).
 
-### Documentation since 0.4.0
+### Documentation in 0.4.1
 
 -   Routing explains why to [keep URLs flat](routing.md#keep-urls-flat): nothing is routed beneath a
     dynamic segment, so `/users/123/posts/456` is better served as `/posts/456`, with relationships such as
