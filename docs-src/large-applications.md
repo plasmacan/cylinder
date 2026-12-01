@@ -38,8 +38,9 @@ and you see the result, with a traceback that points at one file if it fails. Th
 seconds in a large project as in a small one.
 
 **The cost of a request does not grow with the site.** To match a request, Cylinder checks a handful of
-paths for each segment of the URL. The work depends on how deep the URL is, not on how many pages exist. A
-site with ten thousand handlers does the same work to route a request as a site with ten.
+paths for each segment of the URL, and stops at the first directory that does not exist. The work depends
+on how deep the tree is along that URL, not on how many pages exist or on how long a URL the client sends.
+A site with ten thousand handlers does the same work to route a request as a site with ten.
 
 ## A layout for a large project
 
@@ -189,6 +190,9 @@ shows how to set it up.
     a section [goes in the hook that covers the section](hooks.md#every-hook-on-the-path-runs).
 -   **A handler that asks for `remainder` answers for every path beneath it.** It should
     [turn down the ones it does not serve](routing.md#paths-a-handler-does-not-serve).
+-   **Nothing is routed beneath a dynamic segment.** No directory stands for "any value", so the tree ends
+    at `/users/123`. [Keep URLs flat](routing.md#keep-urls-flat): `/posts/456` and `/posts?user=123`, not
+    `/users/123/posts/456`.
 -   **Handler files run on every request.** They are checked on disk and run again each time. Keep work out
     of the top of a handler file, as [Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file)
     explains.

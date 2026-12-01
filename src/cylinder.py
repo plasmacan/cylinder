@@ -25,6 +25,7 @@ import os
 import pathlib
 import queue
 import secrets
+import string
 import sys
 import time
 from datetime import datetime
@@ -41,7 +42,7 @@ __author__ = "Chris Wheeler, Nick Gray"
 __copyright__ = "Copyright 2026, The Plasma Foundation Inc."
 __credits__ = ["Chris Wheeler", "Nick Gray"]
 __license__ = "Apache-2.0"
-__version__ = "v0.4.0"
+__version__ = "v0.4.1"
 __email__ = "Chris Wheeler <grintor@gmail.com>"
 __status__ = "Production"
 
@@ -51,6 +52,11 @@ werkzeug_local = werkzeug.local.Local()
 global_proxy = werkzeug_local("global_proxy")
 # the compiled code of every handler file used so far, as {path: (version, code)}; see get_code()
 handler_code = {}
+# On windows, realpath() gives every name in a path the spelling it has on disk. Elsewhere it keeps the
+# letter case it is given, which is not enough on a filesystem that ignores case, such as the default one
+# on macOS: see has_exact_name().
+realpath_gives_spelling = os.name == "nt"
+swap_ascii_case = str.maketrans(string.ascii_letters, string.ascii_letters.swapcase())
 
 log_formatter = logging.Formatter(
     "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n",
@@ -110,7 +116,8 @@ def get_app(
                 # resolved so that a symlink, a "..", or (on windows) different letter case in the working
                 # directory or site_dir cannot fail the exact-path comparisons made when matching files
                 site_root = (pathlib.Path.cwd() / site_dir).resolve() / site_name
-                global_proxy.search_paths = get_search_paths(site_root, request.path)
+                global_proxy.url_segments = get_url_segments(request.path)
+                global_proxy.search_paths = get_search_paths(site_root, global_proxy.url_segments)
                 # nothing in the URL is accounted for until get_processors() matches a page handler
                 params["remainder"] = get_remainder(len(global_proxy.search_paths) - 1)
 
@@ -341,23 +348,29 @@ def get_http_error_handler(error_code):
 
 def get_processors(http_method):
     try:
-        if http_method == "DEFAULT":
-            raise ValueError('custom HTTP method "DEFAULT" is reserved')
-        if not http_method.isalpha():
-            raise ValueError("only alpha HTTP methods are supported")
-
         # HEAD is answered by the GET files unless a head-specific file exists at the same path.
         # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
         methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
+        # A method is put into filenames, so it has to be letters only, and "default" already names the
+        # files for every other method. No file can be written for a method that is neither: only the
+        # default hooks run for it, and with no page to answer it, app() says it is not implemented.
+        if http_method == "DEFAULT" or not http_method.isalpha():
+            methods = []
 
         # early hooks run from the site root down to the URL, and late hooks from the URL back up
         early_hooks = find_hooks([*(f"eh.{method}" for method in methods), "eh.default"])[::-1]
 
-        if http_method in ("GET", "HEAD") and is_static_file(global_proxy.search_paths[0]):
+        # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
+        # above a URL that goes below something that is not a directory, and no file is at such a URL.
+        url_file = None if get_remainder(0) else global_proxy.search_paths[0]
+
+        if http_method in ("GET", "HEAD") and url_file and is_static_file(url_file):
             processor = DirectFileServe
             page_depth = 0
-        else:
+        elif methods:
             processor, page_depth = find_page([*(f"ex.{method}" for method in methods), "ex.default"])
+        else:
+            processor = None
 
         if processor:
             global_proxy.param_dict["remainder"] = get_remainder(page_depth)
@@ -376,8 +389,7 @@ def is_static_file(path):
     is_hidden = any(part.startswith(".") for part in url_parts)
     # also covers .pyc and .pyz, and leftover copies of source such as .py~ and .py.bak
     is_python = ".py" in path.name.lower()
-    # realpath() enforces case to match, as in find_processor()
-    return not is_hidden and not is_python and os.path.isfile(path) and os.path.realpath(path) == str(path)
+    return not is_hidden and not is_python and is_exact_file(str(path))
 
 
 def find_page(suffix_list):
@@ -388,7 +400,8 @@ def find_page(suffix_list):
     """
     for path, depth in find_processors(suffix_list):
         page = get_module(path)
-        if depth == 0 or any(param.name == "remainder" for param in injected_parameters(page.main)):
+        is_own_path = not get_remainder(depth)
+        if is_own_path or any(param.name == "remainder" for param in injected_parameters(page.main)):
             return page, depth
     return None, None
 
@@ -415,28 +428,68 @@ def find_processors(suffix_list):
     for depth, path in enumerate(global_proxy.search_paths):
         for suffix in suffix_list:
             potential_file = f"{path}.{suffix}.py"
-            # realpath() is here to handle the case-insensitivity of windows. Enforces case to match
-            if os.path.isfile(potential_file) and os.path.realpath(potential_file) == potential_file:
+            if is_exact_file(potential_file):
                 yield potential_file, depth
+
+
+def is_exact_file(path):
+    """Return True if path is a file, with its name spelled as it is on disk and no link in the path.
+
+    A file can often be opened by another spelling of its name: in another letter case on windows and
+    macOS, and on windows by a short name or with a dot added to the end. Matching by exact name keeps a
+    file from answering for more than one URL.
+    """
+    return os.path.isfile(path) and os.path.realpath(path) == path and has_exact_name(path)
+
+
+def has_exact_name(path):
+    """Return True if the last name in path is in the letter case that it has on disk.
+
+    The names above it are checked by get_search_paths() on the way down to it.
+    """
+    directory, name = os.path.split(path)
+    # Only ASCII letters are swapped, because every filesystem that ignores case ignores theirs.
+    # Filesystems differ on which of the other letters they take to be the same.
+    other_case = os.path.join(directory, name.translate(swap_ascii_case))
+    return (
+        realpath_gives_spelling
+        # a name without letters has one spelling
+        or name.lower() == name.upper()
+        # the directory tells letter case apart, so the name was found by the spelling it was asked for
+        or not os.path.exists(other_case)
+        # Only the listing shows how the name is spelled on disk. It is read last because reading it
+        # takes long in a large directory.
+        or name in os.listdir(directory)
+    )
 
 
 def get_remainder(depth):
     """Return the URL segments below search_paths[depth], in URL order."""
-    unmatched_paths = list(global_proxy.search_paths)[:depth]
-    return [path.name for path in reversed(unmatched_paths)]
+    matched_count = len(global_proxy.search_paths) - 1 - depth
+    return global_proxy.url_segments[matched_count:]
 
 
-def get_search_paths(site_path, url_path_str):
+def get_url_segments(url_path_str):
+    """Return the segments of a URL path, leaving out the ones that do not name anything in the site."""
     url_path_str = url_path_str.replace("\\", "/")  # path traversal protection
-    part_list = url_path_str.strip("/").split("/")
-    results = deque()
-    results.append(site_path)
-    for part in part_list:
-        # ".." is dropped as path traversal protection; "." because pathlib would discard it anyway
-        if part and part != ".." and part != ".":
-            # Built from a string, not with the "/" operator. On windows the operator reads a segment
-            # such as "D:foo" as a path on another drive, and "C:foo" as plain "foo".
-            results.insert(0, pathlib.Path(f"{results[0]}{os.sep}{part}"))
+    # ".." is dropped as path traversal protection; "." because pathlib would discard it anyway
+    return [part for part in url_path_str.split("/") if part and part != ".." and part != "."]
+
+
+def get_search_paths(site_path, url_segments):
+    """Return the paths that a handler file can be named after, the most specific first.
+
+    The file for a path is in the directory above it, so nothing can match below a directory that does
+    not exist under that exact name, and the paths stop there. The work done for a request then depends
+    on how deep the site is, and not on how long a URL the client sends.
+    """
+    results = deque([site_path])
+    for part in url_segments:
+        if not (os.path.isdir(results[0]) and has_exact_name(results[0])):
+            break
+        # Built from a string, not with the "/" operator. On windows the operator reads a segment
+        # such as "D:foo" as a path on another drive, and "C:foo" as plain "foo".
+        results.appendleft(pathlib.Path(f"{results[0]}{os.sep}{part}"))
     return results
 
 
