@@ -3,23 +3,23 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
-## Unreleased
+## 0.3.0
 
-### Added since 0.2.3
+### Added in 0.3.0
 
 -   **Conditional and range requests for static files.** Static files are sent with `ETag`,
     `Last-Modified`, and `Accept-Ranges` headers. A client that already has the file gets a `304`, and a
     `Range` request gets a `206` with that part of the file. See
     [Caching and partial downloads](routing.md#caching-and-partial-downloads).
 
-### Changed since 0.2.3
+### Changed in 0.3.0
 
 -   **Headers and cookies survive `abort()`.** When a request ends in `abort()`, a redirect, or an uncaught
     exception, the headers and cookies already set on the response are now kept on the error or redirect
     response. They used to be dropped. Headers that describe the discarded body, such as `Content-Type`,
-    are not kept, and a header the error sets itself is not overridden. If a handler sets a success-only
-    header such as `Cache-Control: public` and then aborts, that header is now sent with the error. See
-    [What survives an abort](errors.md#what-survives-an-abort).
+    and a `Location` header are not kept, and a header the error sets itself is not overridden. If a
+    handler sets a success-only header such as `Cache-Control: public` and then aborts, that header is now
+    sent with the error. See [What survives an abort](errors.md#what-survives-an-abort).
 
 -   **No `Content-Encoding: identity`.** Static files that are not compressed no longer carry this header.
     Compressed files are served as before, with their compression as the `Content-Encoding`.
@@ -28,7 +28,7 @@ upgrade.
     reusing a cached copy. They used to be sent with no caching headers at all. A late hook can override
     it.
 
-### Fixed since 0.2.3
+### Fixed in 0.3.0
 
 -   **Exceptions no longer escape to the WSGI server.** Three cases used to: a late hook that raised after
     an `abort()` or a redirect, an error handler that called `abort()` with a status other than `500`, and
@@ -38,7 +38,7 @@ upgrade.
 -   **Drive letters in a URL on Windows.** A path segment such as `D:foo` caused a `500`, and a segment
     such as `C:foo` was treated as `foo`. Both are now ordinary segments on every operating system.
 
-### Documentation since 0.2.3
+### Documentation in 0.3.0
 
 -   The documentation is reorganized into separate pages, with new pages for JSON APIs, security, and a
     reference.
