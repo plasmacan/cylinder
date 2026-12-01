@@ -39,7 +39,9 @@ you may not want. Cylinder sits between them.
     There is no application context, no thread-local globals, and nothing to subclass. What a handler
     depends on is written in its signature.
 -   **No restart while you work.** Handler files are loaded when a request arrives, so an edit takes effect
-    on the next request, with no file watcher or development mode.
+    on the next request, with no file watcher or development mode. For the modules they import,
+    [a reloading server](operations.md#restarting-automatically-during-development) restarts the app for
+    you.
 -   **Shared logic lives in the tree too.** Put an authentication check or a set of headers in one hook
     file and it applies to every page in that directory. Error pages work the same way.
 -   **Small enough to read.** The framework is a single file with

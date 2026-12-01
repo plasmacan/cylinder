@@ -23,7 +23,9 @@ read it in one sitting.
 -   **No magic.** Handlers are plain functions that receive Werkzeug's own `request` and `response`
     objects. There is no application context, no global state, and nothing to subclass.
 -   **No restart while you work.** Handler files are loaded when a request arrives, so an edit takes effect
-    on the next request.
+    on the next request. For the modules they import,
+    [a reloading server](https://plasmacan.github.io/cylinder/operations/#restarting-automatically-during-development)
+    restarts the app for you.
 -   **Structure without a full stack.** Cylinder gives a team one obvious place for each page, hook, and
     error handler, and leaves templates, databases, and sessions to the libraries you already use.
 -   **It grows by adding files.** "Small" describes the framework, not what you can build with it. The code

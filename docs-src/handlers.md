@@ -160,7 +160,8 @@ than one request belongs in a normal module that the handler imports, or in an o
 
 Modules that a handler imports are loaded once and cached by Python in the usual way. Editing
 `users.ex.get.py` takes effect on the next request; editing a `models.py` that it imports requires a
-restart. [Operations](operations.md#reloading-and-restarts) has the full list.
+restart. [Operations](operations.md#reloading-and-restarts) has the full list, and shows how to have the
+restart done for you during development.
 
 ## The rules Cylinder enforces
 

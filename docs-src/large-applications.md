@@ -166,15 +166,9 @@ Handler files are picked up without a restart. Ordinary modules, such as the `sh
 loaded once and need a restart to change, and in a large application that is where most edits happen.
 
 For development, run the app with Werkzeug's reloading server, which restarts the process when a module
-changes:
-
-```python
-from werkzeug.serving import run_simple
-
-run_simple("127.0.0.1", 8080, app, use_reloader=True)
-```
-
-Use a production WSGI server for deployment, as [Operations](operations.md#deployment) describes.
+changes.
+[Restarting automatically during development](operations.md#restarting-automatically-during-development)
+shows how to set it up.
 
 ## Testing at scale
 

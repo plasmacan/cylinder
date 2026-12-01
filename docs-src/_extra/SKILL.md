@@ -158,7 +158,8 @@ the directory that contains the webapps directory.
 -   **Put logic in ordinary packages, and keep handlers thin.** A handler reads the request, calls the
     application's code, and builds the response. Handlers cannot import each other.
 -   **Restart after editing an imported module.** Only handler, hook, and error handler files are reloaded
-    per request.
+    per request. A development reloader can do the restart; see "Restarting automatically during
+    development" in the operations reference.
 
 ## Debugging
 
