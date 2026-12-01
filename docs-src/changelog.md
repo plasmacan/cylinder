@@ -3,9 +3,9 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
-## Unreleased
+## 0.3.2
 
-### Fixed since 0.3.1
+### Fixed in 0.3.2
 
 -   **Request IDs no longer repeat.** A generated request ID was made from the time the request arrived, so
     requests that started in the same instant, in different threads or worker processes, were given the
@@ -17,7 +17,7 @@ upgrade.
     Cylinder kept running the first version. It now runs the second. See
     [Reloading and restarts](operations.md#reloading-and-restarts).
 
-### Improved since 0.3.1
+### Improved in 0.3.2
 
 -   **Requests are faster.** Cylinder compiles a handler file only when the file changes, and still runs it
     for every request. In a benchmark of small pages, a request took 21% to 26% less time on Linux and 30%
