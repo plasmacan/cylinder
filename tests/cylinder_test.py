@@ -1,5 +1,6 @@
 import logging
 import pathlib
+import re
 import sys
 import time
 
@@ -110,7 +111,7 @@ def test_req_id(caplog):
     )
     foo_site_client = foo_site_app.test_client()
     response = foo_site_client.get("/")
-    assert foo_site_app.global_proxy.request_id.startswith("req_")
+    assert re.fullmatch("req_[0-9A-F]{13}", foo_site_app.global_proxy.request_id)
 
     foo_site_app = cylinder.get_app(
         app_map_func, log_handler=caplog.handler, request_id_header="CF-Ray"
@@ -118,6 +119,23 @@ def test_req_id(caplog):
     foo_site_client = foo_site_app.test_client()
     response = foo_site_client.get("/", headers={"CF-Ray": "custom_req2"})
     assert foo_site_app.global_proxy.request_id == "custom_req2"
+
+
+def test_req_id_is_unique_when_the_clock_does_not_advance(caplog, monkeypatch):
+    # two requests can read the same time: threads share the clock, and on windows it can be coarse
+    def app_map_func(request):
+        return "test_sites", "foo_site", foo_site_extras()
+
+    foo_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
+    foo_site_client = foo_site_app.test_client()
+    monkeypatch.setattr(time, "time", lambda: 1_800_000_000.0)
+
+    request_ids = set()
+    for _ in range(100):
+        foo_site_client.get("/")
+        request_ids.add(foo_site_app.global_proxy.request_id)
+
+    assert len(request_ids) == 100
 
 
 def test_txt(foo_site_client):
