@@ -70,7 +70,8 @@ an early hook never saw, and it gets the final say over anything a handler set.
 
 The reverse also applies: a header set before an abort stays on the error response. Do not set
 `Cache-Control: public` or a similar success-only header before the last point where a handler might abort,
-or an error page could be cached.
+or an error page could be cached. A late hook runs on error pages and redirects as well, so one that sets
+such a header should check `response.status_code` first.
 
 ## Choose the webapp from a fixed table
 

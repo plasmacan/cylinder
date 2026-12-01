@@ -1062,3 +1062,43 @@ def test_etag_set_before_a_redirect_is_dropped(tmp_path, caplog):
 
     assert response.status_code == 302
     assert "ETag" not in response.headers
+
+
+def test_download_hook_leaves_the_error_for_a_missing_download_alone(static_site_client):
+    response = static_site_client.get("/downloads/missing.tar.gz")
+
+    assert response.status_code == 501
+    assert response.headers["Content-Type"].startswith("text/html")
+
+
+ASSETS_HOOK = """
+def main(response):
+    # a late hook also runs on errors and redirects, which must not be kept for a year
+    if response.status_code in (200, 206, 304):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
+"""
+
+
+def test_assets_hook_from_the_routing_guide_caches_the_file_and_nothing_else(tmp_path, caplog):
+    (tmp_path / "site" / "assets").mkdir(parents=True)
+    (tmp_path / "site" / "assets" / "app.css").write_text("body {}\n")
+    (tmp_path / "site" / "assets.lh.get.py").write_text(ASSETS_HOOK)
+    (tmp_path / "site" / "assets.eh.get.py").write_text(
+        'def main(request, response, abort):\n    if "login" in request.args:\n        abort(302, "/login")\n'
+        "    return response\n"
+    )
+    client = _tmp_site_client(tmp_path, caplog)
+    forever = "public, max-age=31536000, immutable"
+
+    whole = client.get("/assets/app.css")
+    unchanged = client.get("/assets/app.css", headers={"If-None-Match": whole.headers["ETag"]})
+    part = client.get("/assets/app.css", headers={"Range": "bytes=0-3"})
+    assert [whole.status_code, unchanged.status_code, part.status_code] == [200, 304, 206]
+    assert [r.headers["Cache-Control"] for r in (whole, unchanged, part)] == [forever] * 3
+
+    missing = client.get("/assets/missing.css")
+    past_the_end = client.get("/assets/app.css", headers={"Range": "bytes=999-"})
+    redirect = client.get("/assets/app.css?login=1")
+    assert [missing.status_code, past_the_end.status_code, redirect.status_code] == [501, 416, 302]
+    assert all("immutable" not in r.headers.get("Cache-Control", "") for r in (missing, past_the_end, redirect))

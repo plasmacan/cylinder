@@ -261,9 +261,32 @@ tell browsers to stop checking:
 ```python
 # assets.lh.get.py
 def main(response):
-    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    # a late hook also runs on errors and redirects, which must not be kept for a year
+    if response.status_code in (200, 206, 304):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return response
 ```
+
+The check on the status matters. A late hook runs on every response under its directory, so without it the
+error for an asset that is not deployed yet, or a redirect to a login page, would be stored for a year too.
+
+### What a late hook sees for a static file
+
+Cylinder chooses the answer to a static file request when it serves the file, before the late hook runs.
+When a file is served, the hook sees one of four statuses:
+
+| Status | When                                              |
+| ------ | ------------------------------------------------- |
+| `200`  | The whole file is sent                            |
+| `206`  | Part of the file is sent, for a `Range` request   |
+| `304`  | The client's copy is current, and no body is sent |
+| `416`  | The `Range` asked for starts past the end         |
+
+A hook that should apply whenever the file is the answer needs to accept `200`, `206`, and `304`. One that
+checks for `200` alone stops applying once browsers have the file and start receiving `304`.
+
+Because the choice is already made, a late hook can change the headers of a `304`, but changing the `ETag`
+or `Last-Modified` there does not change which of the four was chosen.
 
 ### Pre-compressed assets
 
@@ -306,14 +329,15 @@ it that describes them as plain gzip files:
 
 ```python
 def main(request, response):
-    if request.path.endswith(".gz"):
+    if request.path.endswith(".gz") and response.status_code in (200, 206, 304):
         response.content_type = "application/gzip"
         del response.headers["Content-Encoding"]
     return response
 ```
 
 The file is still served as a static file, so conditional requests and resumable downloads keep working.
-The hook is named `.get`, which also covers `HEAD`.
+The hook is named `.get`, which also covers `HEAD`. It checks the status so that the error page for a
+download that does not exist is not described as a gzip file.
 
 ### What is never served
 
