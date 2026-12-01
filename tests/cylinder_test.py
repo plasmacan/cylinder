@@ -919,6 +919,14 @@ def test_broken_500_handler_is_contained(caplog):
     response = _escape_site_app(caplog).test_client().get("/broken_500")
     assert response.status_code == 500
     assert "the 500 handler is broken" in caplog.text
+    # it is not asked to answer for its own failure, so whatever it does happens once
+    assert caplog.text.count("the 500 handler is running") == 1
+
+
+def test_500_handler_that_aborts_with_500_runs_once(caplog):
+    response = _escape_site_app(caplog).test_client().get("/aborting_500")
+    assert response.status_code == 500
+    assert caplog.text.count("the 500 handler is running") == 1
 
 
 def test_exception_in_app_map_is_contained_and_logged(caplog):

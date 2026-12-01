@@ -157,9 +157,11 @@ never reaches your WSGI server. These are the cases beyond a failing page handle
 | What fails                           | What the client gets                                      |
 | ------------------------------------ | --------------------------------------------------------- |
 | An error handler raises an exception | A `500`, built by the `500` handler if there is one       |
-| The `500` handler itself raises      | A plain `500`. The traceback is logged                    |
+| The `500` handler itself raises      | A plain `500`. The traceback is logged. It runs only once |
 | A late hook raises                   | A `500`, as above. The late hook is not run a second time |
 | `app_map()` raises an exception      | A plain `500`. The traceback is logged                    |
+
+A `500` handler that calls `abort(500)` counts as one that raises.
 
 `app_map()` runs before Cylinder knows which webapp the request belongs to, so no error handler file or
 hook can run for a failure there.

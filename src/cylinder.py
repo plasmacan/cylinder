@@ -204,13 +204,18 @@ def handle_error(error, response, params, logger):
     logger.debug("abort code %s raised.", response.status_code)
 
     is_redirect = isinstance(error, HTTPRedirect)
+    is_server_error = response.status_code == 500  # noqa: PLR2004
     handler = None if is_redirect else get_http_error_handler(response.status_code)
-    if not handler and response.status_code == 500:  # noqa: PLR2004
+    if not handler and is_server_error:
         logger.error("".join(traceback.format_exception(error)))
     try:
         return process_module(handler, response, params, logger)
     except werkzeug.exceptions.InternalServerError as handler_error:
-        # an exception in the error handler becomes a 500 error
+        if is_server_error:
+            # The handler that failed is the 500 handler. It is not asked to answer for its own failure,
+            # so that whatever it does, such as raising an alert, happens once. app() sends a plain 500.
+            raise
+        # an exception in any other error handler becomes a 500 error
         params["e"] = handler_error
         handler = get_http_error_handler(500)
         if not handler:
