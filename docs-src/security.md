@@ -23,35 +23,38 @@ Everything else is public. Before deploying, check that the webapp directory con
 Keep them beside the webapp directory, not inside it. The layouts in
 [Composing an application](composition.md) all do this.
 
-## A handler answers for every path beneath it
+## A handler that asks for remainder answers for every path beneath it
 
-A handler is the closest match for any path under its own that has no file. Unless it checks, it returns
-`200` for URLs that do not exist.
+A handler serves its own path, and a URL that nobody wrote a page for gets a `404`. A handler that asks for
+[`remainder`](routing.md#dynamic-paths) is the exception: it is the answer for any path under its own that
+has no closer match. Unless it checks, it returns `200` for URLs that do not exist.
 
-That is mostly a correctness problem, with a security edge: scanners see a site where every URL "works",
-caches store junk URLs, and an old path you thought was gone may still answer. Have handlers that take no
-dynamic segments reject them:
+That is mostly a correctness problem, with a security edge: scanners see a section where every URL "works",
+caches store junk URLs, and an old path you thought was gone may still answer. Have each handler that asks
+for `remainder` reject the shapes it does not serve:
 
 ```python
 def main(response, remainder, abort):
-    if remainder:
+    if len(remainder) > 1:
         abort(404)
     ...
 ```
 
-See [Returning 404 for paths you do not serve](routing.md#returning-404-for-paths-you-do-not-serve).
+Ask for `remainder` only in handlers that take dynamic segments. See
+[Paths a handler does not serve](routing.md#paths-a-handler-does-not-serve).
 
-## A deeper hook replaces a shallower one
+## A hook covers the methods in its name
 
-Only one early hook and one late hook run for a request. If authentication for the whole site lives in a
-hook at the root, and someone adds a hook for one section, the root hook no longer runs for that section.
+Every hook between the site root and a URL runs, so a hook added for one section cannot switch off a check
+made by a hook above it. What a hook does not cover is a method that its name leaves out.
 
--   Keep each check in a normal module, and call it from every hook that needs it.
 -   Name enforcing hooks `.default`. A hook named `.get` does not run for `POST`.
--   After adding a hook, confirm with a test that the section it covers still rejects an unauthenticated
-    request.
+-   At one path, a hook for the exact method runs in place of the `.default` hook at that path. If
+    `admin.eh.default.py` checks authentication, an `admin.eh.post.py` beside it has to check it too.
+-   Confirm with a test that a protected section rejects an unauthenticated request, for each method it
+    accepts.
 
-See [Only one hook of each kind runs](hooks.md#only-one-hook-of-each-kind-runs).
+See [Every hook on the path runs](hooks.md#every-hook-on-the-path-runs).
 
 ## Put headers that must be on every response in a hook at the root
 
@@ -59,14 +62,12 @@ Headers and cookies set before a request is aborted are
 [kept on the error response](errors.md#what-survives-an-abort), so a security header set in a hook is sent
 with error pages and redirects as well as with successful pages.
 
-Two things can still leave a header off a response:
+That includes the `404` or `501` for a request that no page handler serves: the early hooks run before
+Cylinder turns the request down.
 
--   **A more specific hook.** It replaces the root hook for its section, as described above.
--   **A request that no page handler matches.** It gets a `501` before the early hook runs. A late hook
-    still runs on it.
-
-A late hook at the root, named `.default`, covers both. It runs last on every response, including the ones
-an early hook never saw, and it gets the final say over anything a handler set.
+Prefer a late hook at the root, named `.default`, for headers that must not be missing or changed. It runs
+last on every response, after every other hook, and it gets the final say over anything they or a handler
+set.
 
 The reverse also applies: a header set before an abort stays on the error response. Do not set
 `Cache-Control: public` or a similar success-only header before the last point where a handler might abort,
@@ -108,9 +109,10 @@ your own:
 
 ## Behind a proxy
 
-If the app runs behind a reverse proxy, configure [`ProxyFix`](operations.md#behind-a-reverse-proxy) with
-the exact number of proxies you operate. Trusting forwarding headers that your own proxies do not set lets
-a client forge its address.
+If the app runs behind a reverse proxy,
+[tell it which forwarding headers to believe](deployment.md#behind-a-reverse-proxy): only the ones your
+proxies set, from the exact number of proxies you operate. Trusting forwarding headers that your own
+proxies do not set lets a client forge its address.
 
 Terminate HTTPS at the proxy or the WSGI server. Cylinder does not handle TLS.
 

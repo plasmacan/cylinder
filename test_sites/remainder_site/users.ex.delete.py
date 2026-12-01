@@ -1,2 +1,2 @@
-def main(response, abort):
+def main(remainder, abort):
     abort(404)

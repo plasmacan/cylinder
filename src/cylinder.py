@@ -41,7 +41,7 @@ __author__ = "Chris Wheeler, Nick Gray"
 __copyright__ = "Copyright 2026, The Plasma Foundation Inc."
 __credits__ = ["Chris Wheeler", "Nick Gray"]
 __license__ = "Apache-2.0"
-__version__ = "v0.3.3"
+__version__ = "v0.4.0"
 __email__ = "Chris Wheeler <grintor@gmail.com>"
 __status__ = "Production"
 
@@ -98,7 +98,7 @@ def get_app(
         )
 
         response = werkzeug.wrappers.Response()
-        late_hook = None
+        late_hooks = []
         try:
             try:
                 app_map_response = run_func_with_dict({"response": response} | params, app_map)
@@ -114,19 +114,24 @@ def get_app(
                 # nothing in the URL is accounted for until get_processors() matches a page handler
                 params["remainder"] = get_remainder(len(global_proxy.search_paths) - 1)
 
-                early_hook, page, late_hook = get_processors(request.method)
+                early_hooks, page, late_hooks = get_processors(request.method)
+                for early_hook in early_hooks:
+                    response = process_module(early_hook, response, params, logger, shallow_request=True)
                 if not page:
-                    app.abort(501)
-                response = process_module(early_hook, response, params, logger, shallow_request=True)
+                    # No page serves this URL. A GET is told that nothing is there; for any other method
+                    # the answer is that nothing implements it there.
+                    app.abort(404 if request.method in ("GET", "HEAD") else 501)
                 response = process_module(page, response, params, logger)
             except Exception as error:
                 response = handle_error(error, response, params, logger)
 
-            try:
-                response = process_module(late_hook, response, params, logger)
-            except Exception as error:
-                # a late hook that fails is answered with its own error, and is not run a second time
-                response = handle_error(error, response, params, logger)
+            for late_hook in late_hooks:
+                try:
+                    response = process_module(late_hook, response, params, logger)
+                except Exception as error:
+                    # A late hook that fails is answered with its own error, and is not run a second
+                    # time. The late hooks above it still run, on that error.
+                    response = handle_error(error, response, params, logger)
 
         except Exception as error:
             # the error handling itself failed, for example in a 500 handler that raises
@@ -345,23 +350,21 @@ def get_processors(http_method):
         # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
         methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
 
-        early_hook_path, _ = find_processor([*(f"eh.{method}" for method in methods), "eh.default"])
-        early_hook = get_module(early_hook_path)
+        # early hooks run from the site root down to the URL, and late hooks from the URL back up
+        early_hooks = find_hooks([*(f"eh.{method}" for method in methods), "eh.default"])[::-1]
 
         if http_method in ("GET", "HEAD") and is_static_file(global_proxy.search_paths[0]):
             processor = DirectFileServe
             page_depth = 0
         else:
-            page_path, page_depth = find_processor([*(f"ex.{method}" for method in methods), "ex.default"])
-            processor = get_module(page_path)
+            processor, page_depth = find_page([*(f"ex.{method}" for method in methods), "ex.default"])
 
         if processor:
             global_proxy.param_dict["remainder"] = get_remainder(page_depth)
 
-        late_hook_path, _ = find_processor([*(f"lh.{method}" for method in methods), "lh.default"])
-        late_hook = get_module(late_hook_path)
+        late_hooks = find_hooks([*(f"lh.{method}" for method in methods), "lh.default"])
 
-        return (early_hook, processor, late_hook)
+        return (early_hooks, processor, late_hooks)
 
     except Exception as e:
         raise werkzeug.exceptions.InternalServerError(original_exception=e)
@@ -377,15 +380,44 @@ def is_static_file(path):
     return not is_hidden and not is_python and os.path.isfile(path) and os.path.realpath(path) == str(path)
 
 
+def find_page(suffix_list):
+    """Return (module, depth) for the most specific page handler that serves the URL.
+
+    A handler serves its own path. It serves the paths below it only if it asks for "remainder", so for
+    those paths one that does not ask is passed over as if it were not there.
+    """
+    for path, depth in find_processors(suffix_list):
+        page = get_module(path)
+        if depth == 0 or any(param.name == "remainder" for param in injected_parameters(page.main)):
+            return page, depth
+    return None, None
+
+
+def find_hooks(suffix_list):
+    """Return the hook of every path that has one, the most specific path first.
+
+    Every hook between the site root and the URL runs, so that a hook added for one section cannot switch
+    off a check made by a hook above it. At a single path only the first match in suffix_list runs.
+    """
+    hook_files = {}
+    for path, depth in find_processors(suffix_list):
+        hook_files.setdefault(depth, path)
+    return [get_module(path) for path in hook_files.values()]
+
+
 def find_processor(suffix_list):
     """Return (file, depth) for the most specific match, where depth is its index in search_paths."""
+    return next(find_processors(suffix_list), (None, None))
+
+
+def find_processors(suffix_list):
+    """Yield (file, depth) for every match, the most specific first: by path, then by suffix_list order."""
     for depth, path in enumerate(global_proxy.search_paths):
         for suffix in suffix_list:
             potential_file = f"{path}.{suffix}.py"
             # realpath() is here to handle the case-insensitivity of windows. Enforces case to match
             if os.path.isfile(potential_file) and os.path.realpath(potential_file) == potential_file:
-                return potential_file, depth
-    return None, None
+                yield potential_file, depth
 
 
 def get_remainder(depth):
@@ -408,14 +440,18 @@ def get_search_paths(site_path, url_path_str):
     return results
 
 
+def injected_parameters(func):
+    """Return the parameters of func that are passed in by name, which are its positional ones."""
+    positional_kinds = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    # inspect.signature() sees through decorators that use functools.wraps
+    parameters = inspect.signature(func).parameters.values()
+    return [param for param in parameters if param.kind in positional_kinds]
+
+
 def run_func_with_dict(input_dict, func):
     """Call func, passing each of its positional parameters the value of the same name in input_dict."""
-    positional_kinds = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
     values = []
-    # inspect.signature() sees through decorators that use functools.wraps
-    for param in inspect.signature(func).parameters.values():
-        if param.kind not in positional_kinds:
-            continue
+    for param in injected_parameters(func):
         if param.name in input_dict:
             values.append(input_dict[param.name])
         elif param.default is not param.empty:

@@ -12,6 +12,6 @@ def add_header(func):
 
 
 @add_header
-def main(request, response):
+def main(request, response, remainder):
     response.data = f"path is {request.path}"
     return response

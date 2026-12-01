@@ -9,7 +9,7 @@
 
 project = "cylinder"
 author = "Chris Wheeler"
-release = "0.3"
+release = "0.4"
 
 
 # -- General configuration ---------------------------------------------------

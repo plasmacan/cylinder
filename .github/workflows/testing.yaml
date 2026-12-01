@@ -99,6 +99,31 @@ jobs:
         with:
           path: site
 
+  oldest_versions_job:
+    runs-on: ubuntu-latest
+    name: oldest supported versions job
+    steps:
+      - name: checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          # the oldest Python that pyproject.toml allows
+          python-version: "3.10"
+
+      - name: Install dependencies
+        # requirements.txt is not used here: the tools it pins need a newer Python. Only what the
+        # tests need is installed, with the oldest Werkzeug that pyproject.toml allows.
+        run: |
+          pip install --upgrade pip
+          pip install pytest pytest-cov jinja2 "werkzeug==3.1.7"
+
+      - name: test with pytest
+        # the documentation is built by the job above, with the pinned tools
+        run: |
+          pytest --deselect tests/_docs_build_test.py::test_docs
+
   deploy_site_job:
     name: deploy site job
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

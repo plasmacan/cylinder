@@ -20,6 +20,7 @@ Table Of Contents
     large-applications
     testing
     operations
+    deployment
 
 .. toctree::
     :caption: Reference

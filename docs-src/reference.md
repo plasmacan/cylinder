@@ -20,7 +20,9 @@ the files beside it whose names start with `webapp1.`
 
 -   `<name>` is the last segment of the URL path, or the webapp's name for files at the root of the site.
 -   `<method>` is the HTTP method in lowercase. It must be alphabetic. `default` is reserved.
--   A page handler or hook named `foo` covers `/foo` and every path beneath it that has no closer match.
+-   A page handler named `foo` serves `/foo`. It also serves every path beneath `/foo` that has no closer
+    match if it asks for [`remainder`](routing.md#dynamic-paths), and none of them if it does not.
+-   A hook named `foo` covers `/foo` and every path beneath it, together with the hooks above and below it.
 -   An error handler named `foo` covers errors raised for `/foo` and every path beneath it.
 
 ## How a request is matched
@@ -30,29 +32,32 @@ the files beside it whose names start with `webapp1.`
 | A deeper path wins over a shallower one                                      | [Routing][match]             |
 | At the same path, an exact method wins over `.default`                       | [Routing][match]             |
 | For `HEAD` at the same path: `.head`, then `.get`, then `.default`           | [HEAD requests][head]        |
+| A page handler serves the paths beneath it only if it asks for `remainder`   | [Dynamic paths][dynamic]     |
 | A static file is served for `GET` and `HEAD` when the URL matches it exactly | [Static files][static]       |
 | Hidden paths and filenames containing `.py` are never served                 | [What is never served][deny] |
 | Matching is case-sensitive on every operating system                         | [Routing](routing.md)        |
-| One early hook and one late hook run: the most specific of each              | [Hooks][one]                 |
+| Every hook from the site root to the URL runs, one of each kind per path     | [Hooks][one]                 |
 | The most specific error handler for the status code runs                     | [Errors][scoped]             |
-| No page handler at all gives `501 Not Implemented`                           | [Routing][nomatch]           |
+| No page handler gives `404` for `GET` and `HEAD`, and `501` otherwise        | [Routing][nomatch]           |
 
 [fmt]: operations.md#where-logs-go
 [match]: routing.md#how-requests-are-matched
+[dynamic]: routing.md#dynamic-paths
 [head]: routing.md#head-requests
 [static]: routing.md#static-files
 [deny]: routing.md#what-is-never-served
-[one]: hooks.md#only-one-hook-of-each-kind-runs
+[one]: hooks.md#every-hook-on-the-path-runs
 [scoped]: errors.md#different-error-pages-for-different-sections
 [nomatch]: routing.md#when-nothing-matches
 
 ## The order a request runs in
 
 1.  `app_map()` chooses the webapp and supplies extra parameters.
-2.  The early hook runs, if one matches.
-3.  The page handler runs, or the static file is prepared.
+2.  The early hooks run, from the site root down to the URL.
+3.  The page handler runs, or the static file is prepared. If no page handler serves the request, a `404`
+    or `501` is raised here.
 4.  If anything raised an HTTP error, the matching error handler runs.
-5.  The late hook runs, if one matches.
+5.  The late hooks run, from the URL back up to the site root.
 6.  The response is sent.
 7.  Functions registered with `response.call_on_close()` run.
 
@@ -71,6 +76,8 @@ A handler, hook, or error handler is a function named `main()`. It receives the 
 | extras      | Any key of the dictionary returned as the third value from `app_map()`               |
 
 -   Parameters are matched by name, in any order. None is required.
+-   A page handler that asks for `remainder` serves the paths beneath its own. One that does not ask serves
+    its own path only.
 -   Asking for a name that is not available raises `TypeError`, unless the parameter has a default value.
 -   `app_map()` can ask for `request`, `response`, `logger`, and `abort`.
 
@@ -135,7 +142,8 @@ Set these on the `cylinder` module before calling `get_app()`.
 | ------ | --------------------------------------------------------------------------- |
 | `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
 | `500`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |
-| `501`  | No page handler matches the request                                         |
+| `404`  | No page handler serves a `GET` or `HEAD` request                            |
+| `501`  | No page handler serves a request with any other method                      |
 | others | Whatever a handler passes to `abort()`                                      |
 
 Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`.
@@ -143,5 +151,5 @@ Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`.
 ## Requirements
 
 -   Python 3.10 or newer
--   [Werkzeug](https://werkzeug.palletsprojects.com/), which is installed with Cylinder
+-   [Werkzeug](https://werkzeug.palletsprojects.com/) 3.1.7 or newer, which is installed with Cylinder
 -   A WSGI server of your choice

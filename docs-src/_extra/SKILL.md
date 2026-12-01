@@ -70,9 +70,9 @@ Every handler, hook, and error handler is a function named `main()`. It receives
 matched by name, in any order.
 
 ```python
-def main(request, response, remainder, abort, logger):
-    if remainder:
-        abort(404)
+def main(request, response, abort, logger):
+    if "id" not in request.args:
+        abort(400, "The id parameter is required")
     logger.info("serving %s", request.path)
     response.headers["Cache-Control"] = "no-store"
     response.data = "Hello"
@@ -98,16 +98,19 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     match the handlers already there, and in a new project set fields on `response` and return it.
 2.  **Only ask for parameters that exist.** An unknown parameter name raises `TypeError`. Give optional
     parameters a default value.
-3.  **Check `remainder`.** A handler answers for every path beneath its own that has no closer file. A
-    handler that takes no dynamic segments should start with `if remainder: abort(404)`.
+3.  **Ask for `remainder` only to serve the paths beneath a handler.** A page handler serves its own path.
+    With `remainder` in its signature it also serves every path beneath it that has no closer handler, so
+    it must `abort(404)` for the ones it does not want. Leave `remainder` out of a handler that takes no
+    dynamic segments, and unknown URLs beneath it get a `404` without any code.
 4.  **Keep handler files stateless.** A handler file is executed again on every request, so module-level
     caches, counters, connection pools, and SQLAlchemy models do not belong in one. Put them in a normal
     module, or create them in `cylinder_main.py` and pass them through `app_map()`.
 5.  **Do not read the request body in `app_map()` or an early hook.** The request is in Werkzeug's shallow
     mode there. Read `request.form`, `request.data`, and `request.get_json()` in the page handler.
-6.  **Hooks do not chain.** Only the most specific early hook and the most specific late hook run. A hook
-    deeper in the tree replaces a shallower one, so it must repeat any check that still has to apply. Name
-    hooks that enforce something `.default` so they cover every HTTP method.
+6.  **Every hook on the path runs.** Early hooks run from the site root down to the URL, and late hooks
+    from the URL back up, so a hook for a section adds to the hooks above it and never replaces them. Do
+    not repeat a parent hook's check in a child hook. At one path, the hook for the exact method runs in
+    place of `.default`, so name hooks that enforce something `.default` to cover every HTTP method.
 7.  **Headers and cookies survive `abort()`.** An error or redirect replaces the status and body, and keeps
     headers and cookies set earlier. Set success-only headers such as `Cache-Control: public` after the
     last point where the handler might abort. A late hook runs on errors and redirects too, so check
@@ -120,10 +123,14 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 ## Matching, in brief
 
 -   A deeper path wins over a shallower one. At the same path, the exact method wins over `default`.
--   If no file exists for a URL, the nearest handler above it runs and receives the rest in `remainder`.
--   If no page handler matches at all, the response is `501`.
+-   If no file exists for a URL, the nearest handler above it that asks for `remainder` runs and receives
+    the rest of the path. A handler that does not ask is passed over.
+-   If no page handler serves the request, the response is `404` for `GET` and `HEAD`, and `501` for any
+    other method. The early hook still runs first.
 -   `HEAD` runs the `.get` files and the body is dropped, so do not add `.head` files by default.
--   For an error, the most specific `<name>.<status>.py` runs, then the late hook.
+-   Every early hook from the site root down to the URL runs, then the page, then every late hook from the
+    URL back up. An `abort()` in an early hook skips the rest of the early hooks and the page.
+-   For an error, the most specific `<name>.<status>.py` runs, then the late hooks.
 
 ## Common tasks
 
@@ -151,9 +158,11 @@ the directory that contains the webapps directory.
 
 -   **Find a URL's handler by building its path.** Do not search for it. `/store/account/orders/12` is
     handled by the deepest of `store/account/orders/12.ex.get.py`, `store/account/orders.ex.get.py`, and so
-    on upward, that exists. Check with a directory listing.
+    on upward, that exists. Check with a directory listing. A file above the URL's own path handles it only
+    if its `main()` asks for `remainder`.
 -   **Find what else runs for a URL by listing the directories above it.** Files with `.eh.` or `.lh.` in
-    the name are hooks, and files named for a status code are error handlers. The closest one applies.
+    the name are hooks, and files named for a status code are error handlers. Every hook applies; of the
+    error handlers, the closest one does.
 -   **Read only the handler and what its signature names.** Every dependency is a parameter. Extras come
     from `app_map()` in `cylinder_main.py`.
 -   **Put logic in ordinary packages, and keep handlers thin.** A handler reads the request, calls the
@@ -166,13 +175,14 @@ the directory that contains the webapps directory.
 
 | Symptom                                         | Likely cause                                                |
 | ----------------------------------------------- | ----------------------------------------------------------- |
-| `501` for every request                         | Wrong working directory, wrong `site_dir`, or wrong case    |
+| `404` or `501` for every request                | Wrong working directory, wrong `site_dir`, or wrong case    |
 | `501` for one method                            | No file for that method and no `.default` above it          |
-| Unknown URLs return `200`                       | A handler above them does not check `remainder`             |
+| `404` for a dynamic path such as `/users/123`   | The handler for `/users` does not ask for `remainder`       |
+| Unknown URLs return `200`                       | A handler above them asks for `remainder` unchecked         |
 | `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
 | An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
-| A root hook stopped running for one section     | A more specific hook replaced it                            |
+| A hook does not run for one method              | Its name is for another method; name it `.default`          |
 | A module-level cache is always empty            | It is in a handler file, which runs on every request        |
 | An edit has no effect                           | The file is an imported module; restart the process         |
 
@@ -193,8 +203,10 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
 -   A complete JSON API: <https://plasmacan.github.io/cylinder/_sources/json-apis.md.txt>
 -   Laying out a large project: <https://plasmacan.github.io/cylinder/_sources/large-applications.md.txt>
 -   The test client and pytest: <https://plasmacan.github.io/cylinder/_sources/testing.md.txt>
--   Logging, streaming, threads, deployment, running under ASGI:
+-   Reloading, logging, streaming, thread safety:
     <https://plasmacan.github.io/cylinder/_sources/operations.md.txt>
+-   Deployment, reverse proxies, worker threads and processes, running under ASGI:
+    <https://plasmacan.github.io/cylinder/_sources/deployment.md.txt>
 -   Every filename, parameter, and option in tables:
     <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>
 -   A pre-deployment checklist: <https://plasmacan.github.io/cylinder/_sources/security.md.txt>

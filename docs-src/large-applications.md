@@ -104,9 +104,9 @@ without a request. The handler stays short enough to read at a glance, however m
 
 ### Put shared checks in a module, and call them from hooks
 
-Only [one early hook and one late hook](hooks.md#only-one-hook-of-each-kind-runs) run for a request. In a
-large site, several sections will have their own hooks, so keep the logic in a module and let each hook be
-a few lines that call it:
+[Every hook between the site root and a URL](hooks.md#every-hook-on-the-path-runs) runs for a request, so a
+section's hook adds to the ones above it. In a large site, several sections will have their own hooks. Keep
+the logic in a module and let each hook be a few lines that call it:
 
 ```python
 # shop/checks.py
@@ -153,9 +153,10 @@ A few habits make a big tree easy to move around in.
 
 -   **To find the code for a URL, build the path.** `/store/account/orders/1234` is handled by the deepest
     of `store/account/orders/1234.ex.get.py`, `store/account/orders.ex.get.py`, and so on up the tree, that
-    exists.
+    exists. A file above the URL's own path handles it only if it asks for `remainder`.
 -   **To see what else runs for a URL, list the directories above it.** Files with `.eh.` and `.lh.` in
-    their names are hooks, and files named for a status code are error handlers. The closest one applies.
+    their names are hooks, and files named for a status code are error handlers. Every hook applies, and
+    the closest error handler.
 -   **To see what a handler depends on, read its signature.**
 -   **To find every page that uses something, search for the parameter name.** Handlers ask for
     dependencies by name, so `db` or `render_template` is a reliable search term.
@@ -182,12 +183,12 @@ shows how to set it up.
 ## Limits to know about
 
 -   **Cylinder is a WSGI framework.** Handlers are synchronous, and it does not handle WebSockets itself.
-    It can [run under an ASGI server](operations.md#running-under-an-asgi-server) beside async code that
+    It can [run under an ASGI server](deployment.md#running-under-an-asgi-server) beside async code that
     does.
--   **Hooks do not chain.** One early and one late hook run per request. Shared logic goes in modules, as
-    shown above.
--   **A handler answers for the paths beneath it.** Handlers that take no dynamic segments should
-    [reject them](routing.md#returning-404-for-paths-you-do-not-serve).
+-   **A hook cannot opt out of the hooks above it.** Every hook on the path runs. An exception for part of
+    a section [goes in the hook that covers the section](hooks.md#every-hook-on-the-path-runs).
+-   **A handler that asks for `remainder` answers for every path beneath it.** It should
+    [turn down the ones it does not serve](routing.md#paths-a-handler-does-not-serve).
 -   **Handler files run on every request.** They are checked on disk and run again each time. Keep work out
     of the top of a handler file, as [Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file)
     explains.
