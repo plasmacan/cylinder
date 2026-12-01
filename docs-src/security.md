@@ -5,23 +5,22 @@ between requests. The security of an app built on it mostly comes down to a hand
 requests are routed. This page collects them into a checklist to go through before an app faces the
 internet.
 
-## Your code and your static files share a tree
+## A webapp directory holds code and public content
 
-Any file in a webapp's directory that is not a handler is served to anyone who asks for it.
-
-Cylinder holds back the files most likely to leak source or secrets: any path with a segment that starts
-with a dot, and any filename that contains `.py`. The details are under
+A webapp directory works like the directory of a PHP site. Python files are code: they run, and they are
+never sent to a client. Every other file is content, and is served to anyone who asks for it. Hidden files
+and directories, whose names start with a dot, are not served either. The exact rules are under
 [What is never served](routing.md#what-is-never-served).
 
-Everything else is public. Before deploying, check that the webapp directory contains none of these:
+So there is one thing to check before deploying: everything in the directory that is not Python is
+something you mean to publish. These go beside the webapp directory, not inside it:
 
 -   databases, such as a `.sqlite` file
 -   templates, if they contain logic or comments you would not publish
 -   configuration, credentials, or key files
 -   data exports, backups, or uploads from users
 
-Keep them beside the webapp directory, not inside it. The layouts in
-[Composing an application](composition.md) all do this.
+The layouts in [Composing an application](composition.md) all keep them there.
 
 ## A handler that asks for remainder answers for every path beneath it
 

@@ -109,7 +109,7 @@ if __name__ == "__main__":
     main()
 ```
 
-Keep the templates outside the webapp directory, so they are not served as static files:
+Templates are neither handlers nor content for visitors, so they go beside the webapp directory:
 
 ```text
 my_project

@@ -243,7 +243,15 @@ A few details about `remainder`:
 
 ## Static files
 
-Any file in the webapp's tree that is not a handler is served as it is:
+A webapp's tree holds two kinds of file, and the name of a file says which it is:
+
+-   **A Python file is code.** A handler runs when a request matches it. No Python file is ever sent to a
+    client.
+-   **Any other file is content.** It is served as it is, at the URL that matches its path.
+
+This is the model PHP made familiar, where the `.php` files in a site's directory run and every other file
+is there to be downloaded. There is no static directory to configure and no URL prefix to remember. A
+stylesheet or an image goes where its URL says it is, which can be right beside the page that uses it:
 
 ```text
 my_webapps
@@ -372,16 +380,20 @@ download that does not exist is not described as a gzip file.
 
 ### What is never served
 
-Because your handlers live in the same tree, Cylinder refuses to serve files that are likely to expose
-source code or configuration:
+Two kinds of file in the tree are not content, and Cylinder never sends them:
 
--   any path with a segment that starts with a dot, such as `/.env` or `/.git/config`
--   any file whose name contains `.py`, in any letter case. That covers `.py`, `.pyc`, and `.pyz` files, as
-    well as leftover copies of source such as `handler.py~`, `handler.py.bak`, and `handler.py.orig`
+-   **Python files.** Any file whose name contains `.py`, in any letter case. That covers `.py`, `.pyc`,
+    and `.pyz` files, as well as leftover copies of source such as `handler.py~`, `handler.py.bak`, and
+    `handler.py.orig`.
+-   **Hidden files.** Any path with a segment that starts with a dot, such as `/.env` or `/.git/config`.
 
-A refused file is treated as if it were not there, so the request falls through to the normal handler
-matching. Any other file in the tree is served, so keep data files such as databases outside your webapp
-directory. [Security](security.md) has more on this.
+A request for one of them is treated as if the file were not there, so it goes on to the normal handler
+matching.
+
+Every other file in the tree is content, and anyone can ask for it. A file that is neither code nor content
+for visitors, such as a template, a database, or a configuration file, goes beside the webapp directory and
+not inside it. [Composing an application](composition.md) shows the layouts, and [Security](security.md)
+lists what to check before deploying.
 
 ## Several sites from one process
 

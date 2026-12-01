@@ -92,6 +92,9 @@ file that matches the request.
 | `my_webapps/webapp1.404.py`                | Builds the response for any `404` on the site       |
 | `my_webapps/webapp1/logo.png`              | Served as a static file at `/logo.png`              |
 
+Python files are code, and every other file in the tree is content, served as it is at its own path. It is
+the model PHP made familiar, with no static directory to configure.
+
 Notice that there are no `index` files. A handler is named after the last part of the path it serves, so
 the tabs in your editor read `payments.ex.get.py` and `users.ex.post.py`, not six copies of `index.py`.
 
