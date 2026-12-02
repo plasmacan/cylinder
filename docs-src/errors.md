@@ -68,10 +68,10 @@ To control the response for a status code, create a file named after it:
 my_webapps
     |-- webapp1.400.py
     |-- webapp1.404.py
-    |-- webapp1.ex.get.py
+    |-- webapp1.page.get.py
     |-- /webapp1
         |-- /foo
-            |-- bar.ex.get.py
+            |-- bar.page.get.py
 ```
 
 `webapp1.404.py` now builds every `404` response on the site, and `webapp1.400.py` every `400`. That
@@ -111,11 +111,11 @@ up for its section:
 ```text
 my_webapps
     |-- webapp1.404.py
-    |-- webapp1.ex.get.py
+    |-- webapp1.page.get.py
     |-- /webapp1
         |-- API.404.py
         |-- /API
-            |-- users.ex.get.py
+            |-- users.page.get.py
 ```
 
 -   `webapp1.404.py` handles `404` for the site in general
@@ -243,17 +243,17 @@ Given this layout:
 ```text
 my_webapps
     |-- webapp1.400.py
-    |-- webapp1.ex.get.py
+    |-- webapp1.page.get.py
     |-- /webapp1
-        |-- foo.eh.get.py
-        |-- foo.lh.get.py
+        |-- foo.early.get.py
+        |-- foo.late.get.py
         |-- /foo
             |-- bar.400.py
-            |-- bar.ex.get.py
+            |-- bar.page.get.py
 ```
 
-a `GET /foo/bar` whose handler calls `abort(400)` runs `foo.eh.get.py`, then `bar.ex.get.py`, then
-`bar.400.py`, then `foo.lh.get.py`. Without `bar.400.py`, the error would be handled by `webapp1.400.py`.
+a `GET /foo/bar` whose handler calls `abort(400)` runs `foo.early.get.py`, then `bar.page.get.py`, then
+`bar.400.py`, then `foo.late.get.py`. Without `bar.400.py`, the error would be handled by `webapp1.400.py`.
 
 Anything registered with [`response.call_on_close()`](composition.md#cleaning-up-after-a-request) runs
 however the request ends, including after an error or a redirect.

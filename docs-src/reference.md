@@ -7,18 +7,18 @@ Everything on one page, for looking things up. Each entry links to the page that
 A webapp named `webapp1` in the directory `my_webapps` consists of the directory `my_webapps/webapp1` and
 the files beside it whose names start with `webapp1.`
 
-| Filename pattern          | Example               | What it is                                                     |
-| ------------------------- | --------------------- | -------------------------------------------------------------- |
-| `<name>.ex.<method>.py`   | `bar.ex.get.py`       | [Page handler](routing.md) for one HTTP method                 |
-| `<name>.ex.default.py`    | `bar.ex.default.py`   | Page handler for any method without a file of its own          |
-| `<name>.tree.<method>.py` | `files.tree.get.py`   | Page handler for its own path and [every path beneath][sub]    |
-| `<name>.tree.default.py`  | `foo.tree.default.py` | The same, for any method without a file of its own             |
-| `<name>.eh.<method>.py`   | `foo.eh.get.py`       | [Early hook](hooks.md): runs before the page handler           |
-| `<name>.eh.default.py`    | `foo.eh.default.py`   | Early hook for any method without a hook of its own            |
-| `<name>.lh.<method>.py`   | `foo.lh.post.py`      | [Late hook](hooks.md): runs after the page handler             |
-| `<name>.lh.default.py`    | `foo.lh.default.py`   | Late hook for any method without a hook of its own             |
-| `<name>.<status>.py`      | `webapp1.404.py`      | [Error handler](errors.md#error-handler-files) for a status    |
-| anything else             | `logo.png`            | A file, sent only [where a handler serves it](static-files.md) |
+| Filename pattern           | Example                | What it is                                                     |
+| -------------------------- | ---------------------- | -------------------------------------------------------------- |
+| `<name>.page.<method>.py`  | `bar.page.get.py`      | [Page handler](routing.md) for one HTTP method                 |
+| `<name>.page.default.py`   | `bar.page.default.py`  | Page handler for any method without a file of its own          |
+| `<name>.tree.<method>.py`  | `files.tree.get.py`    | Page handler for its own path and [every path beneath][sub]    |
+| `<name>.tree.default.py`   | `foo.tree.default.py`  | The same, for any method without a file of its own             |
+| `<name>.early.<method>.py` | `foo.early.get.py`     | [Early hook](hooks.md): runs before the page handler           |
+| `<name>.early.default.py`  | `foo.early.default.py` | Early hook for any method without a hook of its own            |
+| `<name>.late.<method>.py`  | `foo.late.post.py`     | [Late hook](hooks.md): runs after the page handler             |
+| `<name>.late.default.py`   | `foo.late.default.py`  | Late hook for any method without a hook of its own             |
+| `<name>.<status>.py`       | `webapp1.404.py`       | [Error handler](errors.md#error-handler-files) for a status    |
+| anything else              | `logo.png`             | A file, sent only [where a handler serves it](static-files.md) |
 
 [sub]: routing.md#handlers-for-a-whole-tree
 
@@ -27,29 +27,29 @@ the files beside it whose names start with `webapp1.`
     directory answers for any one segment, and the segment is passed in as the parameter `user_id`. What is
     in the braces must be a Python identifier, and no other parameter may have its name.
 -   `<method>` is the HTTP method in lowercase. It must be alphabetic. `default` is reserved.
--   An `.ex.` page handler named `foo` serves `/foo` and nothing beneath it. A `.tree.` page handler named
+-   A `.page.` handler named `foo` serves `/foo` and nothing beneath it. A `.tree.` page handler named
     `foo` serves `/foo` and every path beneath it that has no closer match.
 -   A hook named `foo` covers `/foo` and every path beneath it, together with the hooks above and below it.
 -   An error handler named `foo` covers errors raised for `/foo` and every path beneath it.
 
 ## How a request is matched
 
-| Rule                                                                          | Details                      |
-| ----------------------------------------------------------------------------- | ---------------------------- |
-| A deeper path wins over a shallower one                                       | [Routing][match]             |
-| At the same path, an exact method wins over `.default`                        | [Routing][match]             |
-| For `HEAD` at the same path: `.head`, then `.get`, then `.default`            | [HEAD requests][head]        |
-| An `.ex.` page handler serves its own path; a `.tree.` one, those beneath too | [Dynamic paths][dynamic]     |
-| At the same path and method, `.ex.` wins over `.tree.`                        | [Routing][match]             |
-| A name wins over a placeholder, and one placeholder is allowed per directory  | [Placeholders][placeholder]  |
-| A file that is not Python is sent only where a page handler serves files      | [Static files][static]       |
-| Hidden paths and filenames containing `.py` are never sent                    | [What is never served][deny] |
-| Nothing is found through a symbolic link or a Windows junction                | [What is never served][deny] |
-| Matching is case-sensitive on every operating system                          | [Routing](routing.md)        |
-| A URL is served in one spelling: no stray slash, `.`, `..`, or backslash      | [One spelling][spelling]     |
-| Every hook from the site root to the URL runs, one of each kind per path      | [Hooks][one]                 |
-| The most specific error handler for the status code runs                      | [Errors][scoped]             |
-| No page at a URL gives `404`; none for the method, `405` with `Allow`         | [Routing][nomatch]           |
+| Rule                                                                         | Details                      |
+| ---------------------------------------------------------------------------- | ---------------------------- |
+| A deeper path wins over a shallower one                                      | [Routing][match]             |
+| At the same path, an exact method wins over `.default`                       | [Routing][match]             |
+| For `HEAD` at the same path: `.head`, then `.get`, then `.default`           | [HEAD requests][head]        |
+| A `.page.` handler serves its own path; a `.tree.` one, those beneath too    | [Dynamic paths][dynamic]     |
+| At the same path and method, `.page.` wins over `.tree.`                     | [Routing][match]             |
+| A name wins over a placeholder, and one placeholder is allowed per directory | [Placeholders][placeholder]  |
+| A file that is not Python is sent only where a page handler serves files     | [Static files][static]       |
+| Hidden paths and filenames containing `.py` are never sent                   | [What is never served][deny] |
+| Nothing is found through a symbolic link or a Windows junction               | [What is never served][deny] |
+| Matching is case-sensitive on every operating system                         | [Routing](routing.md)        |
+| A URL is served in one spelling: no stray slash, `.`, `..`, or backslash     | [One spelling][spelling]     |
+| Every hook from the site root to the URL runs, one of each kind per path     | [Hooks][one]                 |
+| The most specific error handler for the status code runs                     | [Errors][scoped]             |
+| No page at a URL gives `404`; none for the method, `405` with `Allow`        | [Routing][nomatch]           |
 
 [fmt]: operations.md#where-logs-go
 [match]: routing.md#how-requests-are-matched
@@ -89,7 +89,7 @@ A handler, hook, or error handler is a function named `main()`. It receives the 
 | extras      | Any key of the dictionary returned as the third value from `app_map()`               |
 
 -   Parameters are matched by name, in any order. None is required.
--   No parameter affects routing. `remainder` is `[]` for an `.ex.` page handler.
+-   No parameter affects routing. `remainder` is `[]` for a `.page.` handler.
 -   Asking for a name that is not available raises `TypeError`, unless the parameter has a default value.
 -   `app_map()` can ask for `request`, `response`, `logger`, and `abort`.
 

@@ -17,21 +17,21 @@ Where that file goes says which files it serves, as it does for any page handler
 
 ```text
 my_webapps
-    |-- webapp1.ex.get.py
+    |-- webapp1.page.get.py
     |-- /webapp1
         |-- assets.tree.get.py         serves every file under /assets
         |-- /assets
             |-- site.css
             |-- /img
                 |-- logo.png
-        |-- robots.txt.ex.get.py       serves /robots.txt
+        |-- robots.txt.page.get.py     serves /robots.txt
         |-- robots.txt
         |-- notes.txt                  not served: no handler is named for it
 ```
 
 -   A [`.tree.` handler](routing.md#handlers-for-a-whole-tree) serves every file beneath its path.
     `GET /assets/site.css` returns the stylesheet and `GET /assets/img/logo.png` the image.
--   An `.ex.` handler serves the one file it is named for. `GET /robots.txt` returns the text file.
+-   A `.page.` handler serves the one file it is named for. `GET /robots.txt` returns the text file.
 -   The same line in `webapp1.tree.get.py`, beside the webapp's directory, serves every file in the site.
     That is the model PHP made familiar. It makes every file you add public, so prefer a directory that
     holds nothing but files for the browser.

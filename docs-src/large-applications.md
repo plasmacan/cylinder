@@ -17,9 +17,9 @@ Cylinder's design keeps each page a separate, small problem, and that does not c
 pages.
 
 **The code for any URL is at a path you can work out.** The handler for `/store/orders` is the file
-`store/orders.ex.get.py`. Nobody has to trace decorators, blueprints, or URL configuration through several
-files to find it. In a project with ten pages that saves a moment. In one with two thousand it is the
-difference between opening a file and conducting a search.
+`store/orders.page.get.py`. Nobody has to trace decorators, blueprints, or URL configuration through
+several files to find it. In a project with ten pages that saves a moment. In one with two thousand it is
+the difference between opening a file and conducting a search.
 
 **A change touches one small file.** A handler is one file with one `main()`, and its signature lists
 everything it uses. There is no application context to keep in mind and no middleware order to remember.
@@ -50,32 +50,32 @@ handlers call:
 
 ```text
 my_project
-    |-- cylinder_main.py              creates the app and its shared objects
-    |-- /shop                         a normal package: the application's own logic
+    |-- cylinder_main.py                  creates the app and its shared objects
+    |-- /shop                             a normal package: the application's own logic
         |-- __init__.py
-        |-- checks.py                 authentication and permission checks
-        |-- orders.py                 queries and business rules
+        |-- checks.py                     authentication and permission checks
+        |-- orders.py                     queries and business rules
         |-- models.py
     |-- /templates
     |-- /tests
     |-- /my_webapps
         |-- store.404.py
         |-- store.500.py
-        |-- store.ex.get.py
-        |-- store.lh.default.py       headers for the whole site
+        |-- store.page.get.py
+        |-- store.late.default.py         headers for the whole site
         |-- /store
-            |-- account.eh.default.py     everything under /account requires a login
+            |-- account.early.default.py  everything under /account requires a login
             |-- /account
-                |-- orders.ex.get.py
+                |-- orders.page.get.py
                 |-- /orders
-                    |-- {order_id}.ex.get.py
-                |-- settings.ex.get.py
-                |-- settings.ex.post.py
-            |-- admin.eh.default.py
+                    |-- {order_id}.page.get.py
+                |-- settings.page.get.py
+                |-- settings.page.post.py
+            |-- admin.early.default.py
             |-- /admin
                 |-- ...
             |-- API.404.py
-            |-- API.lh.default.py
+            |-- API.late.default.py
             |-- /API
                 |-- ...
 ```
@@ -87,7 +87,7 @@ The `shop` package sits beside `cylinder_main.py`, so handlers can import it by 
 A handler's job is to read the request, call the application's logic, and build the response:
 
 ```python
-# store/account/orders/{order_id}.ex.get.py
+# store/account/orders/{order_id}.page.get.py
 from shop import orders
 
 def main(order_id, abort, db, render_template, g):
@@ -118,7 +118,7 @@ def require_login(request, abort, g):
 ```
 
 ```python
-# store/account.eh.default.py
+# store/account.early.default.py
 from shop import checks
 
 def main(request, response, abort, g):
@@ -153,11 +153,11 @@ tool that share a database can live in separate directories and still share the 
 A few habits make a big tree easy to move around in.
 
 -   **To find the code for a URL, build the path.** `/store/account/orders/1234` is handled by
-    `store/account/orders/1234.ex.get.py`. Nobody names a file for one order, so look in that directory for
-    the name in braces instead: `{order_id}.ex.get.py`. If neither is there, the nearest `.tree.` file up
-    the tree answers, and if there is none the URL is a `404`.
--   **To see what else runs for a URL, list the directories above it.** Files with `.eh.` and `.lh.` in
-    their names are hooks, and files named for a status code are error handlers. Every hook applies, and
+    `store/account/orders/1234.page.get.py`. Nobody names a file for one order, so look in that directory
+    for the name in braces instead: `{order_id}.page.get.py`. If neither is there, the nearest `.tree.`
+    file up the tree answers, and if there is none the URL is a `404`.
+-   **To see what else runs for a URL, list the directories above it.** Files with `.early.` and `.late.`
+    in their names are hooks, and files named for a status code are error handlers. Every hook applies, and
     the closest error handler.
 -   **To see what a handler depends on, read its signature.**
 -   **To find every page that uses something, search for the parameter name.** Handlers ask for

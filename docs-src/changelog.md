@@ -7,6 +7,27 @@ upgrade.
 
 ### Changed since 0.5.0
 
+-   **The kinds in a filename are words: `page`, `early`, and `late`.** A page handler was named `.ex.`, an
+    early hook `.eh.`, and a late hook `.lh.`, and nothing said what the letters stood for. The kind is now
+    the word this documentation uses for it: `users.page.get.py`, `admin.early.default.py`,
+    `admin.late.default.py`. `.tree.` handlers and error handlers keep their names. **Rename every handler
+    and hook file when you upgrade. A file that keeps its old name is no longer a handler or a hook. It
+    does not run and nothing reports it, so a hook that checks a login would stop checking.** This script
+    renames every such file beneath the directory it is run in:
+
+    ```python
+    # rename_handlers.py: run it once, in the directory that holds your webapps
+    import pathlib
+    import re
+
+    new_kind = {"ex": "page", "eh": "early", "lh": "late"}
+
+    for path in pathlib.Path(".").rglob("*.py"):
+        name = re.sub(r"\.(ex|eh|lh)(\.[^.]+\.py)$", lambda found: f".{new_kind[found[1]]}{found[2]}", path.name)
+        if name != path.name:
+            path.rename(path.with_name(name))
+    ```
+
 -   **A file is sent only where a handler sends it.** Every file in a webapp's tree that was not Python
     used to be public at its own path, as in the directory of a PHP site. A file that landed in the tree by
     mistake, such as a database, an export, or a template, was sent to anyone who asked for it. No file is
@@ -14,7 +35,7 @@ upgrade.
     `cylinder.static_file`, and a file is sent only beneath a handler file that uses it. **After upgrading,
     every static file gets a `404` until a handler serves it. For each directory of files for the browser,
     add `<directory>.tree.get.py` beside it, with the one line `from cylinder import static_file as main`.
-    For a single file such as `robots.txt`, add `robots.txt.ex.get.py` beside it with the same line. To
+    For a single file such as `robots.txt`, add `robots.txt.page.get.py` beside it with the same line. To
     serve every file in the site as before, put the line in `<webapp>.tree.get.py`, beside the webapp's
     directory.** Three things follow from the file server being a page handler. A page handler closer to
     the URL answers in its place, where a file used to win over every handler. A request with another

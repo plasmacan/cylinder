@@ -95,7 +95,7 @@ The built-in parameters are:
 [rem]: routing.md#accessing-the-remaining-path
 
 A [placeholder](routing.md#placeholders) in the path of a file adds a parameter of its own. For
-`/users/123`, the handler `users/{user_id}.ex.get.py` can ask for `user_id` and receives `"123"`. So can
+`/users/123`, the handler `users/{user_id}.page.get.py` can ask for `user_id` and receives `"123"`. So can
 every hook and error handler that runs for that request.
 
 No parameter affects routing. Which paths a handler serves is decided by its filename, and what it asks for
@@ -167,7 +167,7 @@ than one request belongs in a normal module that the handler imports, or in an o
 `cylinder_main.py` and passed in through [`app_map()`](composition.md#extra-parameters-on-main).
 
 Modules that a handler imports are loaded once and cached by Python in the usual way. Editing
-`users.ex.get.py` takes effect on the next request; editing a `models.py` that it imports requires a
+`users.page.get.py` takes effect on the next request; editing a `models.py` that it imports requires a
 restart. [Operations](operations.md#reloading-and-restarts) has the full list, and shows how to have the
 restart done for you during development.
 

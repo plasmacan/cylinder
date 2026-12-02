@@ -108,8 +108,9 @@ for it.
 
 Two options on `get_app()` control output:
 
--   `log_level` sets the level. It defaults to `logging.DEBUG`, which is detailed; `logging.INFO` is a
-    common choice in production.
+-   `log_level` sets the level. It defaults to `logging.DEBUG`, which writes how each request was routed:
+    each hook and handler it was passed to, and how long each took. That is what you want while you build a
+    site. `logging.INFO` writes one line for each request, and is a common choice in production.
 -   `log_handler` sets the destination. It defaults to a `StreamHandler` writing to standard error. Pass
     any `logging.Handler`: a file handler, an SMTP handler, or `logging.NullHandler()` to silence logging.
 

@@ -117,10 +117,10 @@ my_project
     |-- /templates
         |-- hello.html
     |-- /my_webapps
-        |-- webapp1.ex.get.py
+        |-- webapp1.page.get.py
 ```
 
-`webapp1.ex.get.py`:
+`webapp1.page.get.py`:
 
 ```python
 def main(response, render_template):
@@ -313,14 +313,14 @@ def app_map(request):
 An early hook can then leave something for the page handler:
 
 ```python
-# admin.eh.default.py
+# admin.early.default.py
 def main(request, response, g):
     g.user = look_up_user(request)
     return response
 ```
 
 ```python
-# admin/profile.ex.get.py
+# admin/profile.page.get.py
 def main(g):
     return f"Signed in as {g.user}"
 ```

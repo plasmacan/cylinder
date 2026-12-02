@@ -59,9 +59,9 @@ untouched. It is as trustworthy as a query parameter, which is to say not at all
 -   A value in the URL is not a permission. `/users/123/settings` says which user is being asked about, not
     that the visitor is user `123`. Compare it with the logged-in user, in a hook named for the placeholder
     or in the handler.
--   A name takes its URL away from the placeholder. Once `users/admin.eh.default.py` exists, `/users/admin`
-    is answered only by files named `admin`, and never by `{user_id}.ex.get.py`. A hook written for one
-    value therefore cannot be skipped, and that URL needs a page of its own.
+-   A name takes its URL away from the placeholder. Once `users/admin.early.default.py` exists,
+    `/users/admin` is answered only by files named `admin`, and never by `{user_id}.page.get.py`. A hook
+    written for one value therefore cannot be skipped, and that URL needs a page of its own.
 
 ## A hook covers the methods in its name
 
@@ -70,7 +70,7 @@ made by a hook above it. What a hook does not cover is a method that its name le
 
 -   Name enforcing hooks `.default`. A hook named `.get` does not run for `POST`.
 -   At one path, a hook for the exact method runs in place of the `.default` hook at that path. If
-    `admin.eh.default.py` checks authentication, an `admin.eh.post.py` beside it has to check it too.
+    `admin.early.default.py` checks authentication, an `admin.early.post.py` beside it has to check it too.
 -   Keep a hook as a file of its own. Cylinder [passes over links](static-files.md#what-is-never-served),
     so a hook that is a symbolic link does not run. To share a check between sections, import it from a
     module.

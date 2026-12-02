@@ -503,7 +503,7 @@ def test_remainder_holds_segments_below_the_handler(remainder_site_client):
 
 
 def test_remainder_is_relative_to_the_handler_not_the_url_depth(remainder_site_client):
-    # the site root handler is one level shallower than users.ex.get.py
+    # the site root handler is one level shallower than users.page.get.py
     response = remainder_site_client.get("/other/123")
     assert response.get_json(force=True) == ["other", "123"]
     response = remainder_site_client.get("/")
@@ -518,7 +518,7 @@ def test_remainder_ignores_empty_and_parent_segments(remainder_site_client):
 
 
 def test_remainder_in_hooks_matches_the_page_handler(remainder_site_client):
-    # the hooks live at the site root, but see the remainder of users.ex.get.py
+    # the hooks live at the site root, but see the remainder of users.page.get.py
     response = remainder_site_client.get("/users/123")
     assert response.headers["Early-Hook-Remainder"] == '["123"]'
     assert response.headers["Late-Hook-Remainder"] == '["123"]'
@@ -673,7 +673,7 @@ def test_unknown_parameter_is_an_error_naming_the_parameter(inject_site_client):
     assert response.status_code == 500
     assert b"main()" in response.data
     assert b"'req'" in response.data
-    assert b"unknown.ex.get.py" in response.data
+    assert b"unknown.page.get.py" in response.data
     # the message lists what could have been asked for
     assert b"Available parameters: abort, e, logger, remainder, request, response" in response.data
 
@@ -981,7 +981,7 @@ def test_app_map_can_redirect(caplog):
 
 
 def _tmp_site_client(tmp_path, caplog, extras=None):
-    """Return a client for a site whose root handler is tmp_path/site.ex.get.py."""
+    """Return a client for a site whose root handler is tmp_path/site.page.get.py."""
 
     def app_map_func(request):
         return tmp_path, "site", extras
@@ -990,7 +990,7 @@ def _tmp_site_client(tmp_path, caplog, extras=None):
 
 
 def test_edited_handler_takes_effect_on_the_next_request(tmp_path, caplog):
-    handler = tmp_path / "site.ex.get.py"
+    handler = tmp_path / "site.page.get.py"
     client = _tmp_site_client(tmp_path, caplog)
 
     handler.write_text('def main():\n    return "first"\n')
@@ -1004,7 +1004,7 @@ def test_edit_that_keeps_the_length_takes_effect_within_the_same_second(tmp_path
     # Python's bytecode cache cannot tell these two saves apart: it compares whole seconds and the length.
     # Writing bytecode is the default, and is turned on here in case the environment turned it off.
     monkeypatch.setattr(sys, "dont_write_bytecode", False)
-    handler = tmp_path / "site.ex.get.py"
+    handler = tmp_path / "site.page.get.py"
     client = _tmp_site_client(tmp_path, caplog)
     saved_at = 1_800_000_000 * 10**9  # in nanoseconds; the two saves below are a millisecond apart
 
@@ -1018,7 +1018,7 @@ def test_edit_that_keeps_the_length_takes_effect_within_the_same_second(tmp_path
 
 
 def test_edit_takes_effect_where_both_saves_get_the_same_modification_time(tmp_path, caplog):
-    handler = tmp_path / "site.ex.get.py"
+    handler = tmp_path / "site.page.get.py"
     client = _tmp_site_client(tmp_path, caplog)
     # what a filesystem that keeps times in whole seconds stores for two saves made in this second
     this_second = time.time_ns() // 10**9 * 10**9
@@ -1033,7 +1033,7 @@ def test_edit_takes_effect_where_both_saves_get_the_same_modification_time(tmp_p
 
 
 def test_handler_that_was_saved_a_while_ago_is_compiled_once(tmp_path, caplog, monkeypatch):
-    handler = tmp_path / "site.ex.get.py"
+    handler = tmp_path / "site.page.get.py"
     handler.write_text(HOME_PAGE)
     a_minute_ago = time.time_ns() - 60 * 10**9
     os.utime(handler, ns=(a_minute_ago, a_minute_ago))
@@ -1052,7 +1052,7 @@ def test_handler_that_was_saved_a_while_ago_is_compiled_once(tmp_path, caplog, m
 
 def test_handler_file_runs_again_on_every_request(tmp_path, caplog):
     # module-level state must not carry over from one request to the next
-    (tmp_path / "site.ex.get.py").write_text(
+    (tmp_path / "site.page.get.py").write_text(
         "calls = []\n\ndef main():\n    calls.append(1)\n    return str(len(calls))\n"
     )
     client = _tmp_site_client(tmp_path, caplog)
@@ -1062,7 +1062,7 @@ def test_handler_file_runs_again_on_every_request(tmp_path, caplog):
 
 
 def test_handler_with_a_syntax_error_works_once_it_is_fixed(tmp_path, caplog):
-    handler = tmp_path / "site.ex.get.py"
+    handler = tmp_path / "site.page.get.py"
     client = _tmp_site_client(tmp_path, caplog)
 
     handler.write_text("def main(:\n")
@@ -1073,9 +1073,9 @@ def test_handler_with_a_syntax_error_works_once_it_is_fixed(tmp_path, caplog):
 
 
 def test_handler_file_knows_where_it_is(tmp_path, caplog):
-    (tmp_path / "site.ex.get.py").write_text("def main():\n    return __file__\n")
+    (tmp_path / "site.page.get.py").write_text("def main():\n    return __file__\n")
 
-    assert _tmp_site_client(tmp_path, caplog).get("/").text == str(tmp_path.resolve() / "site.ex.get.py")
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == str(tmp_path.resolve() / "site.page.get.py")
 
 
 def test_error_after_a_static_file_drops_the_headers_that_describe_the_file(tmp_path, caplog):
@@ -1084,7 +1084,7 @@ def test_error_after_a_static_file_drops_the_headers_that_describe_the_file(tmp_
     (tmp_path / "site.tree.get.py").write_text(FILE_SERVER)
     client = _tmp_site_client(tmp_path, caplog)
     assert "ETag" in client.get("/style.css").headers
-    (tmp_path / "site.lh.get.py").write_text("def main(abort):\n    abort(403)\n")
+    (tmp_path / "site.late.get.py").write_text("def main(abort):\n    abort(403)\n")
 
     response = client.get("/style.css")
 
@@ -1094,7 +1094,7 @@ def test_error_after_a_static_file_drops_the_headers_that_describe_the_file(tmp_
 
 
 def test_etag_set_before_a_redirect_is_dropped(tmp_path, caplog):
-    (tmp_path / "site.ex.get.py").write_text(
+    (tmp_path / "site.page.get.py").write_text(
         'def main(response, abort):\n    response.set_etag("of-the-page")\n    abort(302, "/login")\n'
     )
 
@@ -1124,8 +1124,8 @@ def test_late_hook_can_cache_the_files_of_a_directory_and_nothing_else(tmp_path,
     (tmp_path / "site" / "assets").mkdir(parents=True)
     (tmp_path / "site" / "assets" / "app.css").write_text("body {}\n")
     (tmp_path / "site" / "assets.tree.get.py").write_text(FILE_SERVER)
-    (tmp_path / "site" / "assets.lh.get.py").write_text(ASSETS_HOOK)
-    (tmp_path / "site" / "assets.eh.get.py").write_text(
+    (tmp_path / "site" / "assets.late.get.py").write_text(ASSETS_HOOK)
+    (tmp_path / "site" / "assets.early.get.py").write_text(
         'def main(request, response, abort):\n    if "login" in request.args:\n        abort(302, "/login")\n'
         "    return response\n"
     )
@@ -1160,8 +1160,8 @@ def _site_of(tmp_path, caplog, files, extras=None):
     return _tmp_site_client(tmp_path, caplog, extras)
 
 
-def test_ex_handler_serves_only_its_own_path(tmp_path, caplog):
-    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+def test_page_handler_serves_only_its_own_path(tmp_path, caplog):
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
     client = _tmp_site_client(tmp_path, caplog)
 
     assert client.get("/").text == "home"
@@ -1171,9 +1171,9 @@ def test_ex_handler_serves_only_its_own_path(tmp_path, caplog):
         assert "home" not in response.text, path
 
 
-def test_ex_handler_that_asks_for_remainder_still_serves_only_its_own_path(tmp_path, caplog):
+def test_page_handler_that_asks_for_remainder_still_serves_only_its_own_path(tmp_path, caplog):
     # which paths a handler serves is decided by its filename, and never by the parameters it asks for
-    (tmp_path / "site.ex.get.py").write_text(PAGE_THAT_SHOWS_REMAINDER)
+    (tmp_path / "site.page.get.py").write_text(PAGE_THAT_SHOWS_REMAINDER)
     client = _tmp_site_client(tmp_path, caplog)
 
     assert client.get("/").text == "saw "
@@ -1199,31 +1199,31 @@ def test_tree_handler_does_not_have_to_ask_for_remainder(tmp_path, caplog):
 def test_at_one_path_the_method_counts_before_the_kind_of_page_handler(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
         f"site.{suffix}.py": f'def main():\n    return "{suffix}"\n'
-        for suffix in ("ex.get", "tree.get", "tree.put", "ex.default", "tree.default")
+        for suffix in ("page.get", "tree.get", "tree.put", "page.default", "tree.default")
     })
 
     def answers(path):
         return [client.open(path, method=method).text for method in ("GET", "PUT", "POST")]
 
-    # an exact method wins over .default, and of two files for the same method the .ex. one wins
-    assert answers("/") == ["ex.get", "tree.put", "ex.default"]
+    # an exact method wins over .default, and of two files for the same method the .page. one wins
+    assert answers("/") == ["page.get", "tree.put", "page.default"]
     # below the path of the files, the .tree. ones are the only ones left
     assert answers("/a") == ["tree.get", "tree.put", "tree.default"]
 
 
-def test_ex_handler_above_the_url_is_not_loaded(tmp_path, caplog):
+def test_page_handler_above_the_url_is_not_loaded(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
         "site.tree.get.py": PAGE_THAT_SHOWS_REMAINDER,
-        "site/a.ex.get.py": "1 / 0\n",
+        "site/a.page.get.py": "1 / 0\n",
     })
 
-    # a.ex.get.py cannot serve a path below its own, so its file is not even run to find that out
+    # a.page.get.py cannot serve a path below its own, so its file is not even run to find that out
     assert client.get("/a/b").text == "saw a/b"
     assert client.get("/a").status_code == 500
 
 
 def test_path_below_a_handler_is_not_found_for_head_as_it_is_for_get(tmp_path, caplog):
-    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
     client = _tmp_site_client(tmp_path, caplog)
 
     assert client.head("/").status_code == 200
@@ -1231,8 +1231,8 @@ def test_path_below_a_handler_is_not_found_for_head_as_it_is_for_get(tmp_path, c
 
 
 def test_path_below_a_handler_is_not_found_for_any_method(tmp_path, caplog):
-    (tmp_path / "site.ex.post.py").write_text('def main():\n    return "posted"\n')
-    (tmp_path / "site.ex.default.py").write_text('def main():\n    return "anything"\n')
+    (tmp_path / "site.page.post.py").write_text('def main():\n    return "posted"\n')
+    (tmp_path / "site.page.default.py").write_text('def main():\n    return "anything"\n')
     client = _tmp_site_client(tmp_path, caplog)
 
     assert client.post("/").text == "posted"
@@ -1245,14 +1245,14 @@ def test_path_below_a_handler_is_not_found_for_any_method(tmp_path, caplog):
 
 def test_path_below_a_handler_goes_to_the_nearest_tree_handler_above(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site.ex.get.py": HOME_PAGE,
+        "site.page.get.py": HOME_PAGE,
         "site/a/b.tree.get.py": PAGE_THAT_SHOWS_REMAINDER,
-        "site/a/b/c.ex.get.py": 'def main():\n    return "c"\n',
+        "site/a/b/c.page.get.py": 'def main():\n    return "c"\n',
     })
 
     assert client.get("/").text == "home"
     assert client.get("/a/b/c").text == "c"
-    # c.ex.get.py serves its own path only, so the path below it goes up to b.tree.get.py
+    # c.page.get.py serves its own path only, so the path below it goes up to b.tree.get.py
     assert client.get("/a/b/c/d").text == "saw c/d"
     assert client.get("/a/b/other").text == "saw other"
     # above /a/b only the root handler is left, and it is not a .tree. file either
@@ -1260,8 +1260,8 @@ def test_path_below_a_handler_goes_to_the_nearest_tree_handler_above(tmp_path, c
 
 
 def test_early_hook_runs_before_a_url_that_no_page_serves_is_turned_down(tmp_path, caplog):
-    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
-    (tmp_path / "site.eh.get.py").write_text(
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
+    (tmp_path / "site.early.get.py").write_text(
         "def main(request, response, abort):\n"
         '    response.headers["X-Early"] = "ran"\n'
         '    if "anonymous" in request.args:\n'
@@ -1279,11 +1279,11 @@ def test_early_hook_runs_before_a_url_that_no_page_serves_is_turned_down(tmp_pat
 
 
 def test_url_that_no_page_serves_is_answered_by_the_error_handler_and_the_late_hook(tmp_path, caplog):
-    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
-    (tmp_path / "site.ex.post.py").write_text(HOME_PAGE)
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
+    (tmp_path / "site.page.post.py").write_text(HOME_PAGE)
     (tmp_path / "site.404.py").write_text('def main(remainder):\n    return "nothing at " + "/".join(remainder)\n')
     (tmp_path / "site.405.py").write_text('def main(request):\n    return "no way to " + request.method\n')
-    (tmp_path / "site.lh.default.py").write_text(
+    (tmp_path / "site.late.default.py").write_text(
         'def main(response):\n    response.headers["X-Late"] = "ran"\n    return response\n'
     )
     client = _tmp_site_client(tmp_path, caplog)
@@ -1306,23 +1306,23 @@ def _status_and_allow(response):
 
 
 def test_method_that_a_url_has_no_page_for_gets_405_and_the_methods_that_have_one(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/users.ex.get.py": HOME_PAGE, "site/users.ex.post.py": HOME_PAGE})
+    client = _site_of(tmp_path, caplog, {"site/users.page.get.py": HOME_PAGE, "site/users.page.post.py": HOME_PAGE})
 
     # a file for GET answers HEAD as well
     assert _status_and_allow(client.delete("/users")) == (405, "GET, HEAD, POST")
 
 
 def test_get_gets_405_where_only_other_methods_have_a_page(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/orders.ex.post.py": HOME_PAGE})
+    client = _site_of(tmp_path, caplog, {"site/orders.page.post.py": HOME_PAGE})
 
     assert _status_and_allow(client.get("/orders")) == (405, "POST")
     assert _status_and_allow(client.head("/orders")) == (405, "POST")
 
 
 def test_url_that_has_no_page_for_any_method_gets_404_whatever_the_method(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/users.ex.get.py": HOME_PAGE, "site/empty/README.txt": ""})
+    client = _site_of(tmp_path, caplog, {"site/users.page.get.py": HOME_PAGE, "site/empty/README.txt": ""})
 
-    # nothing is named missing, users.ex.get.py serves its own path only, and empty is a directory
+    # nothing is named missing, users.page.get.py serves its own path only, and empty is a directory
     for url in ("/missing", "/users/123", "/empty"):
         for method in ("GET", "HEAD", "POST", "DELETE", "PURGE"):
             assert _status_and_allow(client.open(url, method=method)) == (404, None), (url, method)
@@ -1330,7 +1330,7 @@ def test_url_that_has_no_page_for_any_method_gets_404_whatever_the_method(tmp_pa
 
 def test_file_is_not_served_where_no_handler_serves_files(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site.ex.get.py": HOME_PAGE,
+        "site.page.get.py": HOME_PAGE,
         "site/logo.txt": "logo",
         "site/db.sqlite": "rows",
         "site/assets/site.css": "body {}",
@@ -1359,9 +1359,9 @@ def test_tree_handler_that_is_the_file_server_serves_the_files_beneath_it(tmp_pa
         assert client.get(url).status_code == 404, url
 
 
-def test_ex_handler_that_is_the_file_server_serves_the_one_file_it_is_named_for(tmp_path, caplog):
+def test_page_handler_that_is_the_file_server_serves_the_one_file_it_is_named_for(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site/robots.txt.ex.get.py": FILE_SERVER,
+        "site/robots.txt.page.get.py": FILE_SERVER,
         "site/robots.txt": "User-agent: *",
         "site/notes.txt": "no handler is named for this one",
     })
@@ -1389,11 +1389,11 @@ def test_file_server_never_sends_code_or_a_hidden_file(tmp_path, caplog):
         "site/.env": "KEY=1",
         "site/.git/config": "[core]",
         "site/notes.py.bak": "SECRET = 1",
-        "site/page.ex.post.py": HOME_PAGE,
+        "site/page.page.post.py": HOME_PAGE,
     })
 
     assert client.get("/plain.txt").text == "plain"
-    for url in ("/.env", "/.git/config", "/notes.py.bak", "/page.ex.post.py", "/site.tree.get.py"):
+    for url in ("/.env", "/.git/config", "/notes.py.bak", "/page.page.post.py", "/site.tree.get.py"):
         assert client.get(url).status_code == 404, url
 
 
@@ -1401,7 +1401,7 @@ def test_page_handler_named_for_a_file_answers_in_place_of_the_file_server_above
     client = _site_of(tmp_path, caplog, {
         "site.tree.get.py": FILE_SERVER,
         "site/report.txt": "the file",
-        "site/report.txt.ex.get.py": 'def main():\n    return "the page"\n',
+        "site/report.txt.page.get.py": 'def main():\n    return "the page"\n',
     })
 
     assert client.get("/report.txt").text == "the page"
@@ -1440,23 +1440,23 @@ def test_allow_lists_what_the_tree_handlers_above_a_url_answer_too(tmp_path, cap
     client = _site_of(tmp_path, caplog, {
         "site/api.tree.options.py": HOME_PAGE,
         "site/api/files.tree.get.py": PAGE_THAT_SHOWS_REMAINDER,
-        "site/api/files.ex.post.py": HOME_PAGE,
-        "site/api/files/{name}.ex.put.py": HOME_PAGE,
+        "site/api/files.page.post.py": HOME_PAGE,
+        "site/api/files/{name}.page.put.py": HOME_PAGE,
     })
 
     assert _status_and_allow(client.delete("/api/files")) == (405, "GET, HEAD, OPTIONS, POST")
-    # files.ex.post.py serves its own path only, and so does the page of the placeholder
+    # files.page.post.py serves its own path only, and so does the page of the placeholder
     assert _status_and_allow(client.delete("/api/files/report")) == (405, "GET, HEAD, OPTIONS, PUT")
     assert _status_and_allow(client.delete("/api/files/report/pages")) == (405, "GET, HEAD, OPTIONS")
 
 
 def test_allow_lists_only_the_files_that_a_request_can_reach(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site/cache.ex.purge.py": HOME_PAGE,
+        "site/cache.page.purge.py": HOME_PAGE,
         # a method is put into filenames in lowercase letters, and hooks and error handlers are not pages
-        "site/report.ex.Get.py": HOME_PAGE,
-        "site/report.ex.f12.py": HOME_PAGE,
-        "site/report.eh.default.py": _hook("early"),
+        "site/report.page.Get.py": HOME_PAGE,
+        "site/report.page.f12.py": HOME_PAGE,
+        "site/report.early.default.py": _hook("early"),
         "site/report.404.py": 'def main():\n    return "nothing here"\n',
     })
 
@@ -1467,8 +1467,8 @@ def test_allow_lists_only_the_files_that_a_request_can_reach(tmp_path, caplog):
 
 def test_early_hook_answers_before_a_405_says_which_methods_a_url_has(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site/admin.eh.default.py": 'def main(request, abort):\n    abort(401)\n',
-        "site/admin/reports.ex.get.py": HOME_PAGE,
+        "site/admin.early.default.py": 'def main(request, abort):\n    abort(401)\n',
+        "site/admin/reports.page.get.py": HOME_PAGE,
     })
 
     assert _status_and_allow(client.delete("/admin/reports")) == (401, None)
@@ -1476,7 +1476,7 @@ def test_early_hook_answers_before_a_405_says_which_methods_a_url_has(tmp_path, 
 
 def test_405_is_answered_by_its_error_handler_and_keeps_the_allow_header(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site.ex.get.py": HOME_PAGE,
+        "site.page.get.py": HOME_PAGE,
         "site.405.py": 'def main(request, e):\n    return f"no {request.method}, only {e.valid_methods}"\n',
     })
 
@@ -1494,7 +1494,7 @@ def _hook(name, body="return response"):
 def _hook_chain_site(tmp_path, caplog, files):
     """Return a client for a site with a page at /admin/reports, and the given hook files."""
     (tmp_path / "site" / "admin").mkdir(parents=True)
-    (tmp_path / "site" / "admin" / "reports.ex.default.py").write_text(_hook("page", 'return "reports"'))
+    (tmp_path / "site" / "admin" / "reports.page.default.py").write_text(_hook("page", 'return "reports"'))
     for name, source in files.items():
         (tmp_path / name).write_text(source)
     return _tmp_site_client(tmp_path, caplog)
@@ -1502,12 +1502,12 @@ def _hook_chain_site(tmp_path, caplog, files):
 
 def test_early_hooks_run_from_the_root_down_and_late_hooks_back_up(tmp_path, caplog):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.eh.default.py": _hook("root-early"),
-        "site/admin.eh.default.py": _hook("admin-early"),
-        "site/admin/reports.eh.default.py": _hook("reports-early"),
-        "site/admin/reports.lh.default.py": _hook("reports-late"),
-        "site/admin.lh.default.py": _hook("admin-late"),
-        "site.lh.default.py": _hook("root-late"),
+        "site.early.default.py": _hook("root-early"),
+        "site/admin.early.default.py": _hook("admin-early"),
+        "site/admin/reports.early.default.py": _hook("reports-early"),
+        "site/admin/reports.late.default.py": _hook("reports-late"),
+        "site/admin.late.default.py": _hook("admin-late"),
+        "site.late.default.py": _hook("root-late"),
     })
 
     response = client.get("/admin/reports")
@@ -1521,8 +1521,8 @@ def test_early_hooks_run_from_the_root_down_and_late_hooks_back_up(tmp_path, cap
 def test_early_hook_above_still_applies_when_a_section_adds_its_own(tmp_path, caplog):
     # the root hook is the site's authentication; the hook added for /admin must not switch it off
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.eh.default.py": _hook("root-early", 'abort(401) if "anonymous" in request.args else None\n    return response'),
-        "site/admin.eh.default.py": _hook("admin-early"),
+        "site.early.default.py": _hook("root-early", 'abort(401) if "anonymous" in request.args else None\n    return response'),
+        "site/admin.early.default.py": _hook("admin-early"),
     })
 
     assert client.get("/admin/reports").status_code == 200
@@ -1534,9 +1534,9 @@ def test_early_hook_above_still_applies_when_a_section_adds_its_own(tmp_path, ca
 
 def test_late_hooks_all_run_after_an_early_hook_aborts(tmp_path, caplog):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.eh.default.py": _hook("root-early", 'abort(403) if "blocked" in request.args else None\n    return response'),
-        "site/admin.lh.default.py": _hook("admin-late"),
-        "site.lh.default.py": _hook("root-late"),
+        "site.early.default.py": _hook("root-early", 'abort(403) if "blocked" in request.args else None\n    return response'),
+        "site/admin.late.default.py": _hook("admin-late"),
+        "site.late.default.py": _hook("root-late"),
     })
 
     assert client.post("/admin/reports").headers.getlist("Ran") == ["root-early", "page", "admin-late", "root-late"]
@@ -1548,9 +1548,9 @@ def test_late_hooks_all_run_after_an_early_hook_aborts(tmp_path, caplog):
 
 def test_one_hook_runs_at_each_path_the_exact_method_before_default(tmp_path, caplog):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.eh.default.py": _hook("root-default"),
-        "site/admin.eh.get.py": _hook("admin-get"),
-        "site/admin.eh.default.py": _hook("admin-default"),
+        "site.early.default.py": _hook("root-default"),
+        "site/admin.early.get.py": _hook("admin-get"),
+        "site/admin.early.default.py": _hook("admin-default"),
     })
 
     assert client.get("/admin/reports").headers.getlist("Ran") == ["root-default", "admin-get", "page"]
@@ -1559,8 +1559,8 @@ def test_one_hook_runs_at_each_path_the_exact_method_before_default(tmp_path, ca
 
 def test_late_hooks_above_still_run_after_one_below_them_fails(tmp_path, caplog):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site/admin.lh.default.py": _hook("admin-late", "1 / 0"),
-        "site.lh.default.py": _hook("root-late"),
+        "site/admin.late.default.py": _hook("admin-late", "1 / 0"),
+        "site.late.default.py": _hook("root-late"),
     })
 
     response = client.get("/admin/reports")
@@ -1572,8 +1572,8 @@ def test_late_hooks_above_still_run_after_one_below_them_fails(tmp_path, caplog)
 
 def test_method_that_cannot_name_a_file_runs_the_default_hooks_and_no_page(tmp_path, caplog):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.eh.default.py": _hook("root-early"),
-        "site.lh.default.py": _hook("root-late"),
+        "site.early.default.py": _hook("root-early"),
+        "site.late.default.py": _hook("root-late"),
     })
 
     assert client.open("/admin/reports", method="MOVE").headers.getlist("Ran") == [
@@ -1582,13 +1582,13 @@ def test_method_that_cannot_name_a_file_runs_the_default_hooks_and_no_page(tmp_p
     for method in ("DEFAULT", "M-SEARCH"):
         response = client.open("/admin/reports", method=method)
 
-        # reports.ex.default.py answers for every method that could have a file of its own, and no other
+        # reports.page.default.py answers for every method that could have a file of its own, and no other
         assert response.status_code == 501, method
         assert response.headers.getlist("Ran") == ["root-early", "root-late"], method
 
 
 def test_method_that_cannot_name_a_file_is_answered_by_the_error_handler(tmp_path, caplog):
-    (tmp_path / "site.ex.default.py").write_text(HOME_PAGE)
+    (tmp_path / "site.page.default.py").write_text(HOME_PAGE)
     (tmp_path / "site.501.py").write_text('def main(request):\n    return "no " + request.method\n')
     client = _tmp_site_client(tmp_path, caplog)
 
@@ -1598,7 +1598,7 @@ def test_method_that_cannot_name_a_file_is_answered_by_the_error_handler(tmp_pat
 def test_url_below_a_static_file_is_not_the_file(tmp_path, caplog):
     (tmp_path / "site").mkdir()
     (tmp_path / "site" / "notes.txt").write_text("notes")
-    (tmp_path / "site" / "notes.txt.ex.get.py").write_text(FILE_SERVER)
+    (tmp_path / "site" / "notes.txt.page.get.py").write_text(FILE_SERVER)
     (tmp_path / "site.tree.get.py").write_text(PAGE_THAT_SHOWS_REMAINDER)
     client = _tmp_site_client(tmp_path, caplog)
 
@@ -1638,10 +1638,10 @@ def _record_calls(monkeypatch, *functions):
 
 def test_each_directory_is_read_once_in_a_request(tmp_path, caplog, monkeypatch):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.eh.default.py": _hook("root-early"),
-        "site/admin.eh.default.py": _hook("admin-early"),
-        "site/admin.lh.default.py": _hook("admin-late"),
-        "site.lh.default.py": _hook("root-late"),
+        "site.early.default.py": _hook("root-early"),
+        "site/admin.early.default.py": _hook("admin-early"),
+        "site/admin.late.default.py": _hook("admin-late"),
+        "site.late.default.py": _hook("root-late"),
     })
     # the directories were made a moment ago, so nothing that is read from them is kept for the next request
     read = _record_calls(monkeypatch, (os, "scandir"))
@@ -1658,8 +1658,8 @@ def _site_with_names_in_mixed_case(tmp_path, caplog):
     """
     (tmp_path / "site" / "Admin" / "2024").mkdir(parents=True)
     (tmp_path / "site.tree.get.py").write_text(FILE_SERVER)
-    (tmp_path / "site" / "Admin.eh.default.py").write_text(_hook("admin-hook"))
-    (tmp_path / "site" / "Admin" / "Report.ex.get.py").write_text('def main():\n    return "report"\n')
+    (tmp_path / "site" / "Admin.early.default.py").write_text(_hook("admin-hook"))
+    (tmp_path / "site" / "Admin" / "Report.page.get.py").write_text('def main():\n    return "report"\n')
     (tmp_path / "site" / "Admin" / "Logo.txt").write_text("logo")
     (tmp_path / "site" / "Admin" / "2024" / "Notes.txt").write_text("notes")
     return _tmp_site_client(tmp_path, caplog)
@@ -1667,7 +1667,7 @@ def _site_with_names_in_mixed_case(tmp_path, caplog):
 
 def test_names_are_matched_in_the_letter_case_they_have_on_disk(tmp_path, caplog):
     client = _site_with_names_in_mixed_case(tmp_path, caplog)
-    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
 
     assert client.get("/").text == "home"
     response = client.get("/Admin/Report")
@@ -1696,7 +1696,7 @@ def test_name_in_another_letter_case_is_not_found(tmp_path, caplog, url):
 
 def test_site_name_in_another_letter_case_finds_nothing(tmp_path, caplog):
     _site_with_names_in_mixed_case(tmp_path, caplog)
-    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
     client = cylinder.get_app(lambda request: (tmp_path, "SITE"), log_handler=caplog.handler).test_client()
 
     assert client.get("/").status_code == 404
@@ -1743,15 +1743,15 @@ def _symlink_or_skip(link, target):
 def test_nothing_is_reached_through_a_symbolic_link(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
         "elsewhere/notes.txt": "notes",
-        "elsewhere/page.ex.get.py": HOME_PAGE,
+        "elsewhere/page.page.get.py": HOME_PAGE,
         "elsewhere/hook.py": _hook("linked-hook"),
         "site.tree.get.py": FILE_SERVER,
         "site/plain.txt": "plain",
     })
     _symlink_or_skip(tmp_path / "site" / "notes.txt", tmp_path / "elsewhere" / "notes.txt")
     _symlink_or_skip(tmp_path / "site" / "linked", tmp_path / "elsewhere")
-    _symlink_or_skip(tmp_path / "site" / "page.ex.get.py", tmp_path / "elsewhere" / "page.ex.get.py")
-    _symlink_or_skip(tmp_path / "site.eh.default.py", tmp_path / "elsewhere" / "hook.py")
+    _symlink_or_skip(tmp_path / "site" / "page.page.get.py", tmp_path / "elsewhere" / "page.page.get.py")
+    _symlink_or_skip(tmp_path / "site.early.default.py", tmp_path / "elsewhere" / "hook.py")
 
     response = client.get("/plain.txt")
     assert (response.text, response.headers.getlist("Ran")) == ("plain", [])
@@ -1776,7 +1776,7 @@ def _client_for_site(caplog, site_dir, site_name):
 
 
 def test_site_name_can_name_the_directories_on_the_way_to_the_site(tmp_path, caplog):
-    files = {"group/site.ex.get.py": HOME_PAGE, "group/site.tree.get.py": FILE_SERVER, "group/site/logo.txt": "logo"}
+    files = {"group/site.page.get.py": HOME_PAGE, "group/site.tree.get.py": FILE_SERVER, "group/site/logo.txt": "logo"}
     _site_of(tmp_path, caplog, files)
     client = _client_for_site(caplog, tmp_path, "group/site")
 
@@ -1785,7 +1785,7 @@ def test_site_name_can_name_the_directories_on_the_way_to_the_site(tmp_path, cap
 
 
 def test_site_name_with_a_step_back_in_it_finds_nothing(tmp_path, caplog):
-    files = {"site.ex.get.py": HOME_PAGE, "site.tree.get.py": FILE_SERVER, "site/logo.txt": "logo"}
+    files = {"site.page.get.py": HOME_PAGE, "site.tree.get.py": FILE_SERVER, "site/logo.txt": "logo"}
     _site_of(tmp_path, caplog, files | {"group/empty.txt": ""})
 
     # site_dir may be spelled in any way that leads to the directory, and site_name in one way only
@@ -1795,7 +1795,7 @@ def test_site_name_with_a_step_back_in_it_finds_nothing(tmp_path, caplog):
 
 
 def test_site_name_that_goes_through_a_link_finds_nothing(tmp_path, caplog):
-    _site_of(tmp_path, caplog, {"real/site.ex.get.py": HOME_PAGE})
+    _site_of(tmp_path, caplog, {"real/site.page.get.py": HOME_PAGE})
     _symlink_or_skip(tmp_path / "linked", tmp_path / "real")
 
     assert _client_for_site(caplog, tmp_path / "linked", "site").get("/").text == "home"
@@ -1812,13 +1812,13 @@ def test_site_dir_that_is_not_a_directory_finds_nothing(tmp_path, caplog):
 
 
 SITE_WITH_ONE_SPELLING_PER_URL = {
-    "site.ex.get.py": HOME_PAGE,
-    "site/users.ex.get.py": 'def main():\n    return "users"\n',
-    "site/users/{user_id}.ex.get.py": 'def main(user_id):\n    return "user " + user_id\n',
-    "site/a/b.ex.get.py": 'def main():\n    return "b"\n',
+    "site.page.get.py": HOME_PAGE,
+    "site/users.page.get.py": 'def main():\n    return "users"\n',
+    "site/users/{user_id}.page.get.py": 'def main(user_id):\n    return "user " + user_id\n',
+    "site/a/b.page.get.py": 'def main():\n    return "b"\n',
     "site/logo.txt": "logo",
-    "site/logo.txt.ex.get.py": FILE_SERVER,
-    "site/øl.ex.get.py": 'def main():\n    return "beer"\n',
+    "site/logo.txt.page.get.py": FILE_SERVER,
+    "site/øl.page.get.py": 'def main():\n    return "beer"\n',
 }
 
 
@@ -1862,9 +1862,9 @@ def test_url_in_any_other_spelling_is_not_found(tmp_path, caplog, path):
 
 def test_hooks_and_error_handlers_still_answer_for_a_url_in_another_spelling(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, SITE_WITH_ONE_SPELLING_PER_URL | {
-        "site.eh.default.py": _hook("root-early", 'abort(401) if "anonymous" in request.args else None\n    return response'),
-        "site/users.eh.default.py": _hook("users-early"),
-        "site.lh.default.py": _hook("root-late"),
+        "site.early.default.py": _hook("root-early", 'abort(401) if "anonymous" in request.args else None\n    return response'),
+        "site/users.early.default.py": _hook("users-early"),
+        "site.late.default.py": _hook("root-late"),
         "site.404.py": 'def main():\n    return "no such page"\n',
     })
 
@@ -1896,7 +1896,7 @@ def main(request, response, abort):
 
 
 def test_redirect_hook_from_the_hooks_guide_sends_a_stray_slash_to_the_page(tmp_path, caplog):
-    files = SITE_WITH_ONE_SPELLING_PER_URL | {"site.eh.default.py": REDIRECT_HOOK_FROM_THE_HOOKS_GUIDE}
+    files = SITE_WITH_ONE_SPELLING_PER_URL | {"site.early.default.py": REDIRECT_HOOK_FROM_THE_HOOKS_GUIDE}
     client = _site_of(tmp_path, caplog, files)
 
     redirect = client.get("/users/")
@@ -1927,7 +1927,7 @@ SHOW_USER = 'def main(user_id):\n    return "user " + user_id\n'
 
 
 def test_placeholder_stands_for_one_segment_and_passes_it_by_name(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.ex.get.py": SHOW_USER})
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.page.get.py": SHOW_USER})
 
     assert client.get("/users/123").text == "user 123"
     assert client.get("/users/ada%20lovelace").text == "user ada lovelace"
@@ -1938,11 +1938,11 @@ def test_placeholder_stands_for_one_segment_and_passes_it_by_name(tmp_path, capl
 
 def test_placeholders_nest_and_reach_hooks_and_error_handlers(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site/users/{user_id}.eh.default.py": (
+        "site/users/{user_id}.early.default.py": (
             'def main(response, user_id):\n    response.headers["Hook-Saw"] = user_id\n    return response\n'
         ),
         "site/users/{user_id}.404.py": 'def main(user_id):\n    return "nothing there for " + user_id\n',
-        "site/users/{user_id}/posts/{post_id}.ex.get.py": (
+        "site/users/{user_id}/posts/{post_id}.page.get.py": (
             'def main(user_id, post_id, remainder):\n    return f"{user_id} {post_id} {remainder}"\n'
         ),
     })
@@ -1957,13 +1957,13 @@ def test_placeholders_nest_and_reach_hooks_and_error_handlers(tmp_path, caplog):
 
 def test_name_of_its_own_wins_over_a_placeholder(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site/users/{user_id}.ex.get.py": SHOW_USER,
-        "site/users/{user_id}/posts.ex.get.py": 'def main(user_id):\n    return "posts of " + user_id\n',
-        "site/users/me.ex.get.py": 'def main():\n    return "me"\n',
-        "site/users/me/settings.ex.get.py": 'def main():\n    return "settings"\n',
-        "site/users/admin.eh.default.py": _hook("admin-hook"),
+        "site/users/{user_id}.page.get.py": SHOW_USER,
+        "site/users/{user_id}/posts.page.get.py": 'def main(user_id):\n    return "posts of " + user_id\n',
+        "site/users/me.page.get.py": 'def main():\n    return "me"\n',
+        "site/users/me/settings.page.get.py": 'def main():\n    return "settings"\n',
+        "site/users/admin.early.default.py": _hook("admin-hook"),
         "site/users/logo.png": "png",
-        "site/users/logo.png.ex.get.py": FILE_SERVER,
+        "site/users/logo.png.page.get.py": FILE_SERVER,
     })
 
     assert client.get("/users/me").text == "me"
@@ -1981,14 +1981,14 @@ def test_name_of_its_own_wins_over_a_placeholder(tmp_path, caplog):
 
 
 def test_segment_spelled_like_a_placeholder_is_a_value_like_any_other(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.ex.get.py": SHOW_USER})
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.page.get.py": SHOW_USER})
 
     assert client.get("/users/%7Buser_id%7D").text == "user {user_id}"
     assert client.get("/users/%7Bother%7D").text == "user {other}"
 
 
 def test_braces_around_something_that_is_not_an_identifier_are_an_ordinary_name(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/{not-a-name}.ex.get.py": HOME_PAGE})
+    client = _site_of(tmp_path, caplog, {"site/{not-a-name}.page.get.py": HOME_PAGE})
 
     assert client.get("/%7Bnot-a-name%7D").text == "home"
     assert client.get("/123").status_code == 404
@@ -2012,9 +2012,9 @@ def test_static_file_in_a_placeholder_directory_is_served_for_every_value(tmp_pa
 
 def test_two_placeholders_in_one_directory_are_an_error(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site/users/{user_id}.ex.get.py": SHOW_USER,
-        "site/users/{name}/posts.ex.get.py": HOME_PAGE,
-        "site/users/me.ex.get.py": HOME_PAGE,
+        "site/users/{user_id}.page.get.py": SHOW_USER,
+        "site/users/{name}/posts.page.get.py": HOME_PAGE,
+        "site/users/me.page.get.py": HOME_PAGE,
     })
     client.application.wait_for_logs = True
 
@@ -2027,7 +2027,7 @@ def test_two_placeholders_in_one_directory_are_an_error(tmp_path, caplog):
 @pytest.mark.parametrize("name", ["request", "response", "abort", "logger", "remainder", "e", "db"])
 def test_placeholder_with_the_name_of_another_parameter_is_an_error(tmp_path, caplog, name):
     placeholder = "{" + name + "}"
-    client = _site_of(tmp_path, caplog, {f"site/{placeholder}.ex.get.py": HOME_PAGE}, extras={"db": "a database"})
+    client = _site_of(tmp_path, caplog, {f"site/{placeholder}.page.get.py": HOME_PAGE}, extras={"db": "a database"})
     client.application.wait_for_logs = True
 
     assert client.get("/123").status_code == 500
@@ -2035,21 +2035,21 @@ def test_placeholder_with_the_name_of_another_parameter_is_an_error(tmp_path, ca
 
 
 def test_same_placeholder_name_twice_on_one_path_is_an_error(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/{item}/{item}.ex.get.py": 'def main(item):\n    return item\n'})
+    client = _site_of(tmp_path, caplog, {"site/{item}/{item}.page.get.py": 'def main(item):\n    return item\n'})
 
     assert client.get("/1/2").status_code == 500
 
 
 JSON_API_FROM_THE_GUIDE = {
-    "site/API.lh.default.py": (
+    "site/API.late.default.py": (
         'def main(response):\n    response.content_type = "application/json"\n    return response\n'
     ),
     "site/API.404.py": (
         "import json\n\ndef main(e):\n"
         '    return json.dumps({"error": e.name, "detail": e.description, "status": e.code})\n'
     ),
-    "site/API/users.ex.get.py": "import json\n\ndef main(users):\n    return json.dumps(list(users.values()))\n",
-    "site/API/users.ex.post.py": (
+    "site/API/users.page.get.py": "import json\n\ndef main(users):\n    return json.dumps(list(users.values()))\n",
+    "site/API/users.page.post.py": (
         "import json\n\ndef main(request, response, abort, users):\n"
         "    body = request.get_json(silent=True)\n"
         '    if not isinstance(body, dict) or "name" not in body:\n'
@@ -2060,18 +2060,18 @@ JSON_API_FROM_THE_GUIDE = {
         '    response.headers["Location"] = f"/API/users/{user_id}"\n'
         "    return json.dumps(users[user_id])\n"
     ),
-    "site/API/users/{user_id}.ex.get.py": (
+    "site/API/users/{user_id}.page.get.py": (
         "import json\n\ndef main(user_id, abort, users):\n"
         "    if user_id not in users:\n        abort(404)\n\n"
         "    return json.dumps(users[user_id])\n"
     ),
 }
 NESTED_RESOURCES_FROM_THE_GUIDE = {
-    "site/API/users/{user_id}.eh.default.py": (
+    "site/API/users/{user_id}.early.default.py": (
         "def main(response, user_id, abort, users):\n"
         "    if user_id not in users:\n        abort(404)\n    return response\n"
     ),
-    "site/API/users/{user_id}/posts/{post_id}.ex.get.py": (
+    "site/API/users/{user_id}/posts/{post_id}.page.get.py": (
         "import json\n\ndef main(user_id, post_id, abort, posts):\n"
         "    post = posts.get(post_id)\n"
         '    if post is None or post["user"] != user_id:\n        abort(404)\n\n'
@@ -2119,7 +2119,7 @@ ME_PAGE = 'def main():\n    return "me"\n'
 
 
 def test_listing_of_a_directory_is_read_again_when_its_modification_time_changes(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.ex.get.py": SHOW_USER})
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.page.get.py": SHOW_USER})
     users = tmp_path / "site" / "users"
     a_minute_ago = time.time_ns() - 60 * 10**9
     os.utime(users, ns=(a_minute_ago, a_minute_ago))
@@ -2127,7 +2127,7 @@ def test_listing_of_a_directory_is_read_again_when_its_modification_time_changes
 
     # The time of the directory is put back after the file is added, which nothing does by itself. The
     # answer shows that the directory was not read again: it is the time that says whether to.
-    (users / "me.ex.get.py").write_text(ME_PAGE)
+    (users / "me.page.get.py").write_text(ME_PAGE)
     os.utime(users, ns=(a_minute_ago, a_minute_ago))
     assert client.get("/users/me").text == "user me"
 
@@ -2137,14 +2137,14 @@ def test_listing_of_a_directory_is_read_again_when_its_modification_time_changes
 
 
 def test_page_and_static_file_are_found_in_the_listing_like_any_other_name(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/users.tree.get.py": FILE_SERVER, "site/users/list.ex.get.py": HOME_PAGE})
+    client = _site_of(tmp_path, caplog, {"site/users.tree.get.py": FILE_SERVER, "site/users/list.page.get.py": HOME_PAGE})
     users = tmp_path / "site" / "users"
     a_minute_ago = time.time_ns() - 60 * 10**9
     os.utime(users, ns=(a_minute_ago, a_minute_ago))
     assert [client.get(url).status_code for url in ("/users/me", "/users/logo.txt")] == [404, 404]
 
     # the time is put back as in the test above, and the answers show that the listing is all that is asked
-    (users / "me.ex.get.py").write_text(ME_PAGE)
+    (users / "me.page.get.py").write_text(ME_PAGE)
     (users / "logo.txt").write_text("logo")
     os.utime(users, ns=(a_minute_ago, a_minute_ago))
     assert [client.get(url).status_code for url in ("/users/me", "/users/logo.txt")] == [404, 404]
@@ -2154,35 +2154,35 @@ def test_page_and_static_file_are_found_in_the_listing_like_any_other_name(tmp_p
 
 
 def test_file_added_to_a_directory_that_was_read_long_ago_is_found(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.ex.get.py": SHOW_USER})
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.page.get.py": SHOW_USER})
     users = tmp_path / "site" / "users"
     a_minute_ago = time.time_ns() - 60 * 10**9
     os.utime(users, ns=(a_minute_ago, a_minute_ago))
     assert client.get("/users/me").text == "user me"
 
     # the filesystem changes the time of the directory when the file is added, with no help from here
-    (users / "me.ex.get.py").write_text(ME_PAGE)
+    (users / "me.page.get.py").write_text(ME_PAGE)
     assert client.get("/users/me").text == "me"
 
 
 def test_listing_of_a_directory_that_changed_a_moment_ago_is_not_relied_on(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.ex.get.py": SHOW_USER})
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.page.get.py": SHOW_USER})
     users = tmp_path / "site" / "users"
     now = time.time_ns()
     os.utime(users, ns=(now, now))
     assert client.get("/users/me").text == "user me"
 
     # where times are kept in whole seconds, a file added in the same second leaves the time as it was
-    (users / "me.ex.get.py").write_text(ME_PAGE)
+    (users / "me.page.get.py").write_text(ME_PAGE)
     os.utime(users, ns=(now, now))
     assert client.get("/users/me").text == "me"
 
 
 def test_name_in_another_letter_case_is_a_value_for_a_placeholder(tmp_path, caplog):
     client = _site_with_names_in_mixed_case(tmp_path, caplog)
-    (tmp_path / "site" / "Admin" / "{Year}.ex.get.py").write_text('def main(Year):\n    return "year " + Year\n')
+    (tmp_path / "site" / "Admin" / "{Year}.page.get.py").write_text('def main(Year):\n    return "year " + Year\n')
 
     assert client.get("/Admin/1999").text == "year 1999"
     assert client.get("/Admin/Report").text == "report"
-    # a name in another letter case is not the name of Report.ex.get.py, so it is a value
+    # a name in another letter case is not the name of Report.page.get.py, so it is a value
     assert client.get("/Admin/report").text == "year report"

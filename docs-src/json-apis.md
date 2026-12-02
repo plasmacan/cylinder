@@ -7,16 +7,16 @@ routing, hooks, and error handlers fit together so that each handler stays a few
 
 ```text
 my_webapps
-    |-- webapp1.ex.get.py
+    |-- webapp1.page.get.py
     |-- /webapp1
         |-- API.404.py
         |-- API.405.py
-        |-- API.lh.default.py
+        |-- API.late.default.py
         |-- /API
-            |-- users.ex.get.py
-            |-- users.ex.post.py
+            |-- users.page.get.py
+            |-- users.page.post.py
             |-- /users
-                |-- {user_id}.ex.get.py
+                |-- {user_id}.page.get.py
 ```
 
 Everything that makes this an API sits in three files beside the `API` directory. The handlers inside it
@@ -26,7 +26,7 @@ only deal with users.
 
 A late hook sets the content type for the whole API, so no handler has to:
 
-`API.lh.default.py`:
+`API.late.default.py`:
 
 ```python
 def main(response):
@@ -38,7 +38,7 @@ Late hooks also run on error responses, so errors are labeled as JSON too.
 
 ## Reading and listing
 
-`users.ex.get.py` handles `GET /API/users`:
+`users.page.get.py` handles `GET /API/users`:
 
 ```python
 import json
@@ -47,8 +47,9 @@ def main(users):
     return json.dumps(list(users.values()))
 ```
 
-`{user_id}.ex.get.py` handles `GET /API/users/<id>`. Its name is a [placeholder](routing.md#placeholders):
-it stands for any one path segment, and the segment is passed in as `user_id`.
+`{user_id}.page.get.py` handles `GET /API/users/<id>`. Its name is a
+[placeholder](routing.md#placeholders): it stands for any one path segment, and the segment is passed in as
+`user_id`.
 
 ```python
 import json
@@ -70,7 +71,7 @@ before any of this code runs.
 
 ## Creating
 
-`users.ex.post.py` handles `POST /API/users`:
+`users.page.post.py` handles `POST /API/users`:
 
 ```python
 import json
@@ -105,8 +106,8 @@ the `Allow` header of that response lists the methods the URL does have a file f
 | `DELETE /API/users/1` | `405`, `Allow: GET, HEAD`       |
 | `PUT /API/users`      | `405`, `Allow: GET, HEAD, POST` |
 
-The list is read from the filenames, so it cannot fall out of step with them: adding `users.ex.put.py` adds
-`PUT` to the header. See [When nothing matches](routing.md#when-nothing-matches).
+The list is read from the filenames, so it cannot fall out of step with them: adding `users.page.put.py`
+adds `PUT` to the header. See [When nothing matches](routing.md#when-nothing-matches).
 
 ## Errors as JSON
 
@@ -154,13 +155,13 @@ user at `/API/users/<id>/posts/<id>`:
 
 ```text
             |-- /users
-                |-- {user_id}.eh.default.py
+                |-- {user_id}.early.default.py
                 |-- /{user_id}
                     |-- /posts
-                        |-- {post_id}.ex.get.py
+                        |-- {post_id}.page.get.py
 ```
 
-`{post_id}.ex.get.py` receives both values:
+`{post_id}.page.get.py` receives both values:
 
 ```python
 import json
@@ -175,7 +176,7 @@ def main(user_id, post_id, abort, posts):
 
 `posts` is another extra parameter, passed in beside `users`.
 
-A check that belongs to the parent goes in a hook named for it. `{user_id}.eh.default.py` runs for
+A check that belongs to the parent goes in a hook named for it. `{user_id}.early.default.py` runs for
 `/API/users/<id>` and for every path beneath it, so no handler there has to ask whether the user exists:
 
 ```python
@@ -236,7 +237,7 @@ The fourth request returns a `404` with a JSON body, and the fifth a `405` with 
     one error handler per status.
 -   The shape of every URL is in the tree too. No handler takes a path apart. A URL that has no file is a
     `404` and a method that has no file is a `405`, both without any code.
--   Adding `/API/orders` means adding `orders.ex.get.py`. The content type and error format already apply
+-   Adding `/API/orders` means adding `orders.page.get.py`. The content type and error format already apply
     to it.
 -   Protecting the API takes one more file, an
-    [early hook](hooks.md#example-protecting-a-section-of-a-site) named `API.eh.default.py`.
+    [early hook](hooks.md#example-protecting-a-section-of-a-site) named `API.early.default.py`.

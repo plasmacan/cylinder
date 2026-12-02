@@ -10,11 +10,11 @@ A webapp is a directory, plus the files that sit beside it and share its name:
 
 ```text
 my_webapps
-    |-- webapp1.ex.get.py          handles GET /
+    |-- webapp1.page.get.py        handles GET /
     |-- /webapp1
-        |-- about.ex.get.py        handles GET /about
+        |-- about.page.get.py      handles GET /about
         |-- /foo
-            |-- bar.ex.get.py      handles GET /foo/bar
+            |-- bar.page.get.py    handles GET /foo/bar
 ```
 
 Every handler file is named in three parts:
@@ -22,7 +22,7 @@ Every handler file is named in three parts:
 | Part   | Example | Meaning                                                           |
 | ------ | ------- | ----------------------------------------------------------------- |
 | name   | `bar`   | The last segment of the URL path this file handles                |
-| kind   | `.ex`   | A page handler. `.eh` and `.lh` are [hooks](hooks.md)             |
+| kind   | `.page` | A page handler. `.early` and `.late` are [hooks](hooks.md)        |
 | method | `.get`  | The HTTP method, in lowercase, or `.default` for any other method |
 
 A page handler can also be of the kind `.tree`, which serves the [paths beneath it](#dynamic-paths) as
@@ -43,25 +43,25 @@ Cylinder intentionally does not.
 
 In a large project, index-style names produce "index soup": you open several tabs in your editor and they
 all have the same name, even though they are different pages. Cylinder names each handler after the last
-segment of the path it serves, so the tabs read `payments.ex.get.py` and `company.ex.get.py`.
+segment of the path it serves, so the tabs read `payments.page.get.py` and `company.page.get.py`.
 
 For example, the handlers on the way to `/API/v2/reports/company/payments` look like this:
 
 ```text
 my_webapps
-    |-- webapp1.ex.get.py
+    |-- webapp1.page.get.py
     |-- /webapp1
         |-- /API
             |-- /v2
-                |-- reports.ex.get.py
+                |-- reports.page.get.py
                 |-- /reports
-                    |-- company.ex.get.py
+                    |-- company.page.get.py
                     |-- /company
-                        |-- payments.ex.get.py
+                        |-- payments.page.get.py
 ```
 
 A path segment can be both a file and a directory. `/API/v2/reports/company` is handled by
-`company.ex.get.py`, and the pages beneath it live in the `company` directory next to that file.
+`company.page.get.py`, and the pages beneath it live in the `company` directory next to that file.
 
 ## HTTP method routing
 
@@ -69,16 +69,16 @@ The method is part of the filename, so one URL can have a separate file for each
 
 ```text
         |-- /foo
-            |-- bar.ex.get.py          handles GET /foo/bar
-            |-- bar.ex.post.py         handles POST /foo/bar
-            |-- bar.ex.default.py      handles PUT, DELETE, and anything else
+            |-- bar.page.get.py        handles GET /foo/bar
+            |-- bar.page.post.py       handles POST /foo/bar
+            |-- bar.page.default.py    handles PUT, DELETE, and anything else
 ```
 
 -   `.get`, `.post`, `.put`, `.delete` and so on handle that one method.
 -   `.default` handles any method that has no file of its own at that path.
--   Custom methods work too. `bar.ex.move.py` handles `MOVE /foo/bar`. Method names must be alphabetic, and
-    `DEFAULT` is reserved. No file can be named for any other method, such as `M-SEARCH`, so a request that
-    uses one [gets a `501`](#when-nothing-matches).
+-   Custom methods work too. `bar.page.move.py` handles `MOVE /foo/bar`. Method names must be alphabetic,
+    and `DEFAULT` is reserved. No file can be named for any other method, such as `M-SEARCH`, so a request
+    that uses one [gets a `501`](#when-nothing-matches).
 
 ### HEAD requests
 
@@ -88,7 +88,7 @@ headers and drops the body, so the response carries the same `Content-Length` an
 would have.
 
 If you want `HEAD` to behave differently, for example to skip expensive work that only matters for the
-body, add a `.head` file. `bar.ex.head.py` takes over `HEAD /foo/bar` from `bar.ex.get.py`.
+body, add a `.head` file. `bar.page.head.py` takes over `HEAD /foo/bar` from `bar.page.get.py`.
 
 Your handler still sees the real method, so `request.method` is `"HEAD"` even when a `.get` file is
 running.
@@ -101,8 +101,8 @@ Cylinder chooses the most specific file on disk:
 2.  At the same path, an exact method match wins over `.default`.
 3.  For a `HEAD` request at the same path, `.head` wins over `.get`, which wins over `.default`.
 4.  A file that is not Python is sent only where a page handler [serves files](static-files.md).
-5.  An `.ex.` page handler serves its own path only. A [`.tree.`](#handlers-for-a-whole-tree) page handler
-    also serves the paths beneath it. At the same path and for the same method, `.ex.` wins over `.tree.`
+5.  A `.page.` handler serves its own path only. A [`.tree.`](#handlers-for-a-whole-tree) page handler also
+    serves the paths beneath it. At the same path and for the same method, `.page.` wins over `.tree.`
 6.  A name wins over a [placeholder](#placeholders): a segment is taken as a value only when nothing in the
     directory is named for it.
 7.  A URL is served in [one spelling](#one-spelling-for-each-url) only.
@@ -111,32 +111,32 @@ Given this layout:
 
 ```text
 my_webapps
-    |-- webapp1.ex.get.py
+    |-- webapp1.page.get.py
     |-- /webapp1
         |-- foo.tree.default.py
         |-- /foo
-            |-- bar.ex.get.py
-            |-- bar.ex.post.py
+            |-- bar.page.get.py
+            |-- bar.page.post.py
 ```
 
 requests are matched like this:
 
-| Request              | Handled by                             |
-| -------------------- | -------------------------------------- |
-| `GET /`              | `webapp1.ex.get.py`                    |
-| `GET /foo/bar`       | `bar.ex.get.py`                        |
-| `POST /foo/bar`      | `bar.ex.post.py`                       |
-| `HEAD /foo/bar`      | `bar.ex.get.py`, with the body dropped |
-| `PUT /foo/bar`       | `foo.tree.default.py`                  |
-| `GET /foo/bar/extra` | `foo.tree.default.py`                  |
-| `GET /anything-else` | no handler, so the response is `404`   |
+| Request              | Handled by                               |
+| -------------------- | ---------------------------------------- |
+| `GET /`              | `webapp1.page.get.py`                    |
+| `GET /foo/bar`       | `bar.page.get.py`                        |
+| `POST /foo/bar`      | `bar.page.post.py`                       |
+| `HEAD /foo/bar`      | `bar.page.get.py`, with the body dropped |
+| `PUT /foo/bar`       | `foo.tree.default.py`                    |
+| `GET /foo/bar/extra` | `foo.tree.default.py`                    |
+| `GET /anything-else` | no handler, so the response is `404`     |
 
 `PUT /foo/bar` has no file of its own, so Cylinder walks up the tree to the nearest `.tree.` file that
 accepts the method, which is `foo.tree.default.py`.
 
-`GET /foo/bar/extra` walks up in the same way. `bar.ex.get.py` is an `.ex.` file, so for a path beneath its
-own it is passed over as if it were not there. `GET /anything-else` walks all the way up: the only handler
-above it is `webapp1.ex.get.py`, which serves `/` and nothing else.
+`GET /foo/bar/extra` walks up in the same way. `bar.page.get.py` is a `.page.` file, so for a path beneath
+its own it is passed over as if it were not there. `GET /anything-else` walks all the way up: the only
+handler above it is `webapp1.page.get.py`, which serves `/` and nothing else.
 
 Rule 1 takes priority over rule 2. A deeper `.default` file is chosen over a shallower file with the exact
 method.
@@ -151,9 +151,9 @@ If no page handler serves the request, the response says what is at the URL:
 | has one, but not for the method of the request | `405 Method Not Allowed`, with an `Allow` header |
 
 The `Allow` header lists the methods that have a file: those of the page handlers at the URL and of the
-`.tree.` handlers above it, with `HEAD` wherever `GET` is. With `users.ex.get.py` and `users.ex.post.py`, a
-`DELETE /users` gets `Allow: GET, HEAD, POST`. A `GET` is answered the same way: where a URL has only a
-`.post` file, it gets a `405`.
+`.tree.` handlers above it, with `HEAD` wherever `GET` is. With `users.page.get.py` and
+`users.page.post.py`, a `DELETE /users` gets `Allow: GET, HEAD, POST`. A `GET` is answered the same way:
+where a URL has only a `.post` file, it gets a `405`.
 
 A method that no file can be named for gets `501 Not Implemented` at every URL. That is a method that is
 not alphabetic, such as `M-SEARCH`, or the reserved `DEFAULT`. No page handler serves it, not even a
@@ -206,17 +206,17 @@ A file or directory named with a parameter name in braces matches any one segmen
 ```text
         |-- /API
             |-- /v1
-                |-- users.ex.get.py              handles GET /API/v1/users
+                |-- users.page.get.py            handles GET /API/v1/users
                 |-- /users
-                    |-- {user_id}.ex.get.py      handles GET /API/v1/users/123
+                    |-- {user_id}.page.get.py    handles GET /API/v1/users/123
                     |-- /{user_id}
-                        |-- posts.ex.get.py      handles GET /API/v1/users/123/posts
+                        |-- posts.page.get.py    handles GET /API/v1/users/123/posts
 ```
 
 The segment is passed in as the parameter that the placeholder names:
 
 ```python
-# {user_id}.ex.get.py
+# {user_id}.page.get.py
 def main(response, user_id):
     response.data = f"get user {user_id}"
     return response
@@ -231,8 +231,8 @@ it is a [`404`](#when-nothing-matches) without any code.
 The value is a string, as the client sent it. Cylinder does not convert or check it, so `user_id` can be
 `123`, `abc`, or a thousand characters long. The handler decides what is valid.
 
-Everything else about a file works as it does under an ordinary name. `{user_id}.ex.put.py` handles another
-method, `{user_id}.404.py` is an error handler, and `{user_id}.eh.default.py` is a hook for
+Everything else about a file works as it does under an ordinary name. `{user_id}.page.put.py` handles
+another method, `{user_id}.404.py` is an error handler, and `{user_id}.early.default.py` is a hook for
 `/API/v1/users/123` and everything beneath it. Hooks, error handlers, and the handlers beneath a
 placeholder can all ask for its value.
 
@@ -243,13 +243,13 @@ choice.
 Five rules keep a placeholder predictable:
 
 -   **A name of its own wins.** If anything in the directory is named for the segment, the segment is that
-    name and not a value. With `me.ex.get.py` beside `{user_id}.ex.get.py`, `/users/me` goes to
-    `me.ex.get.py`. A hook, an error handler, a directory, or a static file under its full name counts as
+    name and not a value. With `me.page.get.py` beside `{user_id}.page.get.py`, `/users/me` goes to
+    `me.page.get.py`. A hook, an error handler, a directory, or a static file under its full name counts as
     much as a page handler does.
 -   **Cylinder does not go back.** Once a segment has matched a name of its own, the placeholder plays no
     part in the request. If `me` is also a directory, `/users/me/posts` is looked for in that directory
     only.
--   **One placeholder to a directory.** `{user_id}.ex.get.py` and the directory `{user_id}` belong
+-   **One placeholder to a directory.** `{user_id}.page.get.py` and the directory `{user_id}` belong
     together. With a second placeholder of another name beside them, a request that needs one gets a `500`,
     and the log names both.
 -   **A placeholder cannot take the name of another parameter.** That covers the built-in parameters, the
@@ -261,7 +261,7 @@ Five rules keep a placeholder predictable:
 ### Handlers for a whole tree
 
 A page handler of the kind `.tree` serves its own path and every path beneath it that has no closer match.
-It is named like any other page handler, with `.tree` where `.ex` would be:
+It is named like any other page handler, with `.tree` where `.page` would be:
 
 ```text
         |-- files.tree.get.py        handles GET /files, /files/2024, /files/2024/q3.pdf, ...
@@ -301,7 +301,7 @@ def main(response, remainder, abort):
 `files.tree.get.py` to another directory. A few more details:
 
 -   Any handler, hook, or error handler can ask for `remainder`. Asking has no effect on routing.
--   For an `.ex.` handler it is `[]`.
+-   For a `.page.` handler it is `[]`.
 -   Hooks and error handlers receive the same `remainder` as the page handler for the request, not one
     relative to their own file.
 -   If no page handler serves the request, `remainder` holds every segment of the path.
@@ -309,7 +309,7 @@ def main(response, remainder, abort):
 
 ### Paths a handler does not serve
 
-An `.ex.` handler serves its own path and nothing beneath it. As `bar.ex.get.py`, a handler answers
+A `.page.` handler serves its own path and nothing beneath it. As `bar.page.get.py`, a handler answers
 `GET /foo/bar`. For `GET /foo/bar/extra` Cylinder passes it over and looks further up the tree for a
 `.tree.` handler. If there is none, the response is a [`404`](#when-nothing-matches).
 

@@ -54,9 +54,9 @@ global_proxy = werkzeug_local("global_proxy")
 # the compiled code of every handler file used so far, as {path: (version, code)}; see get_code()
 handler_code = {}
 # what follows the name in the filename of a page handler, a hook or an error handler
-handler_suffix = re.compile(r"\.(?:(?:ex|tree|eh|lh)\.[^.]+|\d+)\.py$")
+handler_suffix = re.compile(r"\.(?:(?:page|tree|early|late)\.[^.]+|\d+)\.py$")
 # the filename of a page handler, as (name, kind, method): a method is put into it in lowercase letters
-page_file = re.compile(r"(.+)\.(ex|tree)\.([a-z]+)\.py")
+page_file = re.compile(r"(.+)\.(page|tree)\.([a-z]+)\.py")
 # every directory read so far, as {directory: (version, kinds, names, placeholders, pages)}; see
 # load_directory()
 directory_listings = {}
@@ -342,7 +342,7 @@ def get_processors(http_method, is_canonical):
         methods = []
 
     # early hooks run from the site root down to the URL, and late hooks from the URL back up
-    early_hooks = find_hooks([*(f"eh.{method}" for method in methods), "eh.default"])[::-1]
+    early_hooks = find_hooks([*(f"early.{method}" for method in methods), "early.default"])[::-1]
 
     # No page serves a URL in another spelling than its own. The hooks still run for it, so that one that
     # turns a visitor away answers before the URL is said not to exist. A method that no file can be
@@ -352,7 +352,7 @@ def get_processors(http_method, is_canonical):
     if processor:
         global_proxy.param_dict["remainder"] = get_remainder(page_depth)
 
-    late_hooks = find_hooks([*(f"lh.{method}" for method in methods), "lh.default"])
+    late_hooks = find_hooks([*(f"late.{method}" for method in methods), "late.default"])
 
     return (early_hooks, processor, late_hooks, methods)
 
@@ -375,14 +375,14 @@ def turn_down(abort, methods, is_canonical):
 def allowed_methods():
     """Return the methods that the URL has a page for, as an Allow header lists them.
 
-    They are the methods that find_page() could find a file for: those of the "ex" and "tree" files at
+    They are the methods that find_page() could find a file for: those of the "page" and "tree" files at
     the path of the URL, and of the "tree" files above it. None of the files is a "default" one, which
     would have served the request.
     """
     methods = set()
     for depth, path in enumerate(global_proxy.search_paths):
         directory, name = os.path.split(path)
-        kinds = ("tree",) if get_remainder(depth) else ("ex", "tree")
+        kinds = ("tree",) if get_remainder(depth) else ("page", "tree")
         methods |= {method for kind, method in read_directory(directory)[3].get(name, ()) if kind in kinds}
     # a file for GET answers HEAD as well
     return sorted(method.upper() for method in methods | ({"head"} if "get" in methods else set()))
@@ -391,12 +391,12 @@ def allowed_methods():
 def find_page(methods):
     """Return (module, depth) for the most specific page handler that serves the URL.
 
-    An "ex" file serves its own path. A "tree" file serves its own path and every path below it, so it
+    A "page" file serves its own path. A "tree" file serves its own path and every path below it, so it
     is the only kind looked for above the path of the URL. At one path the method counts before the
-    kind: "ex.get", then "tree.get", then "ex.default", then "tree.default".
+    kind: "page.get", then "tree.get", then "page.default", then "tree.default".
     """
     for depth, path in enumerate(global_proxy.search_paths):
-        kinds = ("tree",) if get_remainder(depth) else ("ex", "tree")
+        kinds = ("tree",) if get_remainder(depth) else ("page", "tree")
         for suffix in [f"{kind}.{method}" for method in methods for kind in kinds]:
             if is_exact_file(f"{path}.{suffix}.py"):
                 return get_module(f"{path}.{suffix}.py"), depth
@@ -469,7 +469,7 @@ def get_url_segments(url_path_str):
 
 
 def get_site_root(site_dir, site_name):
-    """Return the root of a site: the path of its directory, which its files for the URL "/" are named after.
+    """Return the root of a site: the path of its directory, which its files for "/" are named after.
 
     Every name is looked up in the listing of its directory, and nothing lists the directory that holds
     the site, where every search starts. site_dir is resolved, so it can be spelled in any way that leads
@@ -560,10 +560,10 @@ def list_directory(directory):
     """Return (kinds, names, placeholders, pages), read from the disk.
 
     kinds is {name: "file" or "dir"} for every file and directory that is not a link, so that nothing
-    is found through a link. names is what the entries are named for: the file users.ex.get.py, the file
+    is found through a link. names is what the entries are named for: the file users.page.get.py, the file
     users.404.py and the directory users are all named for "users". placeholders is the names among them
     that are placeholders. pages is {name: {(kind, method)}} for the page handlers among the files, where
-    users.ex.get.py is ("ex", "get") for "users".
+    users.page.get.py is ("page", "get") for "users".
     """
     kinds, names, pages = {}, set(), {}
     with os.scandir(directory) as entries:
@@ -618,7 +618,7 @@ def static_file(request, response, abort):
 
     No file is sent unless a handler file sends it, so a file that is left in a site by mistake is not
     public. A handler file with the one line "from cylinder import static_file as main" serves the file
-    that it is named for if it is an "ex" file, and every file beneath its path if it is a "tree" file.
+    that it is named for if it is a "page" file, and every file beneath its path if it is a "tree" file.
     Where the URL is not the path of a file, or the file is code, hidden or a link, the answer is a 404.
     """
     # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops

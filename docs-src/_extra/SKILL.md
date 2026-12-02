@@ -4,7 +4,7 @@ description: >-
     Build, modify, and debug web applications that use Cylinder, the Python WSGI framework from Plasma with
     file-based routing on top of Werkzeug. Use when a project imports `cylinder`, calls
     `cylinder.get_app()`, has an `app_map()` function, or contains handler files named like
-    `name.ex.get.py`, `name.eh.default.py`, `name.lh.get.py`, or `name.404.py`.
+    `name.page.get.py`, `name.early.default.py`, `name.late.get.py`, or `name.404.py`.
 ---
 
 # Cylinder
@@ -20,22 +20,22 @@ own documentation pages as raw Markdown. Fetch one only when a task needs that d
 
 ```text
 my_project
-    |-- cylinder_main.py              creates the app; defines app_map()
-    |-- /templates                    keep non-public files outside the webapp directory
+    |-- cylinder_main.py                    creates the app; defines app_map()
+    |-- /templates                          keep non-public files outside the webapp directory
     |-- /my_webapps
-        |-- webapp1.ex.get.py         GET /
-        |-- webapp1.404.py            every 404 on the site
-        |-- webapp1.lh.default.py     late hook for the whole site
+        |-- webapp1.page.get.py             GET /
+        |-- webapp1.404.py                  every 404 on the site
+        |-- webapp1.late.default.py         late hook for the whole site
         |-- /webapp1
-            |-- assets.tree.get.py    serves the files under /assets (one line; see rule 8)
+            |-- assets.tree.get.py          serves the files under /assets (one line; see rule 8)
             |-- /assets
-                |-- logo.png          GET /assets/logo.png
-            |-- admin.eh.default.py   early hook for /admin and below
+                |-- logo.png                GET /assets/logo.png
+            |-- admin.early.default.py      early hook for /admin and below
             |-- /foo
-                |-- bar.ex.get.py     GET /foo/bar
-                |-- bar.ex.post.py    POST /foo/bar
+                |-- bar.page.get.py         GET /foo/bar
+                |-- bar.page.post.py        POST /foo/bar
             |-- /users
-                |-- {user_id}.ex.get.py   GET /users/123, with user_id="123"
+                |-- {user_id}.page.get.py   GET /users/123, with user_id="123"
 ```
 
 `cylinder_main.py`:
@@ -62,13 +62,13 @@ A handler file is named `<name>.<kind>.<method>.py`.
     webapp's directory. The file for `/foo/bar` is `bar.*` inside the `foo` directory.
 -   A `<name>` in braces, such as `{user_id}`, is a placeholder. It stands for any one segment, as a file
     or as a directory, and the segment is passed to `main()` as the parameter `user_id`.
--   `<kind>` is `ex` (page handler for its own path), `tree` (page handler for its own path and every path
-    beneath it), `eh` (early hook), or `lh` (late hook).
+-   `<kind>` is `page` (page handler for its own path), `tree` (page handler for its own path and every
+    path beneath it), `early` (early hook), or `late` (late hook).
 -   `<method>` is the HTTP method in lowercase, or `default` for any method without its own file.
 -   `<name>.<status>.py`, such as `webapp1.404.py`, is an error handler for that status code.
 -   Any other file is sent only where a page handler serves files (rule 8). Otherwise its URL is a `404`.
 
-There are no `index` files. `/foo` is handled by `foo.ex.get.py`, and pages beneath it live in a `foo`
+There are no `index` files. `/foo` is handled by `foo.page.get.py`, and pages beneath it live in a `foo`
 directory next to that file.
 
 ## Handlers
@@ -107,11 +107,11 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 2.  **Only ask for parameters that exist.** An unknown parameter name raises `TypeError`. Give optional
     parameters a default value.
 3.  **Put the dynamic part of a URL in a filename.** For one segment, use a placeholder:
-    `users/{user_id}.ex.get.py` serves `/users/123` and nothing deeper, so unknown URLs get a `404` without
-    any code. The value is a string from the client, so check it. For a path of any depth, use
+    `users/{user_id}.page.get.py` serves `/users/123` and nothing deeper, so unknown URLs get a `404`
+    without any code. The value is a string from the client, so check it. For a path of any depth, use
     `<name>.tree.<method>.py`, which serves every path beneath it that has no closer handler and must
     `abort(404)` for the ones it does not want. No parameter affects routing: asking for `remainder` in an
-    `.ex.` handler does nothing.
+    `.page.` handler does nothing.
 4.  **Keep handler files stateless.** A handler file is executed again on every request, so module-level
     caches, counters, connection pools, and SQLAlchemy models do not belong in one. Put them in a normal
     module, or create them in `cylinder_main.py` and pass them through `app_map()`.
@@ -127,7 +127,7 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     `response.status_code` there; for static files accept `200`, `206`, and `304`.
 8.  **A file is public only where a handler serves it.** To serve the files in a directory, write
     `<dir>.tree.get.py` beside it with the one line `from cylinder import static_file as main`. To serve
-    one file, write `<filename>.ex.get.py` beside it with the same line. Give files for the browser a
+    one file, write `<filename>.page.get.py` beside it with the same line. Give files for the browser a
     directory of their own, such as `assets`, and do not serve the whole site unless asked. Python files,
     hidden paths, and links are never sent. Templates, databases, and configuration go beside the webapp
     directory, not in it. To set headers on files, call `static_file(request, response, abort)` from a
@@ -142,7 +142,7 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 -   A segment matches a file or directory named for it. If there is none, it matches the placeholder in
     that directory. A name always wins over a placeholder, and a directory can hold only one placeholder.
 -   If no file exists for a URL, the nearest `.tree.` handler above it runs and receives the rest of the
-    path in `remainder`. An `.ex.` handler is passed over.
+    path in `remainder`. A `.page.` handler is passed over.
 -   If no page handler serves the request, the response is `404` when the URL has no page for any method,
     and `405` with an `Allow` header when it has one for other methods. Do not write a `.default` file to
     send a `405`. The early hook still runs first.
@@ -153,11 +153,11 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 
 ## Common tasks
 
-**Add a page.** Create `<dir>/<name>.ex.get.py` with a `main()`. No restart is needed for handler, hook, or
-error handler files. Changes to `cylinder_main.py` or to imported modules need a restart.
+**Add a page.** Create `<dir>/<name>.page.get.py` with a `main()`. No restart is needed for handler, hook,
+or error handler files. Changes to `cylinder_main.py` or to imported modules need a restart.
 
-**Add a URL with a dynamic part.** For `/users/123`, create `users/{user_id}.ex.get.py` and ask for
-`user_id` in `main()`. For `/users/123/posts`, create `users/{user_id}/posts.ex.get.py`. Use the
+**Add a URL with a dynamic part.** For `/users/123`, create `users/{user_id}.page.get.py` and ask for
+`user_id` in `main()`. For `/users/123/posts`, create `users/{user_id}/posts.page.get.py`. Use the
 placeholder name that is already in the directory: a second one with another name is an error. A name must
 be a Python identifier, and must not be the name of another parameter such as `request`.
 
@@ -168,11 +168,11 @@ filters in the query string. A parent in the URL is not a permission check.
 **Share an object with handlers.** Create it once in `cylinder_main.py`, add it to the dictionary returned
 by `app_map()`, and name it as a parameter in the handlers that need it.
 
-**Protect a section.** Add `<section>.eh.default.py` beside the section's directory and call `abort(401)`
-or `abort(302, "/login")` in it.
+**Protect a section.** Add `<section>.early.default.py` beside the section's directory and call
+`abort(401)` or `abort(302, "/login")` in it.
 
 **Return JSON.** Set `response.content_type = "application/json"` and return `json.dumps(...)`. For an API,
-set the content type once in `<api>.lh.default.py`.
+set the content type once in `<api>.late.default.py`.
 
 **Customize an error page.** Add `<name>.<status>.py`. Its `response` already has the status. Use `e.code`,
 `e.name`, and `e.description`. For `500`, the original exception is `e.original_exception`.
@@ -185,11 +185,11 @@ the directory that contains the webapps directory.
 ## Working in a large project
 
 -   **Find a URL's handler by building its path.** Do not search for it. `/store/account/orders/12` is
-    handled by `store/account/orders/12.ex.get.py`, or by the placeholder in that directory, such as
-    `{order_id}.ex.get.py`. Check with a directory listing. If neither exists, the nearest `.tree.` file
+    handled by `store/account/orders/12.page.get.py`, or by the placeholder in that directory, such as
+    `{order_id}.page.get.py`. Check with a directory listing. If neither exists, the nearest `.tree.` file
     upward handles it.
--   **Find what else runs for a URL by listing the directories above it.** Files with `.eh.` or `.lh.` in
-    the name are hooks, and files named for a status code are error handlers. Every hook applies; of the
+-   **Find what else runs for a URL by listing the directories above it.** Files with `.early.` or `.late.`
+    in the name are hooks, and files named for a status code are error handlers. Every hook applies; of the
     error handlers, the closest one does.
 -   **Read only the handler and what its signature names.** Every dependency is a parameter. Extras come
     from `app_map()` in `cylinder_main.py`.
@@ -206,7 +206,7 @@ the directory that contains the webapps directory.
 | `404` for every request                         | Wrong working directory, wrong `site_dir`, or wrong case    |
 | `404` for a URL that ends in a slash            | A page is served without one: request `/about`              |
 | `405` for one method                            | No file for that method; `Allow` lists the ones with a file |
-| `404` for a dynamic path such as `/users/123`   | No `users/{user_id}.ex.get.py`, or a file is named `123`    |
+| `404` for a dynamic path such as `/users/123`   | No `users/{user_id}.page.get.py`, or a file is named `123`  |
 | `404` beneath a handler after an upgrade        | It asks for `remainder` but is not named `.tree.`           |
 | Unknown URLs return `200`                       | A `.tree.` handler above them does not check `remainder`    |
 | `500` with "more than one placeholder"          | Two different `{names}` in one directory                    |

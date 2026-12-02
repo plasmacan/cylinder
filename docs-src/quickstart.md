@@ -22,7 +22,7 @@ Create this layout:
 my_project
     |-- cylinder_main.py
     |-- /my_webapps
-        |-- webapp1.ex.get.py
+        |-- webapp1.page.get.py
 ```
 
 `cylinder_main.py` creates the app and tells Cylinder which webapp should handle each request:
@@ -45,7 +45,7 @@ if __name__ == "__main__":
     main()
 ```
 
-`webapp1.ex.get.py` handles `GET /`:
+`webapp1.page.get.py` handles `GET /`:
 
 ```python
 def main(response):
@@ -61,8 +61,8 @@ python cylinder_main.py
 
 Open <http://127.0.0.1:8080>. You should see `Hello World!`.
 
-The filename did the routing. `webapp1` is the name of the webapp, `.ex` marks the file as a page handler,
-and `.get` is the HTTP method it answers.
+The filename did the routing. `webapp1` is the name of the webapp, `.page` marks the file as a page
+handler, and `.get` is the HTTP method it answers.
 
 ## Step 2: a second page
 
@@ -72,13 +72,13 @@ Add a file whose path matches the URL you want, in a directory named after the w
 my_project
     |-- cylinder_main.py
     |-- /my_webapps
-        |-- webapp1.ex.get.py
+        |-- webapp1.page.get.py
         |-- /webapp1
             |-- /foo
-                |-- bar.ex.get.py
+                |-- bar.page.get.py
 ```
 
-`bar.ex.get.py`:
+`bar.page.get.py`:
 
 ```python
 def main(response):
@@ -99,11 +99,11 @@ To accept a `POST` at the same URL, add a file with `.post` in its name:
 
 ```text
             |-- /foo
-                |-- bar.ex.get.py
-                |-- bar.ex.post.py
+                |-- bar.page.get.py
+                |-- bar.page.post.py
 ```
 
-`bar.ex.post.py`:
+`bar.page.post.py`:
 
 ```python
 def main(request, response):
@@ -129,11 +129,11 @@ root of the site:
 
 ```text
     |-- /my_webapps
-        |-- webapp1.ex.get.py
-        |-- webapp1.lh.default.py
+        |-- webapp1.page.get.py
+        |-- webapp1.late.default.py
 ```
 
-`webapp1.lh.default.py`:
+`webapp1.late.default.py`:
 
 ```python
 def main(response):
@@ -141,24 +141,24 @@ def main(response):
     return response
 ```
 
-`.lh` marks a late hook, and `.default` means it runs for every HTTP method. Every response from the site
+`.late` marks a late hook, and `.default` means it runs for every HTTP method. Every response from the site
 now carries that header, including the pages you wrote before the hook existed.
 
 ## Step 5: a custom 404 page
 
 Try <http://127.0.0.1:8080/no/such/page>. You get Werkzeug's plain `404` page. Nobody wrote a file for that
-URL, and a handler answers for its own path only, so `webapp1.ex.get.py` is not run for it.
+URL, and a handler answers for its own path only, so `webapp1.page.get.py` is not run for it.
 
 A URL with a dynamic part, such as `/users/123`, gets a file whose name stands for any value:
-`users/{user_id}.ex.get.py`. [Routing](routing.md#dynamic-paths) shows how.
+`users/{user_id}.page.get.py`. [Routing](routing.md#dynamic-paths) shows how.
 
 To use your own `404` page, add an error handler file named after the status code:
 
 ```text
     |-- /my_webapps
         |-- webapp1.404.py
-        |-- webapp1.ex.get.py
-        |-- webapp1.lh.default.py
+        |-- webapp1.page.get.py
+        |-- webapp1.late.default.py
 ```
 
 `webapp1.404.py`:
@@ -178,12 +178,12 @@ my_project
     |-- cylinder_main.py
     |-- /my_webapps
         |-- webapp1.404.py             every 404 on the site
-        |-- webapp1.ex.get.py          GET /
-        |-- webapp1.lh.default.py      runs after every request
+        |-- webapp1.page.get.py        GET /
+        |-- webapp1.late.default.py    runs after every request
         |-- /webapp1
             |-- /foo
-                |-- bar.ex.get.py      GET /foo/bar
-                |-- bar.ex.post.py     POST /foo/bar
+                |-- bar.page.get.py    GET /foo/bar
+                |-- bar.page.post.py   POST /foo/bar
 ```
 
 Six files, and the listing tells you what the site does. That stays true as the site grows.

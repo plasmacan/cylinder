@@ -11,41 +11,41 @@ and no ordering to configure.
 
 There are two kinds, marked in the filename:
 
--   **Early hooks** (`.eh`) run before the page handler.
--   **Late hooks** (`.lh`) run after it.
+-   **Early hooks** (`.early`) run before the page handler.
+-   **Late hooks** (`.late`) run after it.
 
 ```text
 my_webapps
-    |-- webapp1.ex.get.py
+    |-- webapp1.page.get.py
     |-- /webapp1
         |-- /API
-            |-- v2.lh.get.py
+            |-- v2.late.get.py
             |-- /v2
-                |-- reports.eh.get.py
-                |-- reports.ex.get.py
-                |-- users.ex.get.py
+                |-- reports.early.get.py
+                |-- reports.page.get.py
+                |-- users.page.get.py
                 |-- /reports
-                    |-- company.ex.get.py
+                    |-- company.page.get.py
 ```
 
 In this layout:
 
--   `v2.lh.get.py` is a late hook for `GET` requests under `/API/v2`
--   `reports.eh.get.py` is an early hook for `GET` requests under `/API/v2/reports`
+-   `v2.late.get.py` is a late hook for `GET` requests under `/API/v2`
+-   `reports.early.get.py` is an early hook for `GET` requests under `/API/v2/reports`
 
-A hook is named and placed like a page handler: `reports.eh.get.py` sits beside the `reports` directory and
-covers `/API/v2/reports` and everything beneath it.
+A hook is named and placed like a page handler: `reports.early.get.py` sits beside the `reports` directory
+and covers `/API/v2/reports` and everything beneath it.
 
 A `GET` request to `/API/v2/reports/company` runs:
 
-1.  `reports.eh.get.py`
-2.  `company.ex.get.py`
-3.  `v2.lh.get.py`
+1.  `reports.early.get.py`
+2.  `company.page.get.py`
+3.  `v2.late.get.py`
 
 A `GET` request to `/API/v2/users` runs:
 
-1.  `users.ex.get.py`
-2.  `v2.lh.get.py`
+1.  `users.page.get.py`
+2.  `v2.late.get.py`
 
 A hook is a `main()` function like any other handler. It can ask for the same
 [parameters](handlers.md#handler-parameters) and it returns the response.
@@ -58,7 +58,7 @@ Early hooks are a good place to check something before the page runs, or to set 
 override. A late hook runs after the page handler and gets the last word, so it is the place to enforce
 something.
 
-For example, if `v2.lh.get.py` contains:
+For example, if `v2.late.get.py` contains:
 
 ```python
 def main(response):
@@ -74,16 +74,16 @@ To require a token for everything under `/admin`, add one early hook:
 
 ```text
 my_webapps
-    |-- webapp1.ex.get.py
+    |-- webapp1.page.get.py
     |-- /webapp1
-        |-- admin.eh.default.py
-        |-- admin.ex.get.py
+        |-- admin.early.default.py
+        |-- admin.page.get.py
         |-- /admin
-            |-- users.ex.get.py
-            |-- users.ex.post.py
+            |-- users.page.get.py
+            |-- users.page.post.py
 ```
 
-`admin.eh.default.py`:
+`admin.early.default.py`:
 
 ```python
 import hmac
@@ -115,24 +115,24 @@ Given these hooks:
 
 ```text
 my_webapps
-    |-- webapp1.eh.default.py
-    |-- webapp1.lh.default.py
+    |-- webapp1.early.default.py
+    |-- webapp1.late.default.py
     |-- /webapp1
-        |-- admin.eh.default.py
-        |-- admin.lh.default.py
+        |-- admin.early.default.py
+        |-- admin.late.default.py
         |-- /admin
-            |-- reports.eh.default.py
-            |-- reports.ex.get.py
+            |-- reports.early.default.py
+            |-- reports.page.get.py
 ```
 
 a `GET` request to `/admin/reports` runs:
 
-1.  `webapp1.eh.default.py`
-2.  `admin.eh.default.py`
-3.  `reports.eh.default.py`
-4.  `reports.ex.get.py`
-5.  `admin.lh.default.py`
-6.  `webapp1.lh.default.py`
+1.  `webapp1.early.default.py`
+2.  `admin.early.default.py`
+3.  `reports.early.default.py`
+4.  `reports.page.get.py`
+5.  `admin.late.default.py`
+6.  `webapp1.late.default.py`
 
 The order is what makes hooks safe to rely on:
 
@@ -145,7 +145,7 @@ The order is what makes hooks safe to rely on:
 A hook for a section therefore holds only what is particular to that section:
 
 ```python
-# admin/reports.eh.default.py
+# admin/reports.early.default.py
 def main(response, abort, g):
     # the hooks above this one have already checked that the visitor is signed in
     if "reports" not in g.permissions:
@@ -153,14 +153,14 @@ def main(response, abort, g):
     return response
 ```
 
-To see which hooks apply to a URL, list the directories above it. Every file there with `.eh.` or `.lh.` in
-its name, for the request's method, runs.
+To see which hooks apply to a URL, list the directories above it. Every file there with `.early.` or
+`.late.` in its name, for the request's method, runs.
 
 A hook cannot opt out of the ones above it. When one part of a protected section has to be public, such as
 `/admin/login`, make the exception in the hook that does the protecting, where it can be seen:
 
 ```python
-# admin.eh.default.py
+# admin.early.default.py
 def main(request, response, abort):
     if request.path != "/admin/login" and not request.cookies.get("session_id"):
         abort(302, "/admin/login")
@@ -171,12 +171,12 @@ def main(request, response, abort):
 
 Hooks are matched by method in the same way as page handlers:
 
--   `reports.eh.get.py` runs for `GET` and `HEAD` requests only.
--   `reports.eh.post.py` runs for `POST` requests only.
--   `reports.eh.default.py` runs for any method that has no hook of its own at that path.
+-   `reports.early.get.py` runs for `GET` and `HEAD` requests only.
+-   `reports.early.post.py` runs for `POST` requests only.
+-   `reports.early.default.py` runs for any method that has no hook of its own at that path.
 
-The method only chooses between the hooks at one path. With both `reports.eh.get.py` and
-`reports.eh.default.py`, a `GET` runs the `.get` file and not the `.default` one. The hooks at the paths
+The method only chooses between the hooks at one path. With both `reports.early.get.py` and
+`reports.early.default.py`, a `GET` runs the `.get` file and not the `.default` one. The hooks at the paths
 above are chosen separately, each by the same rule.
 
 For a hook that must apply to everything, such as authentication or CORS, use `.default`. A hook named
@@ -188,15 +188,15 @@ To allow cross-origin requests across an entire site, put an early hook at the r
 
 ```text
 my_webapps
-    |-- webapp1.eh.default.py
-    |-- webapp1.ex.get.py
+    |-- webapp1.early.default.py
+    |-- webapp1.page.get.py
     |-- /webapp1
         |-- /API
             |-- /v2
-                |-- reports.ex.get.py
+                |-- reports.page.get.py
 ```
 
-`webapp1.eh.default.py`:
+`webapp1.early.default.py`:
 
 ```python
 def main(response):
@@ -213,7 +213,7 @@ Cylinder serves a page at [one URL only](routing.md#one-spelling-for-each-url), 
 when the page is `/about`. A site that would sooner send that visitor on to the page can do it in an early
 hook at the root, because hooks run before a request is turned down:
 
-`webapp1.eh.default.py`:
+`webapp1.early.default.py`:
 
 ```python
 def main(request, response, abort):
@@ -240,8 +240,8 @@ a `..` in it, is still a `404`.
 -   **A hook always covers the paths beneath it.** A page handler takes on the paths beneath it only as a
     [`.tree.` file](routing.md#handlers-for-a-whole-tree). Hooks and error handlers have no such kind,
     because they always cover theirs.
--   **A hook can be named with a placeholder.** `users/{user_id}.eh.default.py` runs for `/users/123` and
-    everything beneath it, and can ask for `user_id`. See [Placeholders](routing.md#placeholders).
+-   **A hook can be named with a placeholder.** `users/{user_id}.early.default.py` runs for `/users/123`
+    and everything beneath it, and can ask for `user_id`. See [Placeholders](routing.md#placeholders).
 -   **Late hooks run after errors and redirects too.** If a page handler calls `abort()` or raises an
     exception, the late hook still runs on the error response, so a security header set there is never
     skipped. In a late hook, the `e` parameter is the exception, or `None` if the request succeeded. A

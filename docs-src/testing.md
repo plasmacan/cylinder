@@ -125,7 +125,7 @@ def load(path):
     return module
 
 def test_welcome():
-    handler = load("my_webapps/webapp1/welcome.ex.get.py")
+    handler = load("my_webapps/webapp1/welcome.page.get.py")
     response = handler.main(Response(), {"site_name": "Test Site"})
     assert response.data == b"Welcome to Test Site"
 ```
