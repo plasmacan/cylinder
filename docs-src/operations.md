@@ -12,9 +12,11 @@ a file and keeps both will not be noticed.
 
 The same goes for a file that is added, removed, or renamed. Cylinder reads the names in a directory once
 and reads them again when the modification time of the directory changes, which any of those does. A tool
-that puts that time back afterwards hides its changes until the next one, or until a restart. For two
-seconds after a directory changes, Cylinder reads it on every request: some filesystems keep times in whole
-seconds, and a time that recent could hide a second change.
+that puts that time back afterwards hides its changes until the next one, or until a restart.
+
+For two seconds after a handler file or a directory changes, Cylinder reads it again on every request. Some
+filesystems keep times in whole seconds, and there a second change made in the same second leaves the time
+as it was, so a time that recent is not relied on.
 
 Anything else is ordinary long-lived Python and needs a restart:
 

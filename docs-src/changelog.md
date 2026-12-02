@@ -3,6 +3,18 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
+## Unreleased
+
+### Fixed since 0.5.0
+
+-   **A handler file saved twice in one second is no longer served from its first save.** Cylinder keeps
+    the compiled code of a handler file until the file's modification time or size changes. Some
+    filesystems keep times in whole seconds, and there a second save in the same second that left the size
+    as it was looked like no change: the old code kept answering until the file was saved again. The code
+    is now kept only once the file's modification time is more than two seconds old, which is the rule the
+    listing of a directory already followed. See
+    [Reloading and restarts](operations.md#reloading-and-restarts).
+
 ## 0.5.0
 
 ### Changed in 0.5.0

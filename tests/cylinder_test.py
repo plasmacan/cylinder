@@ -1,3 +1,4 @@
+import importlib.machinery
 import logging
 import os
 import pathlib
@@ -1013,6 +1014,39 @@ def test_edit_that_keeps_the_length_takes_effect_within_the_same_second(tmp_path
     handler.write_text('def main():\n    return "2"\n')
     os.utime(handler, ns=(saved_at + 10**6, saved_at + 10**6))
     assert client.get("/").text == "2"
+
+
+def test_edit_takes_effect_where_both_saves_get_the_same_modification_time(tmp_path, caplog):
+    handler = tmp_path / "site.ex.get.py"
+    client = _tmp_site_client(tmp_path, caplog)
+    # what a filesystem that keeps times in whole seconds stores for two saves made in this second
+    this_second = time.time_ns() // 10**9 * 10**9
+
+    handler.write_text('def main():\n    return "1"\n')
+    os.utime(handler, ns=(this_second, this_second))
+    assert client.get("/").text == "1"
+
+    handler.write_text('def main():\n    return "2"\n')
+    os.utime(handler, ns=(this_second, this_second))
+    assert client.get("/").text == "2"
+
+
+def test_handler_that_was_saved_a_while_ago_is_compiled_once(tmp_path, caplog, monkeypatch):
+    handler = tmp_path / "site.ex.get.py"
+    handler.write_text(HOME_PAGE)
+    a_minute_ago = time.time_ns() - 60 * 10**9
+    os.utime(handler, ns=(a_minute_ago, a_minute_ago))
+    compiled = []
+    source_to_code = importlib.machinery.SourceFileLoader.source_to_code
+    monkeypatch.setattr(
+        importlib.machinery.SourceFileLoader,
+        "source_to_code",
+        lambda self, data, path: compiled.append(path) or source_to_code(self, data, path),
+    )
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert [client.get("/").text for _ in range(3)] == ["home"] * 3
+    assert len(compiled) == 1
 
 
 def test_handler_file_runs_again_on_every_request(tmp_path, caplog):

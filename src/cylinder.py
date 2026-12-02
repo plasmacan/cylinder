@@ -308,14 +308,27 @@ def get_code(loader, path):
     Compiling is most of the cost of loading a file, and the code is still run for every request, so a
     handler file keeps no state between requests. The code is compiled from the source and not taken
     from python's bytecode cache: that cache compares modification times in whole seconds, so it misses
-    an edit that keeps the file's length and is made within a second of the last one.
+    an edit that keeps the file's length and is made within a second of the last one. The code of a file
+    that was saved a moment ago is not kept either, for the same reason: see is_settled().
     """
     stat = os.stat(path)
     version = (stat.st_mtime_ns, stat.st_size)
     cached = handler_code.get(path)
     if not cached or cached[0] != version:
-        cached = handler_code[path] = (version, loader.source_to_code(loader.get_data(path), path))
+        cached = (version, loader.source_to_code(loader.get_data(path), path))
+        if is_settled(stat.st_mtime_ns):
+            handler_code[path] = cached
     return cached[1]
+
+
+def is_settled(mtime_ns):
+    """Return True if a modification time is old enough that the next change is sure to give another one.
+
+    Some filesystems keep times in whole seconds, and there a second change made in the same second
+    leaves the time as it was. So what was read from a file or a directory is kept only once its time is
+    more than two seconds old, and until then it is read again for every request.
+    """
+    return time.time_ns() - mtime_ns > 2 * 10**9
 
 
 def get_processors(http_method, is_canonical):
@@ -497,9 +510,7 @@ def list_names(directory):
     The file users.ex.get.py, the file users.404.py and the directory users are all named for "users".
 
     A directory is read again only when its modification time changes, which adding, removing or
-    renaming something in it does. A time less than two seconds old is not relied on: some filesystems
-    keep times in whole seconds, and there a file added later in the same second leaves the time as it
-    was.
+    renaming something in it does, and for as long as that time is not settled: see is_settled().
     """
     version = os.stat(directory).st_mtime_ns
     cached = directory_names.get(directory)
@@ -507,7 +518,7 @@ def list_names(directory):
         names = {handler_suffix.sub("", entry) for entry in os.listdir(directory)}
         in_braces = (name for name in names if name.startswith("{") and name.endswith("}"))
         cached = (version, names, sorted(name for name in in_braces if name[1:-1].isidentifier()))
-        if time.time_ns() - version > 2 * 10**9:
+        if is_settled(version):
             directory_names[directory] = cached
     return cached[1:]
 
