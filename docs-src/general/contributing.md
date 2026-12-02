@@ -74,9 +74,12 @@ A workflow names each action it uses by a commit, with the version that the comm
 uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 ```
 
-A tag such as `v5` can be moved to other code by whoever controls the repository of the action, and two of
-the workflows hand an action a personal access token. A commit cannot be changed. The image that
-`autoupdate.yaml` runs is named by its digest for the same reason.
+A tag such as `v5` can be moved to other code by whoever controls the repository of the action. A commit
+cannot be changed. The image that `autoupdate.yaml` runs is named by its digest for the same reason, and it
+is given a personal access token.
+
+`automerge.yaml` uses that token too, and gives it to no action. It turns on auto-merge by calling `gh`
+itself, so that no code from outside this repository is handed the token there.
 
 To move to a newer release of an action, look up the commit of its tag, and change the commit and the
 comment together:
