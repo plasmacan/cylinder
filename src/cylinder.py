@@ -55,10 +55,13 @@ global_proxy = werkzeug_local("global_proxy")
 handler_code = {}
 # what follows the name in the filename of a page handler, a hook or an error handler
 handler_suffix = re.compile(r"\.(?:(?:ex|tree|eh|lh)\.[^.]+|\d+)\.py$")
-# every directory read so far, as {directory: (version, kinds, names, placeholders)}; see load_directory()
+# the filename of a page handler, as (name, kind, method): a method is put into it in lowercase letters
+page_file = re.compile(r"(.+)\.(ex|tree)\.([a-z]+)\.py")
+# every directory read so far, as {directory: (version, kinds, names, placeholders, pages)}; see
+# load_directory()
 directory_listings = {}
 # what load_directory() returns for a directory that has nothing in it
-nothing_listed = ({}, frozenset(), ())
+nothing_listed = ({}, frozenset(), (), {})
 # On windows, the bit that is set in the tag of every reparse point that stands for another path, as a
 # symbolic link and a junction do. Microsoft calls such a tag a name surrogate.
 name_surrogate_bit = 0x20000000
@@ -127,13 +130,11 @@ def get_app(
                 # leave out of. The slash at the start is not compared, because a server may pass the
                 # root of the site as an empty path.
                 is_canonical = url_path.removeprefix("/") == "/".join(segments)
-                early_hooks, page, late_hooks = get_processors(request.method, is_canonical)
+                early_hooks, page, late_hooks, methods = get_processors(request.method, is_canonical)
                 for early_hook in early_hooks:
                     response = process_module(early_hook, response, params, logger, shallow_request=True)
                 if not page:
-                    # No page serves this URL. A GET is told that nothing is there; for any other method
-                    # the answer is that nothing implements it there.
-                    app.abort(404 if request.method in ("GET", "HEAD") else 501)
+                    turn_down(app.abort, methods, is_canonical)
                 response = process_module(page, response, params, logger)
             except Exception as error:
                 response = handle_error(error, response, params, logger)
@@ -336,20 +337,16 @@ def get_processors(http_method, is_canonical):
     methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
     # A method is put into filenames, so it has to be letters only, and "default" already names the
     # files for every other method. No file can be written for a method that is neither: only the
-    # default hooks run for it, and with no page to answer it, app() says it is not implemented.
+    # default hooks run for it, and with no page to answer it, turn_down() says it is not implemented.
     if http_method == "DEFAULT" or not http_method.isalpha():
         methods = []
 
     # early hooks run from the site root down to the URL, and late hooks from the URL back up
     early_hooks = find_hooks([*(f"eh.{method}" for method in methods), "eh.default"])[::-1]
 
-    # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
-    # above a URL that goes below something that is not a directory, and no file is at such a URL.
-    url_file = None if get_remainder(0) else global_proxy.search_paths[0]
-
     # No page serves a URL in another spelling than its own, and no static file is at one. The hooks still
     # run for it, so that one that turns a visitor away answers before the URL is said not to exist.
-    if is_canonical and http_method in ("GET", "HEAD") and url_file and is_static_file(url_file):
+    if is_canonical and http_method in ("GET", "HEAD") and is_static_file():
         processor = DirectFileServe
         page_depth = 0
     else:
@@ -361,16 +358,50 @@ def get_processors(http_method, is_canonical):
 
     late_hooks = find_hooks([*(f"lh.{method}" for method in methods), "lh.default"])
 
-    return (early_hooks, processor, late_hooks)
+    return (early_hooks, processor, late_hooks, methods)
 
 
-def is_static_file(path):
-    """Return True if path is a file that may be served as-is."""
+def turn_down(abort, methods, is_canonical):
+    """Abort a request that no page serves, with the status that says why.
+
+    501 if no file can be named for its method, so that nothing implements it anywhere. 405 if the URL
+    has a page or a static file for other methods, which the Allow header then lists. 404 if it has none
+    for any method, or is in another spelling than the one it is served in.
+    """
+    if not methods:
+        abort(501)
+    allowed = allowed_methods() if is_canonical else None
+    if allowed:
+        abort(405, valid_methods=allowed)
+    abort(404)
+
+
+def allowed_methods():
+    """Return the methods that the URL has a page or a static file for, as an Allow header lists them.
+
+    They are the methods that find_page() could find a file for: those of the "ex" and "tree" files at
+    the path of the URL, and of the "tree" files above it. None of the files is a "default" one, which
+    would have served the request.
+    """
+    methods = {"get"} if is_static_file() else set()
+    for depth, path in enumerate(global_proxy.search_paths):
+        directory, name = os.path.split(path)
+        kinds = ("tree",) if get_remainder(depth) else ("ex", "tree")
+        methods |= {method for kind, method in read_directory(directory)[3].get(name, ()) if kind in kinds}
+    # a file for GET answers HEAD as well
+    return sorted(method.upper() for method in methods | ({"head"} if "get" in methods else set()))
+
+
+def is_static_file():
+    """Return True if the URL is the path of a file that may be served as-is."""
+    # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
+    # above a URL that goes below something that is not a directory, and no file is at such a URL.
+    path = global_proxy.search_paths[0]
     url_parts = path.relative_to(global_proxy.search_paths[-1]).parts
     is_hidden = any(part.startswith(".") for part in url_parts)
     # also covers .pyc and .pyz, and leftover copies of source such as .py~ and .py.bak
     is_python = ".py" in path.name.lower()
-    return not is_hidden and not is_python and is_exact_file(str(path))
+    return not get_remainder(0) and not is_hidden and not is_python and is_exact_file(str(path))
 
 
 def find_page(methods):
@@ -503,7 +534,7 @@ def find_placeholder(directory, segment):
     segment. It does not stand for a segment that something in the directory is named for, whatever that
     is: if a hook is all there is for /users/admin, the hook still has to run for that URL.
     """
-    _, names, placeholders = read_directory(directory)
+    names, placeholders = read_directory(directory)[1:3]
     if not placeholders or (segment in names and segment not in placeholders):
         return None
     if len(placeholders) > 1:
@@ -523,7 +554,7 @@ def read_directory(directory):
 
 
 def load_directory(directory):
-    """Return (kinds, names, placeholders) for what is in a directory: see list_directory().
+    """Return (kinds, names, placeholders, pages) for what is in a directory: see list_directory().
 
     A directory is read again only when its modification time changes, which adding, removing or
     renaming something in it does, and for as long as that time is not settled: see is_settled(). A
@@ -542,14 +573,15 @@ def load_directory(directory):
 
 
 def list_directory(directory):
-    """Return (kinds, names, placeholders), read from the disk.
+    """Return (kinds, names, placeholders, pages), read from the disk.
 
     kinds is {name: "file" or "dir"} for every file and directory that is not a link, so that nothing
     is found through a link. names is what the entries are named for: the file users.ex.get.py, the file
     users.404.py and the directory users are all named for "users". placeholders is the names among them
-    that are placeholders.
+    that are placeholders. pages is {name: {(kind, method)}} for the page handlers among the files, where
+    users.ex.get.py is ("ex", "get") for "users".
     """
-    kinds, names = {}, set()
+    kinds, names, pages = {}, set(), {}
     with os.scandir(directory) as entries:
         for entry in entries:
             names.add(handler_suffix.sub("", entry.name))
@@ -557,8 +589,11 @@ def list_directory(directory):
             is_file, is_dir = entry.is_file(follow_symlinks=False), entry.is_dir(follow_symlinks=False)
             if (is_file or is_dir) and not is_windows_link(entry):
                 kinds[entry.name] = "file" if is_file else "dir"
+                page = is_file and page_file.fullmatch(entry.name)
+                if page:
+                    pages.setdefault(page[1], set()).add((page[2], page[3]))
     in_braces = (name for name in names if name.startswith("{") and name.endswith("}"))
-    return kinds, names, sorted(name for name in in_braces if name[1:-1].isidentifier())
+    return kinds, names, sorted(name for name in in_braces if name[1:-1].isidentifier()), pages
 
 
 def is_windows_link(entry):

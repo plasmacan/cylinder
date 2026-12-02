@@ -234,7 +234,7 @@ a `..` in it, is still a `404`.
     [the rules Cylinder enforces](handlers.md#request-bodies-cannot-be-read-in-early-hooks).
 -   **Hooks run whether or not a page is found.** A request for a URL that
     [no page handler serves](routing.md#when-nothing-matches) passes through the early hooks before it is
-    answered with a `404` or `501`, and through the late hooks afterwards. So a hook that checks
+    answered with a `404` or `405`, and through the late hooks afterwards. So a hook that checks
     authentication turns an anonymous visitor away without revealing which URLs exist, and a header set in
     a hook is on that `404` too.
 -   **A hook always covers the paths beneath it.** A page handler takes on the paths beneath it only as a

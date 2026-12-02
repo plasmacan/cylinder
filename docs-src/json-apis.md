@@ -13,11 +13,9 @@ my_webapps
         |-- API.405.py
         |-- API.lh.default.py
         |-- /API
-            |-- users.ex.default.py
             |-- users.ex.get.py
             |-- users.ex.post.py
             |-- /users
-                |-- {user_id}.ex.default.py
                 |-- {user_id}.ex.get.py
 ```
 
@@ -94,29 +92,21 @@ def main(request, response, abort, users):
 which the handler turns into a `400`.
 
 This handler serves `POST /API/users` and nothing beneath it. A `POST` to `/API/users/1` is not its
-business, and goes to a file in the next section.
+business, and the next section says what answers it.
 
 ## Refusing other methods
 
-A `.default` file catches every method that has no file of its own at its path. The list of users and a
-single user allow different methods, so each has one.
+There is nothing to write for this. A request with a method that its URL has no file for gets a `405`, and
+the `Allow` header of that response lists the methods the URL does have a file for:
 
-`users.ex.default.py`:
+| Request               | Response                        |
+| --------------------- | ------------------------------- |
+| `POST /API/users/1`   | `405`, `Allow: GET, HEAD`       |
+| `DELETE /API/users/1` | `405`, `Allow: GET, HEAD`       |
+| `PUT /API/users`      | `405`, `Allow: GET, HEAD, POST` |
 
-```python
-def main(abort):
-    abort(405, valid_methods=["GET", "HEAD", "POST"])
-```
-
-`{user_id}.ex.default.py`:
-
-```python
-def main(abort):
-    abort(405, valid_methods=["GET", "HEAD"])
-```
-
-Werkzeug's `405` exception takes the list of allowed methods and puts it in the `Allow` header of the error
-response.
+The list is read from the filenames, so it cannot fall out of step with them: adding `users.ex.put.py` adds
+`PUT` to the header. See [When nothing matches](routing.md#when-nothing-matches).
 
 ## Errors as JSON
 
@@ -244,8 +234,8 @@ The fourth request returns a `404` with a JSON body, and the fifth a `405` with 
 -   Each handler does one thing and is short enough to read at a glance.
 -   Cross-cutting behavior is in the tree, where you can see what it covers: one hook for the content type,
     one error handler per status.
--   The shape of every URL is in the tree too. No handler takes a path apart, and a URL that has no file is
-    a `404` without any code.
+-   The shape of every URL is in the tree too. No handler takes a path apart. A URL that has no file is a
+    `404` and a method that has no file is a `405`, both without any code.
 -   Adding `/API/orders` means adding `orders.ex.get.py`. The content type and error format already apply
     to it.
 -   Protecting the API takes one more file, an

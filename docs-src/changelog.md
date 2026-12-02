@@ -7,6 +7,19 @@ upgrade.
 
 ### Changed since 0.5.0
 
+-   **A request that no page handler serves gets a `404` or a `405`, and no longer a `501`.** A request
+    with any method but `GET` and `HEAD` that no page handler served got `501 Not Implemented`, whether or
+    not anything was at the URL. A `501` is a server error, so a `POST` to a URL that never existed counted
+    against the server in its monitoring, and the response told a client nothing about what the URL does
+    accept. The response now says what is at the URL. If it has no page handler and no static file for any
+    method, that is a `404 Not Found`, whatever the method. If it has one for other methods, it is a
+    `405 Method Not Allowed`, and the `Allow` header lists the methods that have a file. `GET` is no
+    exception: a `GET` to a URL that has only a `.post` file used to get a `404`, and now gets a `405`. A
+    method that no file can be named for still gets a `501`. **If a site has an error handler file for
+    `501`, name it for `405`, and check that its `404` handler suits a request with any method. If a test,
+    a client, or a monitor expects one of the old statuses, change what it expects. A `.default` page
+    handler that only calls `abort(405)` can be removed.** See
+    [When nothing matches](routing.md#when-nothing-matches).
 -   **Every file is found in the listing of its directory.** 0.5.0 began to keep the names in each
     directory on the way to a URL, and used them to tell a name from the value of a placeholder. Handlers,
     hooks, error handlers, and static files were still looked for on disk on every request, one possible
@@ -34,6 +47,8 @@ upgrade.
 -   Routing says that [links are passed over](routing.md#what-is-never-served): nothing is served or run
     through a symbolic link or a Windows junction. That was already so, and nothing said it. Security adds
     what follows for [a hook that is a link](security.md#a-hook-covers-the-methods-in-its-name).
+-   [Building a JSON API](json-apis.md#refusing-other-methods) no longer writes a `.default` file for each
+    resource to refuse other methods, because the `405` now needs no code.
 
 ## 0.5.0
 

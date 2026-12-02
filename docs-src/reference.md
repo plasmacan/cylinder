@@ -49,7 +49,7 @@ the files beside it whose names start with `webapp1.`
 | A URL is served in one spelling: no stray slash, `.`, `..`, or backslash      | [One spelling][spelling]     |
 | Every hook from the site root to the URL runs, one of each kind per path      | [Hooks][one]                 |
 | The most specific error handler for the status code runs                      | [Errors][scoped]             |
-| No page handler gives `404` for `GET` and `HEAD`, and `501` otherwise         | [Routing][nomatch]           |
+| No page at a URL gives `404`; none for the method, `405` with `Allow`         | [Routing][nomatch]           |
 
 [fmt]: operations.md#where-logs-go
 [match]: routing.md#how-requests-are-matched
@@ -68,7 +68,7 @@ the files beside it whose names start with `webapp1.`
 1.  `app_map()` chooses the webapp and supplies extra parameters.
 2.  The early hooks run, from the site root down to the URL.
 3.  The page handler runs, or the static file is prepared. If no page handler serves the request, a `404`
-    or `501` is raised here.
+    or `405` is raised here.
 4.  If anything raised an HTTP error, the matching error handler runs.
 5.  The late hooks run, from the URL back up to the site root.
 6.  The response is sent.
@@ -155,8 +155,8 @@ Set these on the `cylinder` module before calling `get_app()`.
 | ------ | --------------------------------------------------------------------------- |
 | `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
 | `500`  | Two placeholders in one directory, or one with the name of a parameter      |
-| `404`  | No page handler serves a `GET` or `HEAD` request                            |
-| `501`  | No page handler serves a request with any other method                      |
+| `404`  | The URL has no page handler and no static file, for any method              |
+| `405`  | The URL has one, but not for the method of the request                      |
 | `501`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |
 | others | Whatever a handler passes to `abort()`                                      |
 

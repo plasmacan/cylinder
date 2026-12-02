@@ -138,8 +138,9 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     that directory. A name always wins over a placeholder, and a directory can hold only one placeholder.
 -   If no file exists for a URL, the nearest `.tree.` handler above it runs and receives the rest of the
     path in `remainder`. An `.ex.` handler is passed over.
--   If no page handler serves the request, the response is `404` for `GET` and `HEAD`, and `501` for any
-    other method. The early hook still runs first.
+-   If no page handler serves the request, the response is `404` when the URL has no page for any method,
+    and `405` with an `Allow` header when it has one for other methods. Do not write a `.default` file to
+    send a `405`. The early hook still runs first.
 -   `HEAD` runs the `.get` files and the body is dropped, so do not add `.head` files by default.
 -   Every early hook from the site root down to the URL runs, then the page, then every late hook from the
     URL back up. An `abort()` in an early hook skips the rest of the early hooks and the page.
@@ -197,9 +198,9 @@ the directory that contains the webapps directory.
 
 | Symptom                                         | Likely cause                                                |
 | ----------------------------------------------- | ----------------------------------------------------------- |
-| `404` or `501` for every request                | Wrong working directory, wrong `site_dir`, or wrong case    |
+| `404` for every request                         | Wrong working directory, wrong `site_dir`, or wrong case    |
 | `404` for a URL that ends in a slash            | A page is served without one: request `/about`              |
-| `501` for one method                            | No file for that method and no `.default` above it          |
+| `405` for one method                            | No file for that method; `Allow` lists the ones with a file |
 | `404` for a dynamic path such as `/users/123`   | No `users/{user_id}.ex.get.py`, or a file is named `123`    |
 | `404` beneath a handler after an upgrade        | It asks for `remainder` but is not named `.tree.`           |
 | Unknown URLs return `200`                       | A `.tree.` handler above them does not check `remainder`    |

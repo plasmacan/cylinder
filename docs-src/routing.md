@@ -145,24 +145,25 @@ method.
 
 ### When nothing matches
 
-If no page handler serves the request, the response depends on the method:
+If no page handler serves the request, the response says what is at the URL:
 
-| Method           | Response              |
-| ---------------- | --------------------- |
-| `GET` and `HEAD` | `404 Not Found`       |
-| any other method | `501 Not Implemented` |
+| The URL                                        | Response                                         |
+| ---------------------------------------------- | ------------------------------------------------ |
+| has no page and no static file, for any method | `404 Not Found`                                  |
+| has one, but not for the method of the request | `405 Method Not Allowed`, with an `Allow` header |
 
-A `GET` asks what is at a URL, and the answer is that nothing is. For any other method, Cylinder cannot
-tell a URL that does not exist from one that does not accept that method, so it answers that nothing
-implements the method there.
+The `Allow` header lists the methods that have a file: those of the page handlers at the URL and of the
+`.tree.` handlers above it, with `HEAD` wherever `GET` is, and `GET` and `HEAD` for a static file. With
+`users.ex.get.py` and `users.ex.post.py`, a `DELETE /users` gets `Allow: GET, HEAD, POST`. A `GET` is
+answered the same way: where a URL has only a `.post` file, it gets a `405`.
 
-A method that no file can be named for is answered the same way. That is a method that is not alphabetic,
-such as `M-SEARCH`, or the reserved `DEFAULT`. No page handler serves it, not even a `.default` one, so the
-response is a `501`. The `.default` hooks run for it as they do for any request.
+A method that no file can be named for gets `501 Not Implemented` at every URL. That is a method that is
+not alphabetic, such as `M-SEARCH`, or the reserved `DEFAULT`. No page handler serves it, not even a
+`.default` one. The `.default` hooks run for it as they do for any request.
 
-A site therefore needs no code to turn down a URL that nobody wrote a page for. The response is built like
-any other error: the [early hooks](hooks.md) run first, then the
-[error handler file](errors.md#error-handler-files) for `404` or `501`, then the late hooks.
+A site therefore needs no code to turn down a URL that nobody wrote a page for, or a method that a URL has
+no file for. The response is built like any other error: the [early hooks](hooks.md) run first, then the
+[error handler file](errors.md#error-handler-files) for the status, then the late hooks.
 
 ### One spelling for each URL
 

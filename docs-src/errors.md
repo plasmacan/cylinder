@@ -235,7 +235,7 @@ For a request that ends in an error, Cylinder runs:
 4.  the late hooks, from the URL back up
 
 When no page handler serves the request, there is nothing to run at step 2, and the error is the `404` or
-`501` that Cylinder raises in its place. The early hooks have already run by then. When an early hook is
+`405` that Cylinder raises in its place. The early hooks have already run by then. When an early hook is
 what raises the error, the early hooks below it are skipped along with the page handler.
 
 Given this layout:

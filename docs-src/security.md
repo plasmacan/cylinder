@@ -79,7 +79,7 @@ Headers and cookies set before a request is aborted are
 [kept on the error response](errors.md#what-survives-an-abort), so a security header set in a hook is sent
 with error pages and redirects as well as with successful pages.
 
-That includes the `404` or `501` for a request that no page handler serves: the early hooks run before
+That includes the `404` or `405` for a request that no page handler serves: the early hooks run before
 Cylinder turns the request down.
 
 Prefer a late hook at the root, named `.default`, for headers that must not be missing or changed. It runs

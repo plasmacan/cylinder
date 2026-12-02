@@ -258,11 +258,12 @@ def test_case_bypass(foo_site_client):
     assert response.status_code == 404
 
 
-def test_not_implemented(foo_site_client):
+def test_method_not_allowed(foo_site_client):
     response = foo_site_client.patch("/")
     assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 501
-    assert b"Not Implemented" in response.data
+    assert response.status_code == 405
+    assert response.headers["Allow"] == "GET, HEAD, OPTIONS, PUT"
+    assert b"Method Not Allowed" in response.data
 
 
 def test_return_other_response(foo_site_client):
@@ -282,7 +283,7 @@ def test_error_returns_other_response(foo_site_client):
 
 def test_no_method_bypass(foo_site_client):
     response = foo_site_client.open("/", method="early")
-    assert response.status_code == 501
+    assert response.status_code == 405
     # the early hook ran as a hook, before the request was turned down, and not as the page
     assert response.headers["Early_hook"] == "good"
 
@@ -537,13 +538,13 @@ def test_remainder_in_error_handler_matches_the_page_handler(remainder_site_clie
 
 def test_remainder_is_whole_path_when_no_page_handler_matches(remainder_site_client):
     response = remainder_site_client.post("/users/123")
-    assert response.status_code == 501
+    assert (response.status_code, response.headers["Allow"]) == (405, "DELETE, GET, HEAD")
     assert response.get_json(force=True) == {"error_handler_saw": ["users", "123"]}
 
 
 def test_remainder_ignores_current_dir_segments(remainder_site_client):
     response = remainder_site_client.post("/./users/./123")
-    assert response.status_code == 501
+    assert response.status_code == 404
     assert response.get_json(force=True) == {"error_handler_saw": ["users", "123"]}
 
 
@@ -1180,7 +1181,7 @@ def test_tree_handler_serves_its_own_path_and_every_path_below(tmp_path, caplog)
     assert client.get("/").text == "saw "
     assert client.get("/a/b").text == "saw a/b"
     assert client.head("/a/b").status_code == 200
-    assert client.post("/a/b").status_code == 501
+    assert _status_and_allow(client.post("/a/b")) == (405, "GET, HEAD")
 
 
 def test_tree_handler_does_not_have_to_ask_for_remainder(tmp_path, caplog):
@@ -1223,16 +1224,15 @@ def test_path_below_a_handler_is_not_found_for_head_as_it_is_for_get(tmp_path, c
     assert client.head("/missing").status_code == 404
 
 
-def test_path_below_a_handler_is_not_implemented_for_other_methods(tmp_path, caplog):
+def test_path_below_a_handler_is_not_found_for_any_method(tmp_path, caplog):
     (tmp_path / "site.ex.post.py").write_text('def main():\n    return "posted"\n')
     (tmp_path / "site.ex.default.py").write_text('def main():\n    return "anything"\n')
     client = _tmp_site_client(tmp_path, caplog)
 
     assert client.post("/").text == "posted"
-    assert client.post("/missing").status_code == 501
+    assert client.post("/missing").status_code == 404
     assert client.put("/").text == "anything"
-    assert client.put("/missing").status_code == 501
-    # the status follows the method of the request, not the name of the file that turned it down
+    assert client.put("/missing").status_code == 404
     assert client.get("/").text == "anything"
     assert client.get("/missing").status_code == 404
 
@@ -1276,7 +1276,7 @@ def test_url_that_no_page_serves_is_answered_by_the_error_handler_and_the_late_h
     (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
     (tmp_path / "site.ex.post.py").write_text(HOME_PAGE)
     (tmp_path / "site.404.py").write_text('def main(remainder):\n    return "nothing at " + "/".join(remainder)\n')
-    (tmp_path / "site.501.py").write_text('def main(remainder):\n    return "no way to " + "/".join(remainder)\n')
+    (tmp_path / "site.405.py").write_text('def main(request):\n    return "no way to " + request.method\n')
     (tmp_path / "site.lh.default.py").write_text(
         'def main(response):\n    response.headers["X-Late"] = "ran"\n    return response\n'
     )
@@ -1287,9 +1287,98 @@ def test_url_that_no_page_serves_is_answered_by_the_error_handler_and_the_late_h
     assert (response.status_code, response.text) == (404, "nothing at a/b")
     assert response.headers["X-Late"] == "ran"
 
+    # nothing is at /a/b for any method, and the page at / has no file for PUT
     response = client.post("/a/b")
-    assert (response.status_code, response.text) == (501, "no way to a/b")
+    assert (response.status_code, response.text) == (404, "nothing at a/b")
+    response = client.put("/")
+    assert (response.status_code, response.text) == (405, "no way to PUT")
     assert response.headers["X-Late"] == "ran"
+
+
+def _status_and_allow(response):
+    return response.status_code, response.headers.get("Allow")
+
+
+def test_method_that_a_url_has_no_page_for_gets_405_and_the_methods_that_have_one(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/users.ex.get.py": HOME_PAGE, "site/users.ex.post.py": HOME_PAGE})
+
+    # a file for GET answers HEAD as well
+    assert _status_and_allow(client.delete("/users")) == (405, "GET, HEAD, POST")
+
+
+def test_get_gets_405_where_only_other_methods_have_a_page(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/orders.ex.post.py": HOME_PAGE})
+
+    assert _status_and_allow(client.get("/orders")) == (405, "POST")
+    assert _status_and_allow(client.head("/orders")) == (405, "POST")
+
+
+def test_url_that_has_no_page_for_any_method_gets_404_whatever_the_method(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/users.ex.get.py": HOME_PAGE, "site/empty/README.txt": ""})
+
+    # nothing is named missing, users.ex.get.py serves its own path only, and empty is a directory
+    for url in ("/missing", "/users/123", "/empty"):
+        for method in ("GET", "HEAD", "POST", "DELETE", "PURGE"):
+            assert _status_and_allow(client.open(url, method=method)) == (404, None), (url, method)
+
+
+def test_static_file_allows_get_and_head(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/logo.txt": "logo", "site/.env": "KEY=1", "site/notes.py.bak": ""})
+
+    assert _status_and_allow(client.post("/logo.txt")) == (405, "GET, HEAD")
+    # a file that is never served is not at its URL, for any method
+    assert _status_and_allow(client.post("/.env")) == (404, None)
+    assert _status_and_allow(client.post("/notes.py.bak")) == (404, None)
+
+
+def test_allow_lists_what_the_tree_handlers_above_a_url_answer_too(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/api.tree.options.py": HOME_PAGE,
+        "site/api/files.tree.get.py": PAGE_THAT_SHOWS_REMAINDER,
+        "site/api/files.ex.post.py": HOME_PAGE,
+        "site/api/files/{name}.ex.put.py": HOME_PAGE,
+    })
+
+    assert _status_and_allow(client.delete("/api/files")) == (405, "GET, HEAD, OPTIONS, POST")
+    # files.ex.post.py serves its own path only, and so does the page of the placeholder
+    assert _status_and_allow(client.delete("/api/files/report")) == (405, "GET, HEAD, OPTIONS, PUT")
+    assert _status_and_allow(client.delete("/api/files/report/pages")) == (405, "GET, HEAD, OPTIONS")
+
+
+def test_allow_lists_only_the_files_that_a_request_can_reach(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/cache.ex.purge.py": HOME_PAGE,
+        # a method is put into filenames in lowercase letters, and hooks and error handlers are not pages
+        "site/report.ex.Get.py": HOME_PAGE,
+        "site/report.ex.f12.py": HOME_PAGE,
+        "site/report.eh.default.py": _hook("early"),
+        "site/report.404.py": 'def main():\n    return "nothing here"\n',
+    })
+
+    assert _status_and_allow(client.get("/cache")) == (405, "PURGE")
+    response = client.post("/report")
+    assert (_status_and_allow(response), response.text) == ((404, None), "nothing here")
+
+
+def test_early_hook_answers_before_a_405_says_which_methods_a_url_has(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/admin.eh.default.py": 'def main(request, abort):\n    abort(401)\n',
+        "site/admin/reports.ex.get.py": HOME_PAGE,
+    })
+
+    assert _status_and_allow(client.delete("/admin/reports")) == (401, None)
+
+
+def test_405_is_answered_by_its_error_handler_and_keeps_the_allow_header(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.ex.get.py": HOME_PAGE,
+        "site.405.py": 'def main(request, e):\n    return f"no {request.method}, only {e.valid_methods}"\n',
+    })
+
+    response = client.put("/")
+
+    assert _status_and_allow(response) == (405, "GET, HEAD")
+    assert response.text == "no PUT, only ['GET', 'HEAD']"
 
 
 def _hook(name, body="return response"):
@@ -1608,7 +1697,7 @@ def test_site_dir_that_is_not_a_directory_finds_nothing(tmp_path, caplog):
     for site_dir in (tmp_path / "missing", tmp_path / "a_file"):
         client = _client_for_site(caplog, site_dir, "site")
         assert client.get("/").status_code == 404, site_dir
-        assert client.post("/anything").status_code == 501, site_dir
+        assert client.post("/anything").status_code == 404, site_dir
 
 
 SITE_WITH_ONE_SPELLING_PER_URL = {
@@ -1656,7 +1745,7 @@ def test_url_in_any_other_spelling_is_not_found(tmp_path, caplog, path):
     response = client.get("/", environ_overrides={"PATH_INFO": path})
 
     assert response.status_code == 404
-    assert client.post("/", environ_overrides={"PATH_INFO": path}).status_code == 501
+    assert client.post("/", environ_overrides={"PATH_INFO": path}).status_code == 404
 
 
 def test_hooks_and_error_handlers_still_answer_for_a_url_in_another_spelling(tmp_path, caplog):
@@ -1858,13 +1947,11 @@ JSON_API_FROM_THE_GUIDE = {
         '    response.headers["Location"] = f"/API/users/{user_id}"\n'
         "    return json.dumps(users[user_id])\n"
     ),
-    "site/API/users.ex.default.py": 'def main(abort):\n    abort(405, valid_methods=["GET", "HEAD", "POST"])\n',
     "site/API/users/{user_id}.ex.get.py": (
         "import json\n\ndef main(user_id, abort, users):\n"
         "    if user_id not in users:\n        abort(404)\n\n"
         "    return json.dumps(users[user_id])\n"
     ),
-    "site/API/users/{user_id}.ex.default.py": 'def main(abort):\n    abort(405, valid_methods=["GET", "HEAD"])\n',
 }
 NESTED_RESOURCES_FROM_THE_GUIDE = {
     "site/API/users/{user_id}.eh.default.py": (
@@ -1894,8 +1981,10 @@ def test_json_api_from_the_guide_answers_as_the_guide_says(tmp_path, caplog):
     assert client.get("/API/users/1/extra").status_code == 404
 
     assert client.post("/API/users", data="{").status_code == 400
-    assert client.delete("/API/users/1").headers["Allow"] == "GET, HEAD"
-    assert client.put("/API/users").headers["Allow"] == "GET, HEAD, POST"
+    # no file refuses these: the methods are the ones that the files at each URL are named for
+    assert _status_and_allow(client.post("/API/users/1")) == (405, "GET, HEAD")
+    assert _status_and_allow(client.delete("/API/users/1")) == (405, "GET, HEAD")
+    assert _status_and_allow(client.put("/API/users")) == (405, "GET, HEAD, POST")
 
 
 def test_nested_resources_from_the_guide(tmp_path, caplog):
