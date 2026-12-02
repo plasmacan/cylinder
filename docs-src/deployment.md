@@ -258,12 +258,13 @@ asgi_app = Starlette(
 ## Static files in production
 
 Cylinder serves static files in chunks without reading them into memory. It
-[answers conditional and range requests](routing.md#caching-and-partial-downloads), so browsers revalidate
-cheaply and downloads can resume.
+[answers conditional and range requests](static-files.md#caching-and-partial-downloads), so browsers
+revalidate cheaply and downloads can resume.
 
 By default a browser checks with the server before reusing a cached file. For assets whose URL changes
-whenever their content does, set a long `Cache-Control` in a late hook, as that section shows. For a very
-busy site, serve static files from your proxy or a CDN.
+whenever their content does, set a long `Cache-Control` in the handler that serves them, as
+[Changing what is sent](static-files.md#changing-what-is-sent) shows. For a very busy site, serve static
+files from your proxy or a CDN.
 
 One limit to know: a range that starts deep inside a very large file is served by reading and discarding
 the bytes before it, not by seeking. That is fine for ordinary assets and slow for seeking around a

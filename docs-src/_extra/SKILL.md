@@ -27,7 +27,9 @@ my_project
         |-- webapp1.404.py            every 404 on the site
         |-- webapp1.lh.default.py     late hook for the whole site
         |-- /webapp1
-            |-- logo.png              static file at /logo.png
+            |-- assets.tree.get.py    serves the files under /assets (one line; see rule 8)
+            |-- /assets
+                |-- logo.png          GET /assets/logo.png
             |-- admin.eh.default.py   early hook for /admin and below
             |-- /foo
                 |-- bar.ex.get.py     GET /foo/bar
@@ -64,7 +66,7 @@ A handler file is named `<name>.<kind>.<method>.py`.
     beneath it), `eh` (early hook), or `lh` (late hook).
 -   `<method>` is the HTTP method in lowercase, or `default` for any method without its own file.
 -   `<name>.<status>.py`, such as `webapp1.404.py`, is an error handler for that status code.
--   Any other file in the webapp directory is content: a static file, served as it is at its own path.
+-   Any other file is sent only where a page handler serves files (rule 8). Otherwise its URL is a `404`.
 
 There are no `index` files. `/foo` is handled by `foo.ex.get.py`, and pages beneath it live in a `foo`
 directory next to that file.
@@ -123,10 +125,13 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     headers and cookies set earlier. Set success-only headers such as `Cache-Control: public` after the
     last point where the handler might abort. A late hook runs on errors and redirects too, so check
     `response.status_code` there; for static files accept `200`, `206`, and `304`.
-8.  **Treat the webapp directory as code plus public content.** It works like the directory of a PHP site:
-    Python files run and are never served, and every other file is served as it is, except paths with a
-    segment starting with `.`. Put images, stylesheets, and scripts for the browser in it, beside the pages
-    that use them. Templates, databases, and configuration go beside the directory, not in it.
+8.  **A file is public only where a handler serves it.** To serve the files in a directory, write
+    `<dir>.tree.get.py` beside it with the one line `from cylinder import static_file as main`. To serve
+    one file, write `<filename>.ex.get.py` beside it with the same line. Give files for the browser a
+    directory of their own, such as `assets`, and do not serve the whole site unless asked. Python files,
+    hidden paths, and links are never sent. Templates, databases, and configuration go beside the webapp
+    directory, not in it. To set headers on files, call `static_file(request, response, abort)` from a
+    `main()` of your own and change the response it returns.
 9.  **Match the case and the spelling of the URL.** Matching is case-sensitive on every operating system,
     and a page is served at one URL only. Link to `/about`, never `/about/`: a slash at the end, a slash
     too many, a `.` or `..` segment, or a backslash makes a URL one that no page serves.
@@ -211,6 +216,7 @@ the directory that contains the webapps directory.
 | An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
 | A hook does not run for one method              | Its name is for another method; name it `.default`          |
 | A file that exists is passed over               | It is a symbolic link, or below one; links are not followed |
+| `404` for an image, stylesheet, or script       | No handler serves files there; see rule 8                   |
 | A module-level cache is always empty            | It is in a handler file, which runs on every request        |
 | An edit has no effect                           | The file is an imported module; restart the process         |
 
@@ -219,8 +225,10 @@ the directory that contains the webapps directory.
 Each reference is one page of the documentation as raw Markdown. Fetch only the one the task needs.
 
 -   A first app, built step by step: <https://plasmacan.github.io/cylinder/_sources/quickstart.md.txt>
--   Matching rules, placeholders, `.tree.` handlers, static files:
+-   Matching rules, placeholders, `.tree.` handlers:
     <https://plasmacan.github.io/cylinder/_sources/routing.md.txt>
+-   Serving files, caching, compressed files, what is never sent:
+    <https://plasmacan.github.io/cylinder/_sources/static-files.md.txt>
 -   Parameters, return values, the enforced rules:
     <https://plasmacan.github.io/cylinder/_sources/handlers.md.txt>
 -   Early and late hooks, an authentication example:
@@ -240,4 +248,4 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
 -   A pre-deployment checklist: <https://plasmacan.github.io/cylinder/_sources/security.md.txt>
 -   What changed between versions: <https://plasmacan.github.io/cylinder/_sources/changelog.md.txt>
 
-Links inside those pages such as `routing.md#static-files` refer to the other pages in this list.
+Links inside those pages such as `routing.md#placeholders` refer to the other pages in this list.

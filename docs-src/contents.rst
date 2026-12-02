@@ -12,6 +12,7 @@ Table Of Contents
     :caption: Guide
 
     routing
+    static-files
     handlers
     hooks
     errors

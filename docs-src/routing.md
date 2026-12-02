@@ -83,9 +83,9 @@ The method is part of the filename, so one URL can have a separate file for each
 ### HEAD requests
 
 You do not need to write anything to support `HEAD`. A `HEAD` request is answered by the same files as a
-`GET` to that URL: the `.get` page handler or the static file, along with the `.get` hooks. Werkzeug then
-sends the status and headers and drops the body, so the response carries the same `Content-Length` and
-other headers the `GET` would have.
+`GET` to that URL: the `.get` page handler, along with the `.get` hooks. Werkzeug then sends the status and
+headers and drops the body, so the response carries the same `Content-Length` and other headers the `GET`
+would have.
 
 If you want `HEAD` to behave differently, for example to skip expensive work that only matters for the
 body, add a `.head` file. `bar.ex.head.py` takes over `HEAD /foo/bar` from `bar.ex.get.py`.
@@ -100,7 +100,7 @@ Cylinder chooses the most specific file on disk:
 1.  A deeper path wins over a shallower one.
 2.  At the same path, an exact method match wins over `.default`.
 3.  For a `HEAD` request at the same path, `.head` wins over `.get`, which wins over `.default`.
-4.  A static file is served only when the URL matches its path exactly, for `GET` and `HEAD` requests.
+4.  A file that is not Python is sent only where a page handler [serves files](static-files.md).
 5.  An `.ex.` page handler serves its own path only. A [`.tree.`](#handlers-for-a-whole-tree) page handler
     also serves the paths beneath it. At the same path and for the same method, `.ex.` wins over `.tree.`
 6.  A name wins over a [placeholder](#placeholders): a segment is taken as a value only when nothing in the
@@ -117,7 +117,6 @@ my_webapps
         |-- /foo
             |-- bar.ex.get.py
             |-- bar.ex.post.py
-            |-- bar.txt
 ```
 
 requests are matched like this:
@@ -130,7 +129,6 @@ requests are matched like this:
 | `HEAD /foo/bar`      | `bar.ex.get.py`, with the body dropped |
 | `PUT /foo/bar`       | `foo.tree.default.py`                  |
 | `GET /foo/bar/extra` | `foo.tree.default.py`                  |
-| `GET /foo/bar.txt`   | the static file `bar.txt`              |
 | `GET /anything-else` | no handler, so the response is `404`   |
 
 `PUT /foo/bar` has no file of its own, so Cylinder walks up the tree to the nearest `.tree.` file that
@@ -149,13 +147,13 @@ If no page handler serves the request, the response says what is at the URL:
 
 | The URL                                        | Response                                         |
 | ---------------------------------------------- | ------------------------------------------------ |
-| has no page and no static file, for any method | `404 Not Found`                                  |
+| has no page handler, for any method            | `404 Not Found`                                  |
 | has one, but not for the method of the request | `405 Method Not Allowed`, with an `Allow` header |
 
 The `Allow` header lists the methods that have a file: those of the page handlers at the URL and of the
-`.tree.` handlers above it, with `HEAD` wherever `GET` is, and `GET` and `HEAD` for a static file. With
-`users.ex.get.py` and `users.ex.post.py`, a `DELETE /users` gets `Allow: GET, HEAD, POST`. A `GET` is
-answered the same way: where a URL has only a `.post` file, it gets a `405`.
+`.tree.` handlers above it, with `HEAD` wherever `GET` is. With `users.ex.get.py` and `users.ex.post.py`, a
+`DELETE /users` gets `Allow: GET, HEAD, POST`. A `GET` is answered the same way: where a URL has only a
+`.post` file, it gets a `405`.
 
 A method that no file can be named for gets `501 Not Implemented` at every URL. That is a method that is
 not alphabetic, such as `M-SEARCH`, or the reserved `DEFAULT`. No page handler serves it, not even a
@@ -303,7 +301,7 @@ def main(response, remainder, abort):
 `files.tree.get.py` to another directory. A few more details:
 
 -   Any handler, hook, or error handler can ask for `remainder`. Asking has no effect on routing.
--   For an `.ex.` handler and for a static file it is `[]`.
+-   For an `.ex.` handler it is `[]`.
 -   Hooks and error handlers receive the same `remainder` as the page handler for the request, not one
     relative to their own file.
 -   If no page handler serves the request, `remainder` holds every segment of the path.
@@ -323,159 +321,16 @@ that do not exist.
 
 ## Static files
 
-A webapp's tree holds two kinds of file, and the name of a file says which it is:
-
--   **A Python file is code.** A handler runs when a request matches it. No Python file is ever sent to a
-    client.
--   **Any other file is content.** It is served as it is, at the URL that matches its path.
-
-This is the model PHP made familiar, where the `.php` files in a site's directory run and every other file
-is there to be downloaded. There is no static directory to configure and no URL prefix to remember. A
-stylesheet or an image goes where its URL says it is, which can be right beside the page that uses it:
-
-```text
-my_webapps
-    |-- webapp1.ex.get.py
-    |-- /webapp1
-        |-- logo.png
-        |-- /css
-            |-- site.css
-```
-
-`GET /logo.png` returns the image and `GET /css/site.css` returns the stylesheet. The `Content-Type` comes
-from the file extension, using Python's standard
-[`mimetypes`](https://docs.python.org/3/library/mimetypes.html) module. A `HEAD` request returns the same
-headers without reading the file.
-
-Static files pass through [hooks](hooks.md) like any other response, so a late hook can add caching or
-security headers to them.
-
-### Caching and partial downloads
-
-Cylinder sends an `ETag` and a `Last-Modified` header with every static file, and answers the requests that
-browsers and download tools build from them:
-
-| The client sends                       | Cylinder answers                                          |
-| -------------------------------------- | --------------------------------------------------------- |
-| `If-None-Match` or `If-Modified-Since` | `304 Not Modified` with no body, if the file is unchanged |
-| `Range: bytes=...`                     | `206 Partial Content` with just that part of the file     |
-| A range that starts past the end       | `416 Range Not Satisfiable`                               |
-
-So a browser that already has a file downloads it again only when it has changed, a video can be seeked,
-and an interrupted download can resume.
-
-Static files are sent with `Cache-Control: no-cache`. Despite the name, that allows caching: it tells the
-browser to check with the server before reusing its copy. The check costs one small `304` response, and it
-means an edited file is never shown stale.
-
-Cylinder tells whether a file has changed by its modification time and its size, as most web servers do. A
-file that is replaced by one with the same size and the same modification time looks unchanged, and
-browsers keep the copy they have. That can happen when a build gives every file a fixed time, as some
-container image builds do. If yours does, put a version or a hash of the content in the file's name, so
-that a changed file has a new URL.
-
-For files that never change at a given URL, such as assets with a version in their name, a late hook can
-tell browsers to stop checking:
+A file that is not Python is sent to a client only where a page handler sends it. Cylinder comes with that
+page handler, so serving the files in a directory takes a handler file of one line:
 
 ```python
-# assets.lh.get.py
-def main(response):
-    # a late hook also runs on errors and redirects, which must not be kept for a year
-    if response.status_code in (200, 206, 304):
-        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    return response
+# assets.tree.get.py
+from cylinder import static_file as main
 ```
 
-The check on the status matters. A late hook runs on every response under its directory, so without it the
-error for an asset that is not deployed yet, or a redirect to a login page, would be stored for a year too.
-
-### What a late hook sees for a static file
-
-Cylinder chooses the answer to a static file request when it serves the file, before the late hook runs.
-When a file is served, the hook sees one of four statuses:
-
-| Status | When                                              |
-| ------ | ------------------------------------------------- |
-| `200`  | The whole file is sent                            |
-| `206`  | Part of the file is sent, for a `Range` request   |
-| `304`  | The client's copy is current, and no body is sent |
-| `416`  | The `Range` asked for starts past the end         |
-
-A hook that should apply whenever the file is the answer needs to accept `200`, `206`, and `304`. One that
-checks for `200` alone stops applying once browsers have the file and start receiving `304`.
-
-Because the choice is already made, a late hook can change the headers of a `304`, but changing the `ETag`
-or `Last-Modified` there does not change which of the four was chosen.
-
-### Pre-compressed assets
-
-A file with a compression suffix is described as what is inside it, with the compression as its
-`Content-Encoding`:
-
-| File            | `Content-Type`      | `Content-Encoding` |
-| --------------- | ------------------- | ------------------ |
-| `script.js.br`  | `text/javascript`   | `br`               |
-| `site.css.gz`   | `text/css`          | `gzip`             |
-| `backup.tar.gz` | `application/x-tar` | `gzip`             |
-
-A browser decompresses such a response before using it. That lets you compress an asset once, ahead of
-time, and link to the compressed copy directly:
-
-```html
-<script src="/script.js.br"></script>
-```
-
-Every current browser accepts gzip, and accepts Brotli over HTTPS. Cylinder sends the file whether or not
-the client says it accepts the encoding, so link to a compressed copy only where you know it will be
-understood.
-
-### Compressed downloads
-
-The same rule applies to a compressed file that is meant to be downloaded, where it is not what you want. A
-browser that downloads `/backup.tar.gz` removes the gzip layer in transit and saves a plain tar archive
-under a name that still ends in `.tar.gz`.
-
-To serve compressed files as they are stored, keep them in their own directory and add a late hook beside
-it that describes them as plain gzip files:
-
-```text
-        |-- downloads.lh.get.py
-        |-- /downloads
-            |-- backup.tar.gz
-```
-
-`downloads.lh.get.py`:
-
-```python
-def main(request, response):
-    if request.path.endswith(".gz") and response.status_code in (200, 206, 304):
-        response.content_type = "application/gzip"
-        del response.headers["Content-Encoding"]
-    return response
-```
-
-The file is still served as a static file, so conditional requests and resumable downloads keep working.
-The hook is named `.get`, which also covers `HEAD`. It checks the status so that the error page for a
-download that does not exist is not described as a gzip file.
-
-### What is never served
-
-Three kinds of file in the tree are not content, and Cylinder never sends them:
-
--   **Python files.** Any file whose name contains `.py`, in any letter case. That covers `.py`, `.pyc`,
-    and `.pyz` files, as well as leftover copies of source such as `handler.py~`, `handler.py.bak`, and
-    `handler.py.orig`.
--   **Hidden files.** Any path with a segment that starts with a dot, such as `/.env` or `/.git/config`.
--   **Links.** A symbolic link, or a junction on Windows, and everything reached through one. A link is
-    passed over as code too: a handler or a hook that is a link does not run.
-
-A request for one of them is treated as if the file were not there, so it goes on to the normal handler
-matching.
-
-Every other file in the tree is content, and anyone can ask for it. A file that is neither code nor content
-for visitors, such as a template, a database, or a configuration file, goes beside the webapp directory and
-not inside it. [Composing an application](composition.md) shows the layouts, and [Security](security.md)
-lists what to check before deploying.
+[Static files](static-files.md) has the rest: serving a single file, caching, compressed files, and what is
+never sent.
 
 ## Several sites from one process
 

@@ -190,8 +190,9 @@ Six files, and the listing tells you what the site does. That stays true as the 
 
 ## Where to go next
 
--   [Routing](routing.md) explains exactly how a URL is matched to a file, including static files and URLs
-    with dynamic parts such as `/users/123`.
+-   [Routing](routing.md) explains exactly how a URL is matched to a file, including URLs with dynamic
+    parts such as `/users/123`.
+-   [Static files](static-files.md) shows how to serve images, stylesheets, and scripts.
 -   [Handlers](handlers.md) covers the request and response objects and everything a handler can ask for.
 -   [Hooks](hooks.md) shows how to put authentication in one file.
 -   [Composing an application](composition.md) adds templates, a database, and sessions.

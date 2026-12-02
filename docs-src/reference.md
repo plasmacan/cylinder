@@ -7,18 +7,18 @@ Everything on one page, for looking things up. Each entry links to the page that
 A webapp named `webapp1` in the directory `my_webapps` consists of the directory `my_webapps/webapp1` and
 the files beside it whose names start with `webapp1.`
 
-| Filename pattern          | Example               | What it is                                                  |
-| ------------------------- | --------------------- | ----------------------------------------------------------- |
-| `<name>.ex.<method>.py`   | `bar.ex.get.py`       | [Page handler](routing.md) for one HTTP method              |
-| `<name>.ex.default.py`    | `bar.ex.default.py`   | Page handler for any method without a file of its own       |
-| `<name>.tree.<method>.py` | `files.tree.get.py`   | Page handler for its own path and [every path beneath][sub] |
-| `<name>.tree.default.py`  | `foo.tree.default.py` | The same, for any method without a file of its own          |
-| `<name>.eh.<method>.py`   | `foo.eh.get.py`       | [Early hook](hooks.md): runs before the page handler        |
-| `<name>.eh.default.py`    | `foo.eh.default.py`   | Early hook for any method without a hook of its own         |
-| `<name>.lh.<method>.py`   | `foo.lh.post.py`      | [Late hook](hooks.md): runs after the page handler          |
-| `<name>.lh.default.py`    | `foo.lh.default.py`   | Late hook for any method without a hook of its own          |
-| `<name>.<status>.py`      | `webapp1.404.py`      | [Error handler](errors.md#error-handler-files) for a status |
-| anything else             | `logo.png`            | [Static file](routing.md#static-files)                      |
+| Filename pattern          | Example               | What it is                                                     |
+| ------------------------- | --------------------- | -------------------------------------------------------------- |
+| `<name>.ex.<method>.py`   | `bar.ex.get.py`       | [Page handler](routing.md) for one HTTP method                 |
+| `<name>.ex.default.py`    | `bar.ex.default.py`   | Page handler for any method without a file of its own          |
+| `<name>.tree.<method>.py` | `files.tree.get.py`   | Page handler for its own path and [every path beneath][sub]    |
+| `<name>.tree.default.py`  | `foo.tree.default.py` | The same, for any method without a file of its own             |
+| `<name>.eh.<method>.py`   | `foo.eh.get.py`       | [Early hook](hooks.md): runs before the page handler           |
+| `<name>.eh.default.py`    | `foo.eh.default.py`   | Early hook for any method without a hook of its own            |
+| `<name>.lh.<method>.py`   | `foo.lh.post.py`      | [Late hook](hooks.md): runs after the page handler             |
+| `<name>.lh.default.py`    | `foo.lh.default.py`   | Late hook for any method without a hook of its own             |
+| `<name>.<status>.py`      | `webapp1.404.py`      | [Error handler](errors.md#error-handler-files) for a status    |
+| anything else             | `logo.png`            | A file, sent only [where a handler serves it](static-files.md) |
 
 [sub]: routing.md#handlers-for-a-whole-tree
 
@@ -42,8 +42,8 @@ the files beside it whose names start with `webapp1.`
 | An `.ex.` page handler serves its own path; a `.tree.` one, those beneath too | [Dynamic paths][dynamic]     |
 | At the same path and method, `.ex.` wins over `.tree.`                        | [Routing][match]             |
 | A name wins over a placeholder, and one placeholder is allowed per directory  | [Placeholders][placeholder]  |
-| A static file is served for `GET` and `HEAD` when the URL matches it exactly  | [Static files][static]       |
-| Hidden paths and filenames containing `.py` are never served                  | [What is never served][deny] |
+| A file that is not Python is sent only where a page handler serves files      | [Static files][static]       |
+| Hidden paths and filenames containing `.py` are never sent                    | [What is never served][deny] |
 | Nothing is found through a symbolic link or a Windows junction                | [What is never served][deny] |
 | Matching is case-sensitive on every operating system                          | [Routing](routing.md)        |
 | A URL is served in one spelling: no stray slash, `.`, `..`, or backslash      | [One spelling][spelling]     |
@@ -57,8 +57,8 @@ the files beside it whose names start with `webapp1.`
 [placeholder]: routing.md#placeholders
 [spelling]: routing.md#one-spelling-for-each-url
 [head]: routing.md#head-requests
-[static]: routing.md#static-files
-[deny]: routing.md#what-is-never-served
+[static]: static-files.md
+[deny]: static-files.md#what-is-never-served
 [one]: hooks.md#every-hook-on-the-path-runs
 [scoped]: errors.md#different-error-pages-for-different-sections
 [nomatch]: routing.md#when-nothing-matches
@@ -67,8 +67,7 @@ the files beside it whose names start with `webapp1.`
 
 1.  `app_map()` chooses the webapp and supplies extra parameters.
 2.  The early hooks run, from the site root down to the URL.
-3.  The page handler runs, or the static file is prepared. If no page handler serves the request, a `404`
-    or `405` is raised here.
+3.  The page handler runs. If no page handler serves the request, a `404` or `405` is raised here.
 4.  If anything raised an HTTP error, the matching error handler runs.
 5.  The late hooks run, from the URL back up to the site root.
 6.  The response is sent.
@@ -90,7 +89,7 @@ A handler, hook, or error handler is a function named `main()`. It receives the 
 | extras      | Any key of the dictionary returned as the third value from `app_map()`               |
 
 -   Parameters are matched by name, in any order. None is required.
--   No parameter affects routing. `remainder` is `[]` for an `.ex.` page handler and for a static file.
+-   No parameter affects routing. `remainder` is `[]` for an `.ex.` page handler.
 -   Asking for a name that is not available raises `TypeError`, unless the parameter has a default value.
 -   `app_map()` can ask for `request`, `response`, `logger`, and `abort`.
 
@@ -140,6 +139,13 @@ cylinder.get_app(
 | `app.logger`        | The app's logger                                                               |
 | `app.log_queue`     | The queue that log records pass through                                        |
 
+## The file server
+
+`cylinder.static_file(request, response, abort)` is a page handler that sends the file at the path of the
+URL, or aborts with a `404` where there is none to send. A handler file uses it as its `main()`, with the
+one line `from cylinder import static_file as main`, or calls it from a `main()` of its own. See
+[Static files](static-files.md).
+
 ## Module settings
 
 Set these on the `cylinder` module before calling `get_app()`.
@@ -155,7 +161,7 @@ Set these on the `cylinder` module before calling `get_app()`.
 | ------ | --------------------------------------------------------------------------- |
 | `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
 | `500`  | Two placeholders in one directory, or one with the name of a parameter      |
-| `404`  | The URL has no page handler and no static file, for any method              |
+| `404`  | The URL has no page handler for any method, or `static_file` has no file    |
 | `405`  | The URL has one, but not for the method of the request                      |
 | `501`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |
 | others | Whatever a handler passes to `abort()`                                      |

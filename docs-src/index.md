@@ -13,7 +13,9 @@ my_webapps
         |-- /foo
             |-- bar.ex.get.py          GET /foo/bar
             |-- bar.ex.post.py         POST /foo/bar
-        |-- logo.png                   GET /logo.png
+        |-- assets.tree.get.py         GET /assets/logo.png, and every file beside it
+        |-- /assets
+            |-- logo.png
 ```
 
 ```python
@@ -53,9 +55,8 @@ you may not want. Cylinder sits between them.
 ## It grows by adding files
 
 "Small" describes the framework, not what you can build with it. The model is the one PHP made familiar: a
-URL maps to a file, code files run, and every other file is served as it is. Very large applications have
-been built that way. Cylinder keeps the model and passes every dependency in explicitly, where PHP reached
-for globals.
+URL maps to the file that answers it. Very large applications have been built that way. Cylinder keeps the
+model and passes every dependency in explicitly, where PHP reached for globals.
 
 What makes a large codebase hard is needing to understand all of it to change any of it. Cylinder keeps
 each page a separate, small problem:
@@ -101,8 +102,9 @@ How a URL finds its file. Read [Routing](routing.md) after the Quickstart.
 
 (static-files)=
 
-**[Static files](routing.md#static-files).** Python files are code, and every other file in the tree is
-content, served as it is at its own path. An image or a stylesheet can sit beside the page that uses it.
+**[Static files](static-files.md).** A file is sent only where a handler sends it, and Cylinder comes with
+that handler: a one-line `assets.tree.get.py` serves every file under `/assets`. A file that lands anywhere
+else in the tree by mistake is not public.
 
 (dynamic-paths-dynamic-route-handling)=
 

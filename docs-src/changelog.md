@@ -7,12 +7,26 @@ upgrade.
 
 ### Changed since 0.5.0
 
+-   **A file is sent only where a handler sends it.** Every file in a webapp's tree that was not Python
+    used to be public at its own path, as in the directory of a PHP site. A file that landed in the tree by
+    mistake, such as a database, an export, or a template, was sent to anyone who asked for it. No file is
+    sent by itself any more. Cylinder's file server is now an ordinary page handler,
+    `cylinder.static_file`, and a file is sent only beneath a handler file that uses it. **After upgrading,
+    every static file gets a `404` until a handler serves it. For each directory of files for the browser,
+    add `<directory>.tree.get.py` beside it, with the one line `from cylinder import static_file as main`.
+    For a single file such as `robots.txt`, add `robots.txt.ex.get.py` beside it with the same line. To
+    serve every file in the site as before, put the line in `<webapp>.tree.get.py`, beside the webapp's
+    directory.** Three things follow from the file server being a page handler. A page handler closer to
+    the URL answers in its place, where a file used to win over every handler. A request with another
+    method gets a `405`, as it does at any other page. And a handler of your own can call `static_file` and
+    change the response it returns, which takes the place of a late hook that has to check the status.
+    `cylinder.DirectFileServe`, which was never documented, is gone. See [Static files](static-files.md).
 -   **A request that no page handler serves gets a `404` or a `405`, and no longer a `501`.** A request
     with any method but `GET` and `HEAD` that no page handler served got `501 Not Implemented`, whether or
     not anything was at the URL. A `501` is a server error, so a `POST` to a URL that never existed counted
     against the server in its monitoring, and the response told a client nothing about what the URL does
-    accept. The response now says what is at the URL. If it has no page handler and no static file for any
-    method, that is a `404 Not Found`, whatever the method. If it has one for other methods, it is a
+    accept. The response now says what is at the URL. If it has no page handler for any method, that is a
+    `404 Not Found`, whatever the method. If it has one for other methods, it is a
     `405 Method Not Allowed`, and the `Allow` header lists the methods that have a file. `GET` is no
     exception: a `GET` to a URL that has only a `.post` file used to get a `404`, and now gets a `405`. A
     method that no file can be named for still gets a `501`. **If a site has an error handler file for
@@ -44,11 +58,14 @@ upgrade.
 
 ### Documentation since 0.5.0
 
--   Routing says that [links are passed over](routing.md#what-is-never-served): nothing is served or run
-    through a symbolic link or a Windows junction. That was already so, and nothing said it. Security adds
-    what follows for [a hook that is a link](security.md#a-hook-covers-the-methods-in-its-name).
+-   Routing says that [links are passed over](static-files.md#what-is-never-served): nothing is served or
+    run through a symbolic link or a Windows junction. That was already so, and nothing said it. Security
+    adds what follows for [a hook that is a link](security.md#a-hook-covers-the-methods-in-its-name).
 -   [Building a JSON API](json-apis.md#refusing-other-methods) no longer writes a `.default` file for each
     resource to refuse other methods, because the `405` now needs no code.
+-   [Static files](static-files.md) has a page of its own. It holds the sections on caching, compressed
+    files, and what is never served, which were part of Routing, and Routing keeps a short section that
+    points to it. The recipes that set headers on files now call `static_file` from a handler.
 
 ## 0.5.0
 
@@ -199,9 +216,8 @@ upgrade.
     Windows.
 -   Deployment explains how to use every core by running
     [a process for each core](deployment.md#a-process-for-each-core) behind nginx.
--   Routing and Security describe a webapp directory as
-    [code and content in one tree](routing.md#static-files): Python files run, and every other file is
-    served as it is. What is served has not changed.
+-   Routing and Security describe a webapp directory as [code and content in one tree](static-files.md):
+    Python files run, and every other file is served as it is. What is served has not changed.
 
 ## 0.3.3
 
@@ -219,15 +235,15 @@ upgrade.
     `Cache-Control` set it on every response, so an error or a redirect under that directory was stored for
     a year too. The example for compressed downloads described the error page for a missing file as a gzip
     file. Both now check the status. If you copied either one, add the check. See
-    [Caching and partial downloads](routing.md#caching-and-partial-downloads).
+    [Caching and partial downloads](static-files.md#caching-and-partial-downloads).
 -   Routing explains
-    [what a late hook sees for a static file](routing.md#what-a-late-hook-sees-for-a-static-file): the four
-    statuses, and that the answer is chosen before the hook runs.
+    [what a late hook sees for a static file](static-files.md#what-a-late-hook-sees-for-a-static-file): the
+    four statuses, and that the answer is chosen before the hook runs.
 -   Conditional and range requests for static files are now listed under **Changed** in 0.3.0, not
     **Added**, because they changed which responses a late hook sees.
 -   Routing explains
-    [how Cylinder tells that a static file has changed](routing.md#caching-and-partial-downloads), and when
-    a changed file can look unchanged.
+    [how Cylinder tells that a static file has changed](static-files.md#caching-and-partial-downloads), and
+    when a changed file can look unchanged.
 -   The package summary shown on PyPI was missing a word.
 
 ## 0.3.2
@@ -274,7 +290,7 @@ upgrade.
     `Range` request gets a `206` with that part of the file. A late hook on static files therefore sees
     `304`, `206`, and `416` responses as well as `200`, so a hook that checks for `200` alone no longer
     applies to all of them. See
-    [What a late hook sees for a static file](routing.md#what-a-late-hook-sees-for-a-static-file).
+    [What a late hook sees for a static file](static-files.md#what-a-late-hook-sees-for-a-static-file).
 
 -   **Headers and cookies survive `abort()`.** When a request ends in `abort()`, a redirect, or an uncaught
     exception, the headers and cookies already set on the response are now kept on the error or redirect
@@ -332,7 +348,8 @@ upgrade.
 -   **`HEAD` routing.** At a path with both a `.get` and a `.default` file, `HEAD` now runs the `.get`
     file. It used to run `.default`. `.get` hooks now run for `HEAD` requests as well.
 -   **Static files.** Paths with a segment that starts with a dot, and files whose names contain `.py` in
-    any letter case, are no longer served. See [What is never served](routing.md#what-is-never-served).
+    any letter case, are no longer served. See
+    [What is never served](static-files.md#what-is-never-served).
 -   **`e` is always available.** It is `None` when no exception has been raised. It used to be available
     only after an exception.
 -   **The error for a wrong return value** has new wording and reports the type that was returned.

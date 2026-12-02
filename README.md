@@ -92,10 +92,17 @@ file that matches the request.
 | `my_webapps/webapp1/foo.eh.get.py`             | Early hook: runs before `GET` handlers under `/foo` |
 | `my_webapps/webapp1/foo.lh.get.py`             | Late hook: runs after `GET` handlers under `/foo`   |
 | `my_webapps/webapp1.404.py`                    | Builds the response for any `404` on the site       |
-| `my_webapps/webapp1/logo.png`                  | Served as a static file at `/logo.png`              |
+| `my_webapps/webapp1/assets.tree.get.py`        | Serves the files under `/assets`, in one line       |
 
-Python files are code, and every other file in the tree is content, served as it is at its own path. It is
-the model PHP made familiar, with no static directory to configure.
+A file is sent only where a handler sends it, and Cylinder comes with that handler. This is the whole of
+`assets.tree.get.py`:
+
+```python
+from cylinder import static_file as main
+```
+
+Nothing else in the tree is ever sent, so a database or a template that lands there by mistake is not
+public.
 
 Notice that there are no `index` files. A handler is named after the last part of the path it serves, so
 the tabs in your editor read `payments.ex.get.py` and `users.ex.post.py`, not six copies of `index.py`.
@@ -141,7 +148,7 @@ The [full documentation](https://plasmacan.github.io/cylinder/) covers each of t
 
 -   **[Routing](https://plasmacan.github.io/cylinder/routing/):**
     [method files](https://plasmacan.github.io/cylinder/routing/#http-method-routing),
-    [static files](https://plasmacan.github.io/cylinder/routing/#static-files), and
+    [static files](https://plasmacan.github.io/cylinder/static-files/), and
     [paths with dynamic parts](https://plasmacan.github.io/cylinder/routing/#dynamic-paths) such as
     `/users/123`
 -   **[Hooks](https://plasmacan.github.io/cylinder/hooks/):** shared logic that runs before or after every

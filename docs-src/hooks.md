@@ -50,7 +50,7 @@ A `GET` request to `/API/v2/users` runs:
 A hook is a `main()` function like any other handler. It can ask for the same
 [parameters](handlers.md#handler-parameters) and it returns the response.
 
-Hooks also run around [static files](routing.md#static-files), so a late hook can add headers to them.
+Hooks also run around [static files](static-files.md), so a late hook can add headers to them.
 
 ## What each kind is for
 
@@ -247,7 +247,7 @@ a `..` in it, is still a `404`.
     skipped. In a late hook, the `e` parameter is the exception, or `None` if the request succeeded. A
     header that only suits a successful response, such as a long `Cache-Control`, needs a check on
     `response.status_code` first. For static files, see
-    [what a late hook sees](routing.md#what-a-late-hook-sees-for-a-static-file).
+    [what a late hook sees](static-files.md#what-a-late-hook-sees-for-a-static-file).
 -   **A late hook that fails does not run twice.** If a late hook raises, the error takes the place of the
     response, and that hook is not run again. The late hooks above it still run, on the error.
 -   **Hooks share the response with the page handler.** Whatever an early hook sets on `response` is still

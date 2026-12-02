@@ -5,15 +5,20 @@ between requests. The security of an app built on it mostly comes down to a hand
 requests are routed. This page collects them into a checklist to go through before an app faces the
 internet.
 
-## A webapp directory holds code and public content
+## A file is public only where a handler serves it
 
-A webapp directory works like the directory of a PHP site. Python files are code: they run, and they are
-never sent to a client. Every other file is content, and is served to anyone who asks for it. Hidden files
-and directories, whose names start with a dot, are not served either. The exact rules are under
-[What is never served](routing.md#what-is-never-served).
+No file in a webapp directory is sent to a client unless a page handler sends it. Python files are code:
+they run, and they are never sent. Any other file is sent only beneath a handler file that uses Cylinder's
+own [`static_file`](static-files.md), and a file anywhere else in the tree gets a `404`.
 
-So there is one thing to check before deploying: everything in the directory that is not Python is
-something you mean to publish. These go beside the webapp directory, not inside it:
+So there is one thing to check before deploying: each handler that serves files, and what is beneath it.
+
+-   Give the files for the browser a directory of their own, such as `assets`, and serve that. A handler
+    beside the webapp directory that serves the whole site makes every file in it public.
+-   Everything beneath a handler that serves files is something you mean to publish. The exceptions are
+    under [What is never served](static-files.md#what-is-never-served).
+
+These still go beside the webapp directory, not inside it, so that no handler added later can publish them:
 
 -   databases, such as a `.sqlite` file
 -   templates, if they contain logic or comments you would not publish
@@ -66,8 +71,9 @@ made by a hook above it. What a hook does not cover is a method that its name le
 -   Name enforcing hooks `.default`. A hook named `.get` does not run for `POST`.
 -   At one path, a hook for the exact method runs in place of the `.default` hook at that path. If
     `admin.eh.default.py` checks authentication, an `admin.eh.post.py` beside it has to check it too.
--   Keep a hook as a file of its own. Cylinder [passes over links](routing.md#what-is-never-served), so a
-    hook that is a symbolic link does not run. To share a check between sections, import it from a module.
+-   Keep a hook as a file of its own. Cylinder [passes over links](static-files.md#what-is-never-served),
+    so a hook that is a symbolic link does not run. To share a check between sections, import it from a
+    module.
 -   Confirm with a test that a protected section rejects an unauthenticated request, for each method it
     accepts.
 

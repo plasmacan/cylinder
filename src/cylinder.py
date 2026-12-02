@@ -344,14 +344,10 @@ def get_processors(http_method, is_canonical):
     # early hooks run from the site root down to the URL, and late hooks from the URL back up
     early_hooks = find_hooks([*(f"eh.{method}" for method in methods), "eh.default"])[::-1]
 
-    # No page serves a URL in another spelling than its own, and no static file is at one. The hooks still
-    # run for it, so that one that turns a visitor away answers before the URL is said not to exist.
-    if is_canonical and http_method in ("GET", "HEAD") and is_static_file():
-        processor = DirectFileServe
-        page_depth = 0
-    else:
-        # a method that no file can be named for is served by no page either, not even by a "default" one
-        processor, page_depth = find_page([*methods, "default"] if methods and is_canonical else [])
+    # No page serves a URL in another spelling than its own. The hooks still run for it, so that one that
+    # turns a visitor away answers before the URL is said not to exist. A method that no file can be
+    # named for is served by no page either, not even by a "default" one.
+    processor, page_depth = find_page([*methods, "default"] if methods and is_canonical else [])
 
     if processor:
         global_proxy.param_dict["remainder"] = get_remainder(page_depth)
@@ -365,8 +361,8 @@ def turn_down(abort, methods, is_canonical):
     """Abort a request that no page serves, with the status that says why.
 
     501 if no file can be named for its method, so that nothing implements it anywhere. 405 if the URL
-    has a page or a static file for other methods, which the Allow header then lists. 404 if it has none
-    for any method, or is in another spelling than the one it is served in.
+    has a page for other methods, which the Allow header then lists. 404 if it has none for any method,
+    or is in another spelling than the one it is served in.
     """
     if not methods:
         abort(501)
@@ -377,31 +373,19 @@ def turn_down(abort, methods, is_canonical):
 
 
 def allowed_methods():
-    """Return the methods that the URL has a page or a static file for, as an Allow header lists them.
+    """Return the methods that the URL has a page for, as an Allow header lists them.
 
     They are the methods that find_page() could find a file for: those of the "ex" and "tree" files at
     the path of the URL, and of the "tree" files above it. None of the files is a "default" one, which
     would have served the request.
     """
-    methods = {"get"} if is_static_file() else set()
+    methods = set()
     for depth, path in enumerate(global_proxy.search_paths):
         directory, name = os.path.split(path)
         kinds = ("tree",) if get_remainder(depth) else ("ex", "tree")
         methods |= {method for kind, method in read_directory(directory)[3].get(name, ()) if kind in kinds}
     # a file for GET answers HEAD as well
     return sorted(method.upper() for method in methods | ({"head"} if "get" in methods else set()))
-
-
-def is_static_file():
-    """Return True if the URL is the path of a file that may be served as-is."""
-    # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
-    # above a URL that goes below something that is not a directory, and no file is at such a URL.
-    path = global_proxy.search_paths[0]
-    url_parts = path.relative_to(global_proxy.search_paths[-1]).parts
-    is_hidden = any(part.startswith(".") for part in url_parts)
-    # also covers .pyc and .pyz, and leftover copies of source such as .py~ and .py.bak
-    is_python = ".py" in path.name.lower()
-    return not get_remainder(0) and not is_hidden and not is_python and is_exact_file(str(path))
 
 
 def find_page(methods):
@@ -629,29 +613,41 @@ def run_func_with_dict(input_dict, func):
     return func(*values)
 
 
-class DirectFileServe:
-    @staticmethod
-    def main(request, response):
-        direct_path = global_proxy.search_paths[0]
-        stat = os.stat(direct_path)
-        mimetype, content_encoding = mimetypes.guess_type(direct_path, strict=False)
-        response.mimetype = mimetype or "application/octet-stream"
-        # A compressed file is described as what is inside it, with its compression as the encoding, so
-        # that a page can use a pre-compressed asset such as script.js.br directly. The cost is that a
-        # browser also decompresses a download such as backup.tar.gz in transit; the docs show how a
-        # late hook opts a directory out.
-        if content_encoding:
-            response.content_encoding = content_encoding
-        response.content_length = stat.st_size
-        response.last_modified = stat.st_mtime
-        response.set_etag(f"{stat.st_mtime_ns:x}-{stat.st_size:x}")
-        # A browser must check with the server before reusing its copy, so that an edited file is never
-        # shown stale. The check is cheap: an unchanged file is answered with a 304 and no body.
-        response.cache_control.no_cache = True
-        response.response = read_file_in_chunks(direct_path)
-        # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416
-        response.make_conditional(request, accept_ranges=True, complete_length=stat.st_size)
-        return response
+def static_file(request, response, abort):
+    """Send the file at the path of the URL. This is a page handler, for a handler file to use as main().
+
+    No file is sent unless a handler file sends it, so a file that is left in a site by mistake is not
+    public. A handler file with the one line "from cylinder import static_file as main" serves the file
+    that it is named for if it is an "ex" file, and every file beneath its path if it is a "tree" file.
+    Where the URL is not the path of a file, or the file is code, hidden or a link, the answer is a 404.
+    """
+    # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
+    # above a URL that goes below something that is not a directory, and no file is at such a URL.
+    path = global_proxy.search_paths[0]
+    is_hidden = any(part.startswith(".") for part in path.relative_to(global_proxy.search_paths[-1]).parts)
+    # also covers .pyc and .pyz, and leftover copies of source such as .py~ and .py.bak
+    is_python = ".py" in path.name.lower()
+    if get_remainder(0) or is_hidden or is_python or not is_exact_file(str(path)):
+        abort(404)
+    stat = os.stat(path)
+    mimetype, content_encoding = mimetypes.guess_type(path, strict=False)
+    response.mimetype = mimetype or "application/octet-stream"
+    # A compressed file is described as what is inside it, with its compression as the encoding, so
+    # that a page can use a pre-compressed asset such as script.js.br directly. The cost is that a
+    # browser also decompresses a download such as backup.tar.gz in transit; the docs show how a
+    # handler that calls this one opts a directory out.
+    if content_encoding:
+        response.content_encoding = content_encoding
+    response.content_length = stat.st_size
+    response.last_modified = stat.st_mtime
+    response.set_etag(f"{stat.st_mtime_ns:x}-{stat.st_size:x}")
+    # A browser must check with the server before reusing its copy, so that an edited file is never
+    # shown stale. The check is cheap: an unchanged file is answered with a 304 and no body.
+    response.cache_control.no_cache = True
+    response.response = read_file_in_chunks(path)
+    # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416
+    response.make_conditional(request, accept_ranges=True, complete_length=stat.st_size)
+    return response
 
 
 def read_file_in_chunks(file_path, chunk_size=16384):

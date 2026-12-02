@@ -61,7 +61,7 @@ client.get("/users?lname=Smith")
 client.post("/users", data={"name": "Ada"})
 client.post("/API/users", json={"name": "Ada"})
 client.get("/admin", headers={"X-Admin-Token": "secret"})
-client.head("/logo.png")
+client.head("/assets/logo.png")
 client.open("/foo/bar", method="MOVE")
 ```
 

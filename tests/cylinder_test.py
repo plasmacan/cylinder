@@ -826,13 +826,13 @@ def test_compressed_file_without_a_known_inner_type(static_site_client):
 
 
 def test_compressed_archive_is_treated_like_any_other_compressed_file(static_site_client):
-    # a browser decompresses this in transit; see "Compressed downloads" in the routing docs
+    # a browser decompresses this in transit; see "Compressed downloads" in the static files docs
     response = static_site_client.get("/bundle.tar.gz")
     assert response.headers["Content-Type"] == "application/x-tar"
     assert response.headers["Content-Encoding"] == "gzip"
 
 
-def test_late_hook_can_serve_a_compressed_archive_as_a_download(static_site_client):
+def test_handler_can_serve_a_compressed_archive_as_a_download(static_site_client):
     for method in (static_site_client.get, static_site_client.head):
         response = method("/downloads/bundle.tar.gz")
         assert response.status_code == 200
@@ -1081,9 +1081,12 @@ def test_handler_file_knows_where_it_is(tmp_path, caplog):
 def test_error_after_a_static_file_drops_the_headers_that_describe_the_file(tmp_path, caplog):
     (tmp_path / "site").mkdir()
     (tmp_path / "site" / "style.css").write_text("body { color: red }\n")
+    (tmp_path / "site.tree.get.py").write_text(FILE_SERVER)
+    client = _tmp_site_client(tmp_path, caplog)
+    assert "ETag" in client.get("/style.css").headers
     (tmp_path / "site.lh.get.py").write_text("def main(abort):\n    abort(403)\n")
 
-    response = _tmp_site_client(tmp_path, caplog).get("/style.css")
+    response = client.get("/style.css")
 
     assert response.status_code == 403
     assert "ETag" not in response.headers
@@ -1101,7 +1104,7 @@ def test_etag_set_before_a_redirect_is_dropped(tmp_path, caplog):
     assert "ETag" not in response.headers
 
 
-def test_download_hook_leaves_the_error_for_a_missing_download_alone(static_site_client):
+def test_download_handler_leaves_the_error_for_a_missing_download_alone(static_site_client):
     response = static_site_client.get("/downloads/missing.tar.gz")
 
     assert response.status_code == 404
@@ -1117,9 +1120,10 @@ def main(response):
 """
 
 
-def test_assets_hook_from_the_routing_guide_caches_the_file_and_nothing_else(tmp_path, caplog):
+def test_late_hook_can_cache_the_files_of_a_directory_and_nothing_else(tmp_path, caplog):
     (tmp_path / "site" / "assets").mkdir(parents=True)
     (tmp_path / "site" / "assets" / "app.css").write_text("body {}\n")
+    (tmp_path / "site" / "assets.tree.get.py").write_text(FILE_SERVER)
     (tmp_path / "site" / "assets.lh.get.py").write_text(ASSETS_HOOK)
     (tmp_path / "site" / "assets.eh.get.py").write_text(
         'def main(request, response, abort):\n    if "login" in request.args:\n        abort(302, "/login")\n'
@@ -1143,6 +1147,8 @@ def test_assets_hook_from_the_routing_guide_caches_the_file_and_nothing_else(tmp
 
 HOME_PAGE = 'def main():\n    return "home"\n'
 PAGE_THAT_SHOWS_REMAINDER = 'def main(remainder):\n    return "saw " + "/".join(remainder)\n'
+# Cylinder's own page handler for files. Here the module goes by the name the tests import it under.
+FILE_SERVER = "from src.cylinder import static_file as main\n"
 
 
 def _site_of(tmp_path, caplog, files, extras=None):
@@ -1322,13 +1328,112 @@ def test_url_that_has_no_page_for_any_method_gets_404_whatever_the_method(tmp_pa
             assert _status_and_allow(client.open(url, method=method)) == (404, None), (url, method)
 
 
-def test_static_file_allows_get_and_head(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/logo.txt": "logo", "site/.env": "KEY=1", "site/notes.py.bak": ""})
+def test_file_is_not_served_where_no_handler_serves_files(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.ex.get.py": HOME_PAGE,
+        "site/logo.txt": "logo",
+        "site/db.sqlite": "rows",
+        "site/assets/site.css": "body {}",
+    })
 
-    assert _status_and_allow(client.post("/logo.txt")) == (405, "GET, HEAD")
-    # a file that is never served is not at its URL, for any method
-    assert _status_and_allow(client.post("/.env")) == (404, None)
-    assert _status_and_allow(client.post("/notes.py.bak")) == (404, None)
+    assert client.get("/").text == "home"
+    for url in ("/logo.txt", "/db.sqlite", "/assets/site.css"):
+        for method in ("GET", "HEAD", "POST"):
+            assert _status_and_allow(client.open(url, method=method)) == (404, None), (url, method)
+
+
+def test_tree_handler_that_is_the_file_server_serves_the_files_beneath_it(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/assets.tree.get.py": FILE_SERVER,
+        "site/assets/site.css": "body {}",
+        "site/assets/img/logo.txt": "logo",
+        "site/notes.txt": "not beneath the handler",
+    })
+
+    response = client.get("/assets/site.css")
+    assert (response.status_code, response.text, response.mimetype) == (200, "body {}", "text/css")
+    assert client.get("/assets/img/logo.txt").text == "logo"
+    assert client.head("/assets/img/logo.txt").headers["Content-Length"] == "4"
+    # a directory is not a file, and neither is a name that nothing has
+    for url in ("/assets", "/assets/img", "/assets/missing.css", "/notes.txt"):
+        assert client.get(url).status_code == 404, url
+
+
+def test_ex_handler_that_is_the_file_server_serves_the_one_file_it_is_named_for(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/robots.txt.ex.get.py": FILE_SERVER,
+        "site/robots.txt": "User-agent: *",
+        "site/notes.txt": "no handler is named for this one",
+    })
+
+    assert client.get("/robots.txt").text == "User-agent: *"
+    assert client.get("/notes.txt").status_code == 404
+
+
+def test_file_server_beside_the_site_serves_every_file_in_it(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.tree.get.py": FILE_SERVER,
+        "site/logo.txt": "logo",
+        "site/css/site.css": "body {}",
+    })
+
+    assert client.get("/logo.txt").text == "logo"
+    assert client.get("/css/site.css").text == "body {}"
+    assert client.get("/").status_code == 404
+
+
+def test_file_server_never_sends_code_or_a_hidden_file(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.tree.get.py": FILE_SERVER,
+        "site/plain.txt": "plain",
+        "site/.env": "KEY=1",
+        "site/.git/config": "[core]",
+        "site/notes.py.bak": "SECRET = 1",
+        "site/page.ex.post.py": HOME_PAGE,
+    })
+
+    assert client.get("/plain.txt").text == "plain"
+    for url in ("/.env", "/.git/config", "/notes.py.bak", "/page.ex.post.py", "/site.tree.get.py"):
+        assert client.get(url).status_code == 404, url
+
+
+def test_page_handler_named_for_a_file_answers_in_place_of_the_file_server_above(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.tree.get.py": FILE_SERVER,
+        "site/report.txt": "the file",
+        "site/report.txt.ex.get.py": 'def main():\n    return "the page"\n',
+    })
+
+    assert client.get("/report.txt").text == "the page"
+
+
+IMMUTABLE_ASSETS = (
+    "from src.cylinder import static_file\n\n"
+    "def main(request, response, abort):\n"
+    "    response = static_file(request, response, abort)\n"
+    '    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"\n'
+    "    return response\n"
+)
+
+
+def test_handler_can_call_the_file_server_and_change_what_it_made(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/assets.tree.get.py": IMMUTABLE_ASSETS, "site/assets/app.js": "app"})
+
+    response = client.get("/assets/app.js")
+    assert (response.text, response.cache_control.immutable) == ("app", True)
+    unchanged = client.get("/assets/app.js", headers={"If-None-Match": response.headers["ETag"]})
+    assert (unchanged.status_code, unchanged.cache_control.immutable) == (304, True)
+    # the file server aborts where it has no file to send, so the handler gets no further
+    missing = client.get("/assets/missing.js")
+    assert (missing.status_code, missing.cache_control.immutable) == (404, False)
+    past_the_end = client.get("/assets/app.js", headers={"Range": "bytes=100-"})
+    assert (past_the_end.status_code, past_the_end.cache_control.immutable) == (416, False)
+
+
+def test_file_that_a_handler_serves_allows_the_methods_of_that_handler(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/assets.tree.get.py": FILE_SERVER, "site/assets/logo.txt": "logo"})
+
+    assert _status_and_allow(client.post("/assets/logo.txt")) == (405, "GET, HEAD")
 
 
 def test_allow_lists_what_the_tree_handlers_above_a_url_answer_too(tmp_path, caplog):
@@ -1493,6 +1598,7 @@ def test_method_that_cannot_name_a_file_is_answered_by_the_error_handler(tmp_pat
 def test_url_below_a_static_file_is_not_the_file(tmp_path, caplog):
     (tmp_path / "site").mkdir()
     (tmp_path / "site" / "notes.txt").write_text("notes")
+    (tmp_path / "site" / "notes.txt.ex.get.py").write_text(FILE_SERVER)
     (tmp_path / "site.tree.get.py").write_text(PAGE_THAT_SHOWS_REMAINDER)
     client = _tmp_site_client(tmp_path, caplog)
 
@@ -1551,6 +1657,7 @@ def _site_with_names_in_mixed_case(tmp_path, caplog):
     filesystem tells letter case apart, it turns down the same names by itself.
     """
     (tmp_path / "site" / "Admin" / "2024").mkdir(parents=True)
+    (tmp_path / "site.tree.get.py").write_text(FILE_SERVER)
     (tmp_path / "site" / "Admin.eh.default.py").write_text(_hook("admin-hook"))
     (tmp_path / "site" / "Admin" / "Report.ex.get.py").write_text('def main():\n    return "report"\n')
     (tmp_path / "site" / "Admin" / "Logo.txt").write_text("logo")
@@ -1638,6 +1745,7 @@ def test_nothing_is_reached_through_a_symbolic_link(tmp_path, caplog):
         "elsewhere/notes.txt": "notes",
         "elsewhere/page.ex.get.py": HOME_PAGE,
         "elsewhere/hook.py": _hook("linked-hook"),
+        "site.tree.get.py": FILE_SERVER,
         "site/plain.txt": "plain",
     })
     _symlink_or_skip(tmp_path / "site" / "notes.txt", tmp_path / "elsewhere" / "notes.txt")
@@ -1655,7 +1763,8 @@ def test_nothing_is_reached_through_a_symbolic_link(tmp_path, caplog):
 def test_nothing_is_reached_through_a_junction(tmp_path, caplog):
     import _winapi
 
-    client = _site_of(tmp_path, caplog, {"elsewhere/notes.txt": "notes", "site/plain.txt": "plain"})
+    files = {"elsewhere/notes.txt": "notes", "site.tree.get.py": FILE_SERVER, "site/plain.txt": "plain"}
+    client = _site_of(tmp_path, caplog, files)
     _winapi.CreateJunction(str(tmp_path / "elsewhere"), str(tmp_path / "site" / "joined"))
 
     assert client.get("/plain.txt").text == "plain"
@@ -1667,7 +1776,8 @@ def _client_for_site(caplog, site_dir, site_name):
 
 
 def test_site_name_can_name_the_directories_on_the_way_to_the_site(tmp_path, caplog):
-    _site_of(tmp_path, caplog, {"group/site.ex.get.py": HOME_PAGE, "group/site/logo.txt": "logo"})
+    files = {"group/site.ex.get.py": HOME_PAGE, "group/site.tree.get.py": FILE_SERVER, "group/site/logo.txt": "logo"}
+    _site_of(tmp_path, caplog, files)
     client = _client_for_site(caplog, tmp_path, "group/site")
 
     assert client.get("/").text == "home"
@@ -1675,7 +1785,8 @@ def test_site_name_can_name_the_directories_on_the_way_to_the_site(tmp_path, cap
 
 
 def test_site_name_with_a_step_back_in_it_finds_nothing(tmp_path, caplog):
-    _site_of(tmp_path, caplog, {"site.ex.get.py": HOME_PAGE, "site/logo.txt": "logo", "group/empty.txt": ""})
+    files = {"site.ex.get.py": HOME_PAGE, "site.tree.get.py": FILE_SERVER, "site/logo.txt": "logo"}
+    _site_of(tmp_path, caplog, files | {"group/empty.txt": ""})
 
     # site_dir may be spelled in any way that leads to the directory, and site_name in one way only
     assert _client_for_site(caplog, tmp_path / "group" / "..", "site").get("/logo.txt").text == "logo"
@@ -1706,6 +1817,7 @@ SITE_WITH_ONE_SPELLING_PER_URL = {
     "site/users/{user_id}.ex.get.py": 'def main(user_id):\n    return "user " + user_id\n',
     "site/a/b.ex.get.py": 'def main():\n    return "b"\n',
     "site/logo.txt": "logo",
+    "site/logo.txt.ex.get.py": FILE_SERVER,
     "site/øl.ex.get.py": 'def main():\n    return "beer"\n',
 }
 
@@ -1851,6 +1963,7 @@ def test_name_of_its_own_wins_over_a_placeholder(tmp_path, caplog):
         "site/users/me/settings.ex.get.py": 'def main():\n    return "settings"\n',
         "site/users/admin.eh.default.py": _hook("admin-hook"),
         "site/users/logo.png": "png",
+        "site/users/logo.png.ex.get.py": FILE_SERVER,
     })
 
     assert client.get("/users/me").text == "me"
@@ -1891,7 +2004,7 @@ def test_tree_handler_named_with_a_placeholder_gets_the_value_and_the_rest(tmp_p
 
 
 def test_static_file_in_a_placeholder_directory_is_served_for_every_value(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/users/{user_id}/badge.txt": "badge"})
+    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, "site/users/{user_id}/badge.txt": "badge"})
 
     assert client.get("/users/1/badge.txt").text == client.get("/users/2/badge.txt").text == "badge"
     assert client.get("/users/1").status_code == 404
@@ -2024,7 +2137,7 @@ def test_listing_of_a_directory_is_read_again_when_its_modification_time_changes
 
 
 def test_page_and_static_file_are_found_in_the_listing_like_any_other_name(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/users/list.ex.get.py": HOME_PAGE})
+    client = _site_of(tmp_path, caplog, {"site/users.tree.get.py": FILE_SERVER, "site/users/list.ex.get.py": HOME_PAGE})
     users = tmp_path / "site" / "users"
     a_minute_ago = time.time_ns() - 60 * 10**9
     os.utime(users, ns=(a_minute_ago, a_minute_ago))
