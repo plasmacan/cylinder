@@ -207,6 +207,27 @@ def main(response):
 Because the hook is at the root, it runs for every request to the site, whatever other hooks a section
 adds.
 
+## Example: redirecting a stray slash
+
+Cylinder serves a page at [one URL only](routing.md#one-spelling-for-each-url), so `/about/` is a `404`
+when the page is `/about`. A site that would sooner send that visitor on to the page can do it in an early
+hook at the root, because hooks run before a request is turned down:
+
+`webapp1.eh.default.py`:
+
+```python
+def main(request, response, abort):
+    tidy = "/" + "/".join(part for part in request.path.split("/") if part)
+    if request.path != tidy:
+        query = request.query_string.decode()
+        abort(308, f"{tidy}?{query}" if query else tidy)
+    return response
+```
+
+The hook takes out a slash at the end and a slash too many, and keeps the query string. A `308` redirect
+keeps the method and the body of the request as well. A URL that the hook leaves as it is, such as one with
+a `..` in it, is still a `404`.
+
 ## What hooks can and cannot do
 
 -   **Early hooks cannot read the request body** unless they opt in. See
@@ -216,9 +237,11 @@ adds.
     answered with a `404` or `501`, and through the late hooks afterwards. So a hook that checks
     authentication turns an anonymous visitor away without revealing which URLs exist, and a header set in
     a hook is on that `404` too.
--   **A hook covers the paths beneath it without asking for `remainder`.** Asking for
-    [`remainder`](routing.md#dynamic-paths) is how a page handler takes on the paths beneath it. Hooks and
-    error handlers always cover theirs.
+-   **A hook always covers the paths beneath it.** A page handler takes on the paths beneath it only as a
+    [`.tree.` file](routing.md#handlers-for-a-whole-tree). Hooks and error handlers have no such kind,
+    because they always cover theirs.
+-   **A hook can be named with a placeholder.** `users/{user_id}.eh.default.py` runs for `/users/123` and
+    everything beneath it, and can ask for `user_id`. See [Placeholders](routing.md#placeholders).
 -   **Late hooks run after errors and redirects too.** If a page handler calls `abort()` or raises an
     exception, the late hook still runs on the error response, so a security header set there is never
     skipped. In a late hook, the `e` parameter is the exception, or `None` if the request succeeded. A

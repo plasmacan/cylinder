@@ -22,15 +22,15 @@ something you mean to publish. These go beside the webapp directory, not inside 
 
 The layouts in [Composing an application](composition.md) all keep them there.
 
-## A handler that asks for remainder answers for every path beneath it
+## A tree handler answers for every path beneath it
 
-A handler serves its own path, and a URL that nobody wrote a page for gets a `404`. A handler that asks for
-[`remainder`](routing.md#dynamic-paths) is the exception: it is the answer for any path under its own that
-has no closer match. Unless it checks, it returns `200` for URLs that do not exist.
+A handler serves its own path, and a URL that nobody wrote a page for gets a `404`. A
+[`.tree.` handler](routing.md#handlers-for-a-whole-tree) is the exception: it is the answer for any path
+under its own that has no closer match. Unless it checks, it returns `200` for URLs that do not exist.
 
 That is mostly a correctness problem, with a security edge: scanners see a section where every URL "works",
-caches store junk URLs, and an old path you thought was gone may still answer. Have each handler that asks
-for `remainder` reject the shapes it does not serve:
+caches store junk URLs, and an old path you thought was gone may still answer. Have each `.tree.` handler
+reject the shapes it does not serve:
 
 ```python
 def main(response, remainder, abort):
@@ -39,8 +39,24 @@ def main(response, remainder, abort):
     ...
 ```
 
-Ask for `remainder` only in handlers that take dynamic segments. See
+Where the shape of a URL is known, use a [placeholder](routing.md#placeholders) instead. It matches one
+segment and no more, so there is nothing to reject. See
 [Paths a handler does not serve](routing.md#paths-a-handler-does-not-serve).
+
+## A placeholder's value comes from the client
+
+The value a placeholder passes in, such as `user_id`, is one segment of the URL, decoded and otherwise
+untouched. It is as trustworthy as a query parameter, which is to say not at all.
+
+-   Check it before using it. It can be any text of any length, and it is always a string.
+-   Never build a filesystem path, a SQL statement, or a template name from it without the care you would
+    give any other input.
+-   A value in the URL is not a permission. `/users/123/settings` says which user is being asked about, not
+    that the visitor is user `123`. Compare it with the logged-in user, in a hook named for the placeholder
+    or in the handler.
+-   A name takes its URL away from the placeholder. Once `users/admin.eh.default.py` exists, `/users/admin`
+    is answered only by files named `admin`, and never by `{user_id}.ex.get.py`. A hook written for one
+    value therefore cannot be skipped, and that URL needs a page of its own.
 
 ## A hook covers the methods in its name
 
@@ -114,6 +130,14 @@ proxies set, from the exact number of proxies you operate. Trusting forwarding h
 proxies do not set lets a client forge its address.
 
 Terminate HTTPS at the proxy or the WSGI server. Cylinder does not handle TLS.
+
+A rule in the proxy that names a path, such as one that keeps `/admin` to an office network, holds only if
+the proxy and the app agree on what the path is. Cylinder serves a URL in
+[one spelling only](routing.md#one-spelling-for-each-url), so `//admin`, `/admin/`, and `/./admin` are not
+other ways to reach `/admin`. One thing is settled before Cylinder sees a request: the WSGI server decodes
+a percent-encoded slash, `%2F`, so Cylinder cannot tell it from a plain one. Check that the proxy treats it
+as a slash too, or put the check in a [hook](hooks.md#example-protecting-a-section-of-a-site), which is
+matched the same way as the page it protects.
 
 ## Request size
 

@@ -7,42 +7,54 @@ Everything on one page, for looking things up. Each entry links to the page that
 A webapp named `webapp1` in the directory `my_webapps` consists of the directory `my_webapps/webapp1` and
 the files beside it whose names start with `webapp1.`
 
-| Filename pattern        | Example             | What it is                                                  |
-| ----------------------- | ------------------- | ----------------------------------------------------------- |
-| `<name>.ex.<method>.py` | `bar.ex.get.py`     | [Page handler](routing.md) for one HTTP method              |
-| `<name>.ex.default.py`  | `bar.ex.default.py` | Page handler for any method without a file of its own       |
-| `<name>.eh.<method>.py` | `foo.eh.get.py`     | [Early hook](hooks.md): runs before the page handler        |
-| `<name>.eh.default.py`  | `foo.eh.default.py` | Early hook for any method without a hook of its own         |
-| `<name>.lh.<method>.py` | `foo.lh.post.py`    | [Late hook](hooks.md): runs after the page handler          |
-| `<name>.lh.default.py`  | `foo.lh.default.py` | Late hook for any method without a hook of its own          |
-| `<name>.<status>.py`    | `webapp1.404.py`    | [Error handler](errors.md#error-handler-files) for a status |
-| anything else           | `logo.png`          | [Static file](routing.md#static-files)                      |
+| Filename pattern          | Example               | What it is                                                  |
+| ------------------------- | --------------------- | ----------------------------------------------------------- |
+| `<name>.ex.<method>.py`   | `bar.ex.get.py`       | [Page handler](routing.md) for one HTTP method              |
+| `<name>.ex.default.py`    | `bar.ex.default.py`   | Page handler for any method without a file of its own       |
+| `<name>.tree.<method>.py` | `files.tree.get.py`   | Page handler for its own path and [every path beneath][sub] |
+| `<name>.tree.default.py`  | `foo.tree.default.py` | The same, for any method without a file of its own          |
+| `<name>.eh.<method>.py`   | `foo.eh.get.py`       | [Early hook](hooks.md): runs before the page handler        |
+| `<name>.eh.default.py`    | `foo.eh.default.py`   | Early hook for any method without a hook of its own         |
+| `<name>.lh.<method>.py`   | `foo.lh.post.py`      | [Late hook](hooks.md): runs after the page handler          |
+| `<name>.lh.default.py`    | `foo.lh.default.py`   | Late hook for any method without a hook of its own          |
+| `<name>.<status>.py`      | `webapp1.404.py`      | [Error handler](errors.md#error-handler-files) for a status |
+| anything else             | `logo.png`            | [Static file](routing.md#static-files)                      |
+
+[sub]: routing.md#handlers-for-a-whole-tree
 
 -   `<name>` is the last segment of the URL path, or the webapp's name for files at the root of the site.
+-   A `<name>` in braces, such as `{user_id}`, is a [placeholder](routing.md#placeholders): the file or
+    directory answers for any one segment, and the segment is passed in as the parameter `user_id`. What is
+    in the braces must be a Python identifier, and no other parameter may have its name.
 -   `<method>` is the HTTP method in lowercase. It must be alphabetic. `default` is reserved.
--   A page handler named `foo` serves `/foo`. It also serves every path beneath `/foo` that has no closer
-    match if it asks for [`remainder`](routing.md#dynamic-paths), and none of them if it does not.
+-   An `.ex.` page handler named `foo` serves `/foo` and nothing beneath it. A `.tree.` page handler named
+    `foo` serves `/foo` and every path beneath it that has no closer match.
 -   A hook named `foo` covers `/foo` and every path beneath it, together with the hooks above and below it.
 -   An error handler named `foo` covers errors raised for `/foo` and every path beneath it.
 
 ## How a request is matched
 
-| Rule                                                                         | Details                      |
-| ---------------------------------------------------------------------------- | ---------------------------- |
-| A deeper path wins over a shallower one                                      | [Routing][match]             |
-| At the same path, an exact method wins over `.default`                       | [Routing][match]             |
-| For `HEAD` at the same path: `.head`, then `.get`, then `.default`           | [HEAD requests][head]        |
-| A page handler serves the paths beneath it only if it asks for `remainder`   | [Dynamic paths][dynamic]     |
-| A static file is served for `GET` and `HEAD` when the URL matches it exactly | [Static files][static]       |
-| Hidden paths and filenames containing `.py` are never served                 | [What is never served][deny] |
-| Matching is case-sensitive on every operating system                         | [Routing](routing.md)        |
-| Every hook from the site root to the URL runs, one of each kind per path     | [Hooks][one]                 |
-| The most specific error handler for the status code runs                     | [Errors][scoped]             |
-| No page handler gives `404` for `GET` and `HEAD`, and `501` otherwise        | [Routing][nomatch]           |
+| Rule                                                                          | Details                      |
+| ----------------------------------------------------------------------------- | ---------------------------- |
+| A deeper path wins over a shallower one                                       | [Routing][match]             |
+| At the same path, an exact method wins over `.default`                        | [Routing][match]             |
+| For `HEAD` at the same path: `.head`, then `.get`, then `.default`            | [HEAD requests][head]        |
+| An `.ex.` page handler serves its own path; a `.tree.` one, those beneath too | [Dynamic paths][dynamic]     |
+| At the same path and method, `.ex.` wins over `.tree.`                        | [Routing][match]             |
+| A name wins over a placeholder, and one placeholder is allowed per directory  | [Placeholders][placeholder]  |
+| A static file is served for `GET` and `HEAD` when the URL matches it exactly  | [Static files][static]       |
+| Hidden paths and filenames containing `.py` are never served                  | [What is never served][deny] |
+| Matching is case-sensitive on every operating system                          | [Routing](routing.md)        |
+| A URL is served in one spelling: no stray slash, `.`, `..`, or backslash      | [One spelling][spelling]     |
+| Every hook from the site root to the URL runs, one of each kind per path      | [Hooks][one]                 |
+| The most specific error handler for the status code runs                      | [Errors][scoped]             |
+| No page handler gives `404` for `GET` and `HEAD`, and `501` otherwise         | [Routing][nomatch]           |
 
 [fmt]: operations.md#where-logs-go
 [match]: routing.md#how-requests-are-matched
 [dynamic]: routing.md#dynamic-paths
+[placeholder]: routing.md#placeholders
+[spelling]: routing.md#one-spelling-for-each-url
 [head]: routing.md#head-requests
 [static]: routing.md#static-files
 [deny]: routing.md#what-is-never-served
@@ -73,11 +85,11 @@ A handler, hook, or error handler is a function named `main()`. It receives the 
 | `abort`     | `abort(status)`, `abort(status, description)`, or `abort(redirect_status, location)` |
 | `remainder` | List of URL path segments after the page handler's own path                          |
 | `e`         | The exception being handled, or `None`                                               |
+| placeholder | The URL segment that a placeholder on the path stands for, as a `str`                |
 | extras      | Any key of the dictionary returned as the third value from `app_map()`               |
 
 -   Parameters are matched by name, in any order. None is required.
--   A page handler that asks for `remainder` serves the paths beneath its own. One that does not ask serves
-    its own path only.
+-   No parameter affects routing. `remainder` is `[]` for an `.ex.` page handler and for a static file.
 -   Asking for a name that is not available raises `TypeError`, unless the parameter has a default value.
 -   `app_map()` can ask for `request`, `response`, `logger`, and `abort`.
 
@@ -141,6 +153,7 @@ Set these on the `cylinder` module before calling `get_app()`.
 | Status | When                                                                        |
 | ------ | --------------------------------------------------------------------------- |
 | `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
+| `500`  | Two placeholders in one directory, or one with the name of a parameter      |
 | `404`  | No page handler serves a `GET` or `HEAD` request                            |
 | `501`  | No page handler serves a request with any other method                      |
 | `501`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |

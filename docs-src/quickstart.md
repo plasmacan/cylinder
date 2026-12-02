@@ -149,8 +149,8 @@ now carries that header, including the pages you wrote before the hook existed.
 Try <http://127.0.0.1:8080/no/such/page>. You get Werkzeug's plain `404` page. Nobody wrote a file for that
 URL, and a handler answers for its own path only, so `webapp1.ex.get.py` is not run for it.
 
-A handler that should answer for the paths beneath it, such as `/users/123`, asks for them.
-[Routing](routing.md#dynamic-paths) shows how.
+A URL with a dynamic part, such as `/users/123`, gets a file whose name stands for any value:
+`users/{user_id}.ex.get.py`. [Routing](routing.md#dynamic-paths) shows how.
 
 To use your own `404` page, add an error handler file named after the status code:
 

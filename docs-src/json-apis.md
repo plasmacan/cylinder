@@ -16,6 +16,9 @@ my_webapps
             |-- users.ex.default.py
             |-- users.ex.get.py
             |-- users.ex.post.py
+            |-- /users
+                |-- {user_id}.ex.default.py
+                |-- {user_id}.ex.get.py
 ```
 
 Everything that makes this an API sits in three files beside the `API` directory. The handlers inside it
@@ -37,27 +40,35 @@ Late hooks also run on error responses, so errors are labeled as JSON too.
 
 ## Reading and listing
 
-`users.ex.get.py` handles both `GET /API/users` and `GET /API/users/<id>`. It asks for
-[`remainder`](routing.md#accessing-the-remaining-path), which makes it the handler for the paths beneath
-`/API/users` and gives it the part of the path after `/API/users`:
+`users.ex.get.py` handles `GET /API/users`:
 
 ```python
 import json
 
-def main(remainder, abort, users):
-    if not remainder:
-        return json.dumps(list(users.values()))
-
-    if len(remainder) > 1 or remainder[0] not in users:
-        abort(404)
-
-    return json.dumps(users[remainder[0]])
+def main(users):
+    return json.dumps(list(users.values()))
 ```
 
-The handler returns a string, which Cylinder
+`{user_id}.ex.get.py` handles `GET /API/users/<id>`. Its name is a [placeholder](routing.md#placeholders):
+it stands for any one path segment, and the segment is passed in as `user_id`.
+
+```python
+import json
+
+def main(user_id, abort, users):
+    if user_id not in users:
+        abort(404)
+
+    return json.dumps(users[user_id])
+```
+
+Each handler returns a string, which Cylinder
 [uses as the response body](handlers.md#returning-a-string-as-a-shorthand). `users` is an
 [extra parameter](composition.md#extra-parameters-on-main); here it is a dictionary standing in for a
 database.
+
+Neither handler checks the shape of the URL. Nobody wrote a file for `/API/users/1/extra`, so it is a `404`
+before any of this code runs.
 
 ## Creating
 
@@ -82,17 +93,26 @@ def main(request, response, abort, users):
 `request.get_json()` is Werkzeug's. With `silent=True` it returns `None` for a body that is not valid JSON,
 which the handler turns into a `400`.
 
-This handler does not ask for `remainder`, so it serves `POST /API/users` and nothing beneath it. A `POST`
-to `/API/users/1` is not its business, and goes to the file in the next section.
+This handler serves `POST /API/users` and nothing beneath it. A `POST` to `/API/users/1` is not its
+business, and goes to a file in the next section.
 
 ## Refusing other methods
 
-`users.ex.default.py` catches every method that has no file of its own. It asks for `remainder`, so it also
-answers for the paths beneath `/API/users`, where `POST` is not allowed:
+A `.default` file catches every method that has no file of its own at its path. The list of users and a
+single user allow different methods, so each has one.
+
+`users.ex.default.py`:
 
 ```python
-def main(remainder, abort):
-    abort(405, valid_methods=["GET", "HEAD"] if remainder else ["GET", "HEAD", "POST"])
+def main(abort):
+    abort(405, valid_methods=["GET", "HEAD", "POST"])
+```
+
+`{user_id}.ex.default.py`:
+
+```python
+def main(abort):
+    abort(405, valid_methods=["GET", "HEAD"])
 ```
 
 Werkzeug's `405` exception takes the list of allowed methods and puts it in the `Allow` header of the error
@@ -137,6 +157,51 @@ def main(e):
 Add `API.400.py` and `API.500.py` the same way. The site outside `/API` is unaffected and keeps its HTML
 error pages.
 
+## Nested resources
+
+A placeholder can be a directory, so one resource can sit beneath another. These files serve one post of a
+user at `/API/users/<id>/posts/<id>`:
+
+```text
+            |-- /users
+                |-- {user_id}.eh.default.py
+                |-- /{user_id}
+                    |-- /posts
+                        |-- {post_id}.ex.get.py
+```
+
+`{post_id}.ex.get.py` receives both values:
+
+```python
+import json
+
+def main(user_id, post_id, abort, posts):
+    post = posts.get(post_id)
+    if post is None or post["user"] != user_id:
+        abort(404)
+
+    return json.dumps(post)
+```
+
+`posts` is another extra parameter, passed in beside `users`.
+
+A check that belongs to the parent goes in a hook named for it. `{user_id}.eh.default.py` runs for
+`/API/users/<id>` and for every path beneath it, so no handler there has to ask whether the user exists:
+
+```python
+def main(response, user_id, abort, users):
+    if user_id not in users:
+        abort(404)
+    return response
+```
+
+A parent in the URL is not a permission check. Whether a visitor may see a post is decided from the post
+and the visitor, in the same way that the handler compares the post's user with the one in the URL.
+
+Nesting is a choice. A flat URL such as `/API/posts/456` identifies the same post from one value, and
+`/API/posts?user=1&tag=python` combines filters where a nested URL can name only one parent. Nest a
+resource that only makes sense inside its parent, and give one that stands by itself a path of its own.
+
 ## Wiring it up
 
 `cylinder_main.py` supplies the `users` store:
@@ -179,9 +244,9 @@ The fourth request returns a `404` with a JSON body, and the fifth a `405` with 
 -   Each handler does one thing and is short enough to read at a glance.
 -   Cross-cutting behavior is in the tree, where you can see what it covers: one hook for the content type,
     one error handler per status.
+-   The shape of every URL is in the tree too. No handler takes a path apart, and a URL that has no file is
+    a `404` without any code.
 -   Adding `/API/orders` means adding `orders.ex.get.py`. The content type and error format already apply
     to it.
--   Each kind of resource gets a path of its own. The orders of one user are `/API/orders?user=1`, not
-    `/API/users/1/orders`. See [Keep URLs flat](routing.md#keep-urls-flat).
 -   Protecting the API takes one more file, an
     [early hook](hooks.md#example-protecting-a-section-of-a-site) named `API.eh.default.py`.

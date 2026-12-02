@@ -24,6 +24,7 @@ import mimetypes
 import os
 import pathlib
 import queue
+import re
 import secrets
 import string
 import sys
@@ -37,12 +38,13 @@ import werkzeug
 import werkzeug.http
 import werkzeug.local
 import werkzeug.test
+import werkzeug.wsgi
 
 __author__ = "Chris Wheeler, Nick Gray"
 __copyright__ = "Copyright 2026, The Plasma Foundation Inc."
 __credits__ = ["Chris Wheeler", "Nick Gray"]
 __license__ = "Apache-2.0"
-__version__ = "v0.4.1"
+__version__ = "v0.5.0"
 __email__ = "Chris Wheeler <grintor@gmail.com>"
 __status__ = "Production"
 
@@ -57,6 +59,10 @@ handler_code = {}
 # on macOS: see has_exact_name().
 realpath_gives_spelling = os.name == "nt"
 swap_ascii_case = str.maketrans(string.ascii_letters, string.ascii_letters.swapcase())
+# what follows the name in the filename of a page handler, a hook or an error handler
+handler_suffix = re.compile(r"\.(?:(?:ex|tree|eh|lh)\.[^.]+|\d+)\.py$")
+# every directory read so far, as {directory: (version, names, placeholders)}; see list_names()
+directory_names = {}
 
 log_formatter = logging.Formatter(
     "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n",
@@ -74,13 +80,7 @@ def get_app(
     if not callable(app_map):
         raise ValueError("app_map must be a function")
 
-    if not log_handler:
-        log_handler = logging.StreamHandler(sys.stderr)
-
-    logger, log_queue, log_listener = configure_logging(
-        log_level=log_level,
-        log_handler=log_handler,
-    )
+    logger, log_queue = configure_logging(log_level, log_handler or logging.StreamHandler(sys.stderr))
 
     def app(environ, start_response):
         request = werkzeug.wrappers.Request(environ, shallow=True)
@@ -94,20 +94,19 @@ def get_app(
         # no handler file can be found until app_map() has chosen a site
         global_proxy.search_paths = deque()
         params = global_proxy.param_dict = {"request": request, "abort": app.abort, "logger": logger}
-
-        logger.debug(
-            "INCOMING_REQUEST: %s %s %s %s",
+        request_line = (
             request.remote_addr,
             request.method,
             request.url,
-            request.environ.get("SERVER_PROTOCOL", ""),
+            environ.get("SERVER_PROTOCOL", ""),
         )
+        logger.debug("INCOMING_REQUEST: %s %s %s %s", *request_line)
 
-        response = werkzeug.wrappers.Response()
+        response = params["response"] = werkzeug.wrappers.Response()
         late_hooks = []
         try:
             try:
-                app_map_response = run_func_with_dict({"response": response} | params, app_map)
+                app_map_response = run_func_with_dict(params, app_map)
                 site_dir, site_name, appended_args = (*app_map_response, None)[:3]
                 params.update(appended_args or {})
                 # there is no exception yet; set here so that handlers can always ask for "e"
@@ -116,12 +115,20 @@ def get_app(
                 # resolved so that a symlink, a "..", or (on windows) different letter case in the working
                 # directory or site_dir cannot fail the exact-path comparisons made when matching files
                 site_root = (pathlib.Path.cwd() / site_dir).resolve() / site_name
-                global_proxy.url_segments = get_url_segments(request.path)
-                global_proxy.search_paths = get_search_paths(site_root, global_proxy.url_segments)
+                # the path as the server passed it: in request.path, werkzeug has already merged the
+                # slashes at the start into one
+                url_path = werkzeug.wsgi.get_path_info(environ)
+                segments = global_proxy.url_segments = get_url_segments(url_path)
                 # nothing in the URL is accounted for until get_processors() matches a page handler
-                params["remainder"] = get_remainder(len(global_proxy.search_paths) - 1)
+                params["remainder"] = list(segments)
+                # every parameter is in params by now, so that a placeholder cannot take the name of one
+                global_proxy.search_paths = get_search_paths(site_root, segments, params)
 
-                early_hooks, page, late_hooks = get_processors(request.method)
+                # A URL is served in one spelling only: the one that get_url_segments() had nothing to
+                # leave out of. The slash at the start is not compared, because a server may pass the
+                # root of the site as an empty path.
+                is_canonical = url_path.removeprefix("/") == "/".join(segments)
+                early_hooks, page, late_hooks = get_processors(request.method, is_canonical)
                 for early_hook in early_hooks:
                     response = process_module(early_hook, response, params, logger, shallow_request=True)
                 if not page:
@@ -146,14 +153,9 @@ def get_app(
             response = werkzeug.exceptions.InternalServerError().get_response()
 
         finally:
+            ms = round((time.time() - global_proxy.start_time) * 1000)
             logger.info(
-                "%s %s %s %s | %s | request completed in %s ms",
-                request.remote_addr,
-                request.method,
-                request.url,
-                request.environ.get("SERVER_PROTOCOL", ""),
-                response.status,
-                round((time.time() - global_proxy.start_time) * 1000),
+                "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
 
             if app.wait_for_logs:
@@ -161,23 +163,11 @@ def get_app(
 
         return response(environ, start_response)
 
-    def test_client():
-        return werkzeug.test.Client(app)
-
-    app.abort = werkzeug.exceptions.Aborter(
-        extra={
-            301: RedirectMovedPermanently,
-            302: RedirectFound,
-            303: RedirectSeeOther,
-            307: RedirectTemporaryRedirect,
-            308: RedirectPermanentRedirect,
-        }
-        | (abort_extra or {})
-    )
+    app.abort = werkzeug.exceptions.Aborter(extra=redirects | (abort_extra or {}))
     app.logger = logger
     app.log_queue = log_queue
     app.wait_for_logs = False
-    app.test_client = test_client
+    app.test_client = lambda: werkzeug.test.Client(app)
     app.global_proxy = global_proxy
 
     logger.debug("Plasma cylinder energized. Awaiting requests.")
@@ -186,17 +176,14 @@ def get_app(
 
 
 def configure_logging(log_level, log_handler):
-    log_queue = getattr(configure_logging, "log_queue", None)
-    log_listener = getattr(configure_logging, "log_listener", None)
-
-    if log_listener:
-        log_listener.stop()
+    # every app logs through the one "cylinder" logger, so the listener of the app before this one stops
+    if getattr(configure_logging, "log_listener", None):
+        configure_logging.log_listener.stop()
 
     log_queue = EvictQueue(log_queue_length)
     log_handler.setFormatter(log_formatter)
-
-    log_listener = logging.handlers.QueueListener(log_queue, log_handler)
-    log_listener.start()
+    configure_logging.log_listener = logging.handlers.QueueListener(log_queue, log_handler)
+    configure_logging.log_listener.start()
 
     logger = logging.getLogger("cylinder")
     logger.propagate = False
@@ -204,10 +191,7 @@ def configure_logging(log_level, log_handler):
     logger.handlers.clear()
     logger.addHandler(CustomQueueHandler(log_queue))
 
-    setattr(configure_logging, "log_queue", log_queue)
-    setattr(configure_logging, "log_listener", log_listener)
-
-    return logger, log_queue, log_listener
+    return logger, log_queue
 
 
 def handle_error(error, response, params, logger):
@@ -221,7 +205,7 @@ def handle_error(error, response, params, logger):
 
     is_redirect = isinstance(error, HTTPRedirect)
     is_server_error = response.status_code == 500  # noqa: PLR2004
-    handler = None if is_redirect else get_http_error_handler(response.status_code)
+    handler = None if is_redirect else get_module(find_processor([response.status_code])[0])
     if not handler and is_server_error:
         logger.error("".join(traceback.format_exception(error)))
     try:
@@ -231,12 +215,8 @@ def handle_error(error, response, params, logger):
             # The handler that failed is the 500 handler. It is not asked to answer for its own failure,
             # so that whatever it does, such as raising an alert, happens once. app() sends a plain 500.
             raise
-        # an exception in any other error handler becomes a 500 error
-        params["e"] = handler_error
-        handler = get_http_error_handler(500)
-        if not handler:
-            logger.error("".join(traceback.format_exception(handler_error)))
-        return process_module(handler, exception_response(handler_error, response), params, logger)
+        # an exception in any other error handler is a 500 error, and is handled like any other one
+        return handle_error(handler_error, response, params, logger)
     except werkzeug.exceptions.HTTPException as handler_error:
         # An error handler that aborts or redirects has the last word. No other error handler runs for
         # it, so that two handlers can never send a request back and forth.
@@ -254,22 +234,19 @@ def exception_response(error, response):
 
 
 def process_module(module, response, params, logger, shallow_request=False):
-    params.update({"response": response})
+    params["response"] = response
     if not module:
         return response
-    request = params["request"]
-    request.shallow = shallow_request
+    params["request"].shallow = shallow_request
     logger.debug("passing request to %s", module.__name__)
     start_time = time.time()
     try:
         response = validate_response(response, run_func_with_dict(params, module.main))
+    except werkzeug.exceptions.HTTPException:
+        raise
     except Exception as e:
-        if isinstance(e, werkzeug.exceptions.HTTPException):
-            raise e
-        else:
-            raise werkzeug.exceptions.InternalServerError(original_exception=e)
-    ms = round((time.time() - start_time) * 1000)
-    logger.debug("%s completed in %s ms", module.__name__, ms)
+        raise werkzeug.exceptions.InternalServerError(original_exception=e)
+    logger.debug("%s completed in %s ms", module.__name__, round((time.time() - start_time) * 1000))
     return response
 
 
@@ -341,46 +318,38 @@ def get_code(loader, path):
     return cached[1]
 
 
-def get_http_error_handler(error_code):
-    file_path, _ = find_processor([error_code])
-    return get_module(file_path)
+def get_processors(http_method, is_canonical):
+    # HEAD is answered by the GET files unless a head-specific file exists at the same path.
+    # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
+    methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
+    # A method is put into filenames, so it has to be letters only, and "default" already names the
+    # files for every other method. No file can be written for a method that is neither: only the
+    # default hooks run for it, and with no page to answer it, app() says it is not implemented.
+    if http_method == "DEFAULT" or not http_method.isalpha():
+        methods = []
 
+    # early hooks run from the site root down to the URL, and late hooks from the URL back up
+    early_hooks = find_hooks([*(f"eh.{method}" for method in methods), "eh.default"])[::-1]
 
-def get_processors(http_method):
-    try:
-        # HEAD is answered by the GET files unless a head-specific file exists at the same path.
-        # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
-        methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
-        # A method is put into filenames, so it has to be letters only, and "default" already names the
-        # files for every other method. No file can be written for a method that is neither: only the
-        # default hooks run for it, and with no page to answer it, app() says it is not implemented.
-        if http_method == "DEFAULT" or not http_method.isalpha():
-            methods = []
+    # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
+    # above a URL that goes below something that is not a directory, and no file is at such a URL.
+    url_file = None if get_remainder(0) else global_proxy.search_paths[0]
 
-        # early hooks run from the site root down to the URL, and late hooks from the URL back up
-        early_hooks = find_hooks([*(f"eh.{method}" for method in methods), "eh.default"])[::-1]
+    # No page serves a URL in another spelling than its own, and no static file is at one. The hooks still
+    # run for it, so that one that turns a visitor away answers before the URL is said not to exist.
+    if is_canonical and http_method in ("GET", "HEAD") and url_file and is_static_file(url_file):
+        processor = DirectFileServe
+        page_depth = 0
+    else:
+        # a method that no file can be named for is served by no page either, not even by a "default" one
+        processor, page_depth = find_page([*methods, "default"] if methods and is_canonical else [])
 
-        # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
-        # above a URL that goes below something that is not a directory, and no file is at such a URL.
-        url_file = None if get_remainder(0) else global_proxy.search_paths[0]
+    if processor:
+        global_proxy.param_dict["remainder"] = get_remainder(page_depth)
 
-        if http_method in ("GET", "HEAD") and url_file and is_static_file(url_file):
-            processor = DirectFileServe
-            page_depth = 0
-        elif methods:
-            processor, page_depth = find_page([*(f"ex.{method}" for method in methods), "ex.default"])
-        else:
-            processor = None
+    late_hooks = find_hooks([*(f"lh.{method}" for method in methods), "lh.default"])
 
-        if processor:
-            global_proxy.param_dict["remainder"] = get_remainder(page_depth)
-
-        late_hooks = find_hooks([*(f"lh.{method}" for method in methods), "lh.default"])
-
-        return (early_hooks, processor, late_hooks)
-
-    except Exception as e:
-        raise werkzeug.exceptions.InternalServerError(original_exception=e)
+    return (early_hooks, processor, late_hooks)
 
 
 def is_static_file(path):
@@ -392,17 +361,18 @@ def is_static_file(path):
     return not is_hidden and not is_python and is_exact_file(str(path))
 
 
-def find_page(suffix_list):
+def find_page(methods):
     """Return (module, depth) for the most specific page handler that serves the URL.
 
-    A handler serves its own path. It serves the paths below it only if it asks for "remainder", so for
-    those paths one that does not ask is passed over as if it were not there.
+    An "ex" file serves its own path. A "tree" file serves its own path and every path below it, so it
+    is the only kind looked for above the path of the URL. At one path the method counts before the
+    kind: "ex.get", then "tree.get", then "ex.default", then "tree.default".
     """
-    for path, depth in find_processors(suffix_list):
-        page = get_module(path)
-        is_own_path = not get_remainder(depth)
-        if is_own_path or any(param.name == "remainder" for param in injected_parameters(page.main)):
-            return page, depth
+    for depth, path in enumerate(global_proxy.search_paths):
+        kinds = ("tree",) if get_remainder(depth) else ("ex", "tree")
+        for suffix in [f"{kind}.{method}" for method in methods for kind in kinds]:
+            if is_exact_file(f"{path}.{suffix}.py"):
+                return get_module(f"{path}.{suffix}.py"), depth
     return None, None
 
 
@@ -470,27 +440,76 @@ def get_remainder(depth):
 
 
 def get_url_segments(url_path_str):
-    """Return the segments of a URL path, leaving out the ones that do not name anything in the site."""
+    """Return the segments of a URL path, leaving out the ones that do not name anything in the site.
+
+    A path that anything is left out of is not served: app() compares it with the path that the segments
+    spell. Its segments are still used, to find the hooks and the error handlers on the way to the page
+    that it resembles.
+    """
     url_path_str = url_path_str.replace("\\", "/")  # path traversal protection
     # ".." is dropped as path traversal protection; "." because pathlib would discard it anyway
     return [part for part in url_path_str.split("/") if part and part != ".." and part != "."]
 
 
-def get_search_paths(site_path, url_segments):
+def get_search_paths(site_path, url_segments, params):
     """Return the paths that a handler file can be named after, the most specific first.
 
     The file for a path is in the directory above it, so nothing can match below a directory that does
     not exist under that exact name, and the paths stop there. The work done for a request then depends
     on how deep the site is, and not on how long a URL the client sends.
+
+    Where a placeholder stands for a segment, the path has the name of the placeholder in the segment's
+    place, and the segment is added to params as the value of the parameter the placeholder names.
     """
     results = deque([site_path])
-    for part in url_segments:
+    for segment in url_segments:
         if not (os.path.isdir(results[0]) and has_exact_name(results[0])):
             break
+        placeholder = find_placeholder(results[0], segment)
+        if placeholder:
+            if placeholder[1:-1] in params:
+                raise ValueError(f"{placeholder} in {results[0]} has the name of another parameter")
+            params[placeholder[1:-1]] = segment
         # Built from a string, not with the "/" operator. On windows the operator reads a segment
         # such as "D:foo" as a path on another drive, and "C:foo" as plain "foo".
-        results.appendleft(pathlib.Path(f"{results[0]}{os.sep}{part}"))
+        results.appendleft(pathlib.Path(f"{results[0]}{os.sep}{placeholder or segment}"))
     return results
+
+
+def find_placeholder(directory, segment):
+    """Return the placeholder in directory that stands for a URL segment, or None if none does.
+
+    A name in braces that could be the name of a parameter, such as {user_id}, stands for any one
+    segment. It does not stand for a segment that something in the directory is named for, whatever that
+    is: if a hook is all there is for /users/admin, the hook still has to run for that URL.
+    """
+    names, placeholders = list_names(directory)
+    if not placeholders or (segment in names and segment not in placeholders):
+        return None
+    if len(placeholders) > 1:
+        raise ValueError(f"{directory} has more than one placeholder: {', '.join(placeholders)}")
+    return placeholders[0]
+
+
+def list_names(directory):
+    """Return (names, placeholders): what the files and directories in directory are named for.
+
+    The file users.ex.get.py, the file users.404.py and the directory users are all named for "users".
+
+    A directory is read again only when its modification time changes, which adding, removing or
+    renaming something in it does. A time less than two seconds old is not relied on: some filesystems
+    keep times in whole seconds, and there a file added later in the same second leaves the time as it
+    was.
+    """
+    version = os.stat(directory).st_mtime_ns
+    cached = directory_names.get(directory)
+    if not cached or cached[0] != version:
+        names = {handler_suffix.sub("", entry) for entry in os.listdir(directory)}
+        in_braces = (name for name in names if name.startswith("{") and name.endswith("}"))
+        cached = (version, names, sorted(name for name in in_braces if name[1:-1].isidentifier()))
+        if time.time_ns() - version > 2 * 10**9:
+            directory_names[directory] = cached
+    return cached[1:]
 
 
 def injected_parameters(func):
@@ -584,21 +603,7 @@ class HTTPRedirect(werkzeug.exceptions.HTTPException):
     name = "HTTPRedirect"
 
 
-class RedirectMovedPermanently(HTTPRedirect):
-    code = 301
-
-
-class RedirectFound(HTTPRedirect):
-    code = 302
-
-
-class RedirectSeeOther(HTTPRedirect):
-    code = 303
-
-
-class RedirectTemporaryRedirect(HTTPRedirect):
-    code = 307
-
-
-class RedirectPermanentRedirect(HTTPRedirect):
-    code = 308
+# abort() raises the class it finds for a status, so each status that redirects has a class of its own
+redirects = {
+    code: type(f"Redirect{code}", (HTTPRedirect,), {"code": code}) for code in (301, 302, 303, 307, 308)
+}

@@ -3,6 +3,71 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
+## 0.5.0
+
+### Changed in 0.5.0
+
+-   **A page handler serves the paths beneath it only when it is named `.tree.`** A handler used to take on
+    the paths beneath its own by asking for `remainder`, so a parameter decided routing. The filename
+    decides it now, like everything else about a route: `files.tree.get.py` serves `/files` and every path
+    beneath it that has no closer match, and `files.ex.get.py` serves `/files` only. **Rename every page
+    handler that serves deeper paths from `<name>.ex.<method>.py` to `<name>.tree.<method>.py`. They are
+    the page handlers that have `remainder` among their parameters.** One that is not renamed serves its
+    own path only: the URLs beneath it get a `404`, or a `501` for a method other than `GET` and `HEAD`,
+    and its `remainder` is always `[]`. `remainder` is still passed to any handler, hook, or error handler
+    that asks for it, and asking no longer changes anything. At the same path and for the same method, an
+    `.ex.` file wins over a `.tree.` file. A handler file that is passed over is no longer run to see what
+    it asks for, so the code at the top of it does not run for that request. See
+    [Handlers for a whole tree](routing.md#handlers-for-a-whole-tree).
+-   **A name in braces is a placeholder.** A file or directory named `{name}`, where `name` is a Python
+    identifier, now answers for any one segment of a URL. It used to match only a segment spelled the same
+    way, braces included. **If a webapp has a file or directory with such a name, rename it.**
+-   **A file that is added, removed, or renamed is noticed through the modification time of its
+    directory.** Cylinder used to look for each file by name on every request. It now reads the names in
+    each directory on the way to a URL, keeps them, and reads them again when the modification time of the
+    directory changes. **If a deployment tool puts the modification times of directories back after
+    changing what is in them, restart the app after deploying.** See
+    [Reloading and restarts](operations.md#reloading-and-restarts).
+-   **A URL is served in one spelling only.** `/users/`, `/users//123`, `/./users`, `/x/../users`, and a
+    path with a backslash in it used to be answered as the URL they resemble. A rule in a reverse proxy, a
+    firewall, or a CDN that named `/admin` did not apply to `//admin` or `/admin/`, and Cylinder served the
+    page all the same. Such a URL is now answered like any other that no page serves: the hooks on the way
+    to it run, and then the error handler for `404`, or for `501` when the method is not `GET` or `HEAD`.
+    **If a link, a form, or a client of an API uses a URL with a slash at the end or a slash too many,
+    correct it, or add [the hook that redirects](hooks.md#example-redirecting-a-stray-slash).** See
+    [One spelling for each URL](routing.md#one-spelling-for-each-url).
+-   **The exception classes for redirects have no names of their own.** `cylinder.RedirectFound` and the
+    four classes like it are gone. `cylinder.HTTPRedirect`, which every redirect is an instance of, is
+    unchanged, and `e.code` says which redirect it is. Nothing in the documentation used the names, so this
+    matters only to code that caught one of them.
+
+### Fixed in 0.5.0
+
+-   **What a `500` handler aborts with is final, whatever it is answering for.** When an error handler
+    raised an exception and the `500` handler then redirected or aborted with another status, the client
+    got a plain `500`. It now gets what the `500` handler chose, as it already did when the exception came
+    from a page handler. See
+    [Aborting from an error handler](errors.md#aborting-from-an-error-handler-or-from-app_map).
+
+### Added in 0.5.0
+
+-   **Placeholders put the dynamic part of a URL in a filename.** `users/{user_id}.ex.get.py` handles
+    `/users/123`, and `main()` can ask for `user_id`, which is `"123"`. A placeholder stands for exactly
+    one segment, so `/users/123/extra` is a `404` without any code. It can be a directory, which routes a
+    nested URL such as `/users/123/posts/456`, and hooks and error handlers can be named with one. A file
+    or directory named for a segment always wins over a placeholder. See
+    [Placeholders](routing.md#placeholders).
+-   **Python 3.14 and 3.15 are listed as supported.** The tests now run on Python 3.15, the newest release,
+    as well as on 3.10, the oldest that Cylinder supports.
+
+### Documentation in 0.5.0
+
+-   [Building a JSON API](json-apis.md) uses a placeholder for `/API/users/<id>`, so its handlers no longer
+    take a path apart. Its new section on [nested resources](json-apis.md#nested-resources) replaces the
+    advice in Routing to keep URLs flat, which described a limit that placeholders remove.
+-   Security explains that
+    [a placeholder's value comes from the client](security.md#a-placeholders-value-comes-from-the-client).
+
 ## 0.4.1
 
 ### Fixed in 0.4.1
@@ -34,7 +99,7 @@ upgrade.
 
 ### Documentation in 0.4.1
 
--   Routing explains why to [keep URLs flat](routing.md#keep-urls-flat): nothing is routed beneath a
+-   Routing explains why to [keep URLs flat](json-apis.md#nested-resources): nothing is routed beneath a
     dynamic segment, so `/users/123/posts/456` is better served as `/posts/456`, with relationships such as
     `/posts?user=123` in the query string.
 
