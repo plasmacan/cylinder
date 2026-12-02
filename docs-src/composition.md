@@ -313,7 +313,7 @@ def app_map(request):
 An early hook can then leave something for the page handler:
 
 ```python
-# admin.early.default.py
+# admin.hook.early.py
 def main(request, response, g):
     g.user = look_up_user(request)
     return response

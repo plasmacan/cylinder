@@ -7,18 +7,16 @@ Everything on one page, for looking things up. Each entry links to the page that
 A webapp named `webapp1` in the directory `my_webapps` consists of the directory `my_webapps/webapp1` and
 the files beside it whose names start with `webapp1.`
 
-| Filename pattern           | Example                | What it is                                                     |
-| -------------------------- | ---------------------- | -------------------------------------------------------------- |
-| `<name>.page.<method>.py`  | `bar.page.get.py`      | [Page handler](routing.md) for one HTTP method                 |
-| `<name>.page.default.py`   | `bar.page.default.py`  | Page handler for any method without a file of its own          |
-| `<name>.tree.<method>.py`  | `files.tree.get.py`    | Page handler for its own path and [every path beneath][sub]    |
-| `<name>.tree.default.py`   | `foo.tree.default.py`  | The same, for any method without a file of its own             |
-| `<name>.early.<method>.py` | `foo.early.get.py`     | [Early hook](hooks.md): runs before the page handler           |
-| `<name>.early.default.py`  | `foo.early.default.py` | Early hook for any method without a hook of its own            |
-| `<name>.late.<method>.py`  | `foo.late.post.py`     | [Late hook](hooks.md): runs after the page handler             |
-| `<name>.late.default.py`   | `foo.late.default.py`  | Late hook for any method without a hook of its own             |
-| `<name>.<status>.py`       | `webapp1.404.py`       | [Error handler](errors.md#error-handler-files) for a status    |
-| anything else              | `logo.png`             | A file, sent only [where a handler serves it](static-files.md) |
+| Filename pattern          | Example               | What it is                                                     |
+| ------------------------- | --------------------- | -------------------------------------------------------------- |
+| `<name>.page.<method>.py` | `bar.page.get.py`     | [Page handler](routing.md) for one HTTP method                 |
+| `<name>.page.default.py`  | `bar.page.default.py` | Page handler for any method without a file of its own          |
+| `<name>.tree.<method>.py` | `files.tree.get.py`   | Page handler for its own path and [every path beneath][sub]    |
+| `<name>.tree.default.py`  | `foo.tree.default.py` | The same, for any method without a file of its own             |
+| `<name>.hook.early.py`    | `foo.hook.early.py`   | [Early hook](hooks.md): runs before the page handler           |
+| `<name>.hook.late.py`     | `foo.hook.late.py`    | [Late hook](hooks.md): runs after the page handler             |
+| `<name>.<status>.py`      | `webapp1.404.py`      | [Error handler](errors.md#error-handler-files) for a status    |
+| anything else             | `logo.png`            | A file, sent only [where a handler serves it](static-files.md) |
 
 [sub]: routing.md#handlers-for-a-whole-tree
 
@@ -30,6 +28,9 @@ the files beside it whose names start with `webapp1.`
 -   A `.page.` handler named `foo` serves `/foo` and nothing beneath it. A `.tree.` page handler named
     `foo` serves `/foo` and every path beneath it that has no closer match.
 -   A hook named `foo` covers `/foo` and every path beneath it, together with the hooks above and below it.
+    It is not named for a method, and runs [for every one](hooks.md#hooks-and-http-methods).
+-   Every handler file ends in three parts, of which the middle one says what the file is: `page`, `tree`,
+    or `hook`. An error handler ends in its status. So a filename can be read in one way only.
 -   An error handler named `foo` covers errors raised for `/foo` and every path beneath it.
 
 ## How a request is matched

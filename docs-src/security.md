@@ -59,18 +59,22 @@ untouched. It is as trustworthy as a query parameter, which is to say not at all
 -   A value in the URL is not a permission. `/users/123/settings` says which user is being asked about, not
     that the visitor is user `123`. Compare it with the logged-in user, in a hook named for the placeholder
     or in the handler.
--   A name takes its URL away from the placeholder. Once `users/admin.early.default.py` exists,
-    `/users/admin` is answered only by files named `admin`, and never by `{user_id}.page.get.py`. A hook
-    written for one value therefore cannot be skipped, and that URL needs a page of its own.
+-   A name takes its URL away from the placeholder. Once `users/admin.hook.early.py` exists, `/users/admin`
+    is answered only by files named `admin`, and never by `{user_id}.page.get.py`. A hook written for one
+    value therefore cannot be skipped, and that URL needs a page of its own.
 
-## A hook covers the methods in its name
+## A hook runs for every method
 
 Every hook between the site root and a URL runs, so a hook added for one section cannot switch off a check
-made by a hook above it. What a hook does not cover is a method that its name leaves out.
+made by a hook above it. And a hook is [not named for a method](hooks.md#hooks-and-http-methods), so no
+method is left out of a check that a hook makes, and no file beside a hook can answer in its place for one.
 
--   Name enforcing hooks `.default`. A hook named `.get` does not run for `POST`.
--   At one path, a hook for the exact method runs in place of the `.default` hook at that path. If
-    `admin.early.default.py` checks authentication, an `admin.early.post.py` beside it has to check it too.
+-   A hook that lets some requests through says which ones in its own code, such as
+    `if request.method == "OPTIONS": return response`. Read every such line as an exception to the check.
+-   A file that is still named as a hook used to be, for a method, is an error and is not passed over. With
+    `admin.early.default.py` in a directory, every request that looks in that directory gets a `500`, and
+    the log says what to name the file. A hook that was not renamed therefore cannot stop checking without
+    anyone noticing.
 -   Keep a hook as a file of its own. Cylinder [passes over links](static-files.md#what-is-never-served),
     so a hook that is a symbolic link does not run. To share a check between sections, import it from a
     module.
@@ -88,9 +92,8 @@ with error pages and redirects as well as with successful pages.
 That includes the `404` or `405` for a request that no page handler serves: the early hooks run before
 Cylinder turns the request down.
 
-Prefer a late hook at the root, named `.default`, for headers that must not be missing or changed. It runs
-last on every response, after every other hook, and it gets the final say over anything they or a handler
-set.
+Prefer a late hook at the root for headers that must not be missing or changed. It runs last on every
+response, after every other hook, and it gets the final say over anything they or a handler set.
 
 The reverse also applies: a header set before an abort stays on the error response. Do not set
 `Cache-Control: public` or a similar success-only header before the last point where a handler might abort,

@@ -7,6 +7,38 @@ upgrade.
 
 ### Changed since 0.6.0
 
+-   **A hook is named `.hook.early` or `.hook.late`, and no longer for a method.** A hook was named for a
+    method, as a page handler is: `admin.early.get.py` ran for `GET`, and `admin.early.default.py` for
+    every method that had no hook of its own at that path. So a check in a hook could miss a method, in
+    three ways. A hook named `.get` did not run for a `POST`. A hook for one method, put beside a
+    `.default` hook, ran in its place: adding `admin.early.post.py` took the login check in
+    `admin.early.default.py` away from every `POST`. And a method that no file can be named for ran only
+    the `.default` hooks. A hook now runs for every request beneath its path, whatever the method, and is
+    named for what it is: `admin.hook.early.py`, `admin.hook.late.py`. One that treats a method differently
+    checks `request.method`. The word `hook` in the middle keeps every filename to one reading:
+    `book.page.early.py` is the page that answers a method called `EARLY`, and cannot be taken for a hook.
+    **Rename every hook file when you upgrade. A `.default` hook is renamed as it is. A hook that was named
+    for a method now runs for every method, so give it a check on `request.method` first, and remember that
+    a `.get` hook ran for `HEAD` too. Where a path had both, put the two into one file. A file that keeps
+    its old name is an error, and is not passed over: every request that looks in its directory gets a
+    `500`, and the log says what to name the file.** This script renames the `.default` hooks beneath the
+    directory it is run in, and lists the others for you to do by hand:
+
+    ```python
+    # rename_hooks.py: run it once, in the directory that holds your webapps
+    import pathlib
+    import re
+
+    for path in sorted(pathlib.Path(".").rglob("*.py")):
+        old = re.fullmatch(r"(.+)\.(early|late)\.([a-z]+)\.py", path.name)
+        if old and old[3] == "default":
+            path.rename(path.with_name(f"{old[1]}.hook.{old[2]}.py"))
+        elif old:
+            print(f"by hand: {path} was for {old[3].upper()} only")
+    ```
+
+    See [Hooks and HTTP methods](hooks.md#hooks-and-http-methods).
+
 -   **`__name__` in a handler file can have a number after the path.** It was always the path of the file.
     It still is, except while another request is running the top-level code of the same file: for that long
     it is the path with a number after it, such as `users.page.get.py#2`. Each request runs a handler file
@@ -127,7 +159,7 @@ upgrade.
 
 -   Routing says that [links are passed over](static-files.md#what-is-never-served): nothing is served or
     run through a symbolic link or a Windows junction. That was already so, and nothing said it. Security
-    adds what follows for [a hook that is a link](security.md#a-hook-covers-the-methods-in-its-name).
+    adds what follows for [a hook that is a link](security.md#a-hook-runs-for-every-method).
 -   [Building a JSON API](json-apis.md#refusing-other-methods) no longer writes a `.default` file for each
     resource to refuse other methods, because the `405` now needs no code.
 -   [Static files](static-files.md) has a page of its own. It holds the sections on caching, compressed

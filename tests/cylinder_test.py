@@ -297,8 +297,9 @@ def test_custom_method(foo_site_client):
     response = foo_site_client.open("/custom_method", method="BLARG")
     assert response.status_code == 200
     assert b"blarg" in response.data
+    # the hooks at the site root run for a method of the site's own as for any other
     assert response.headers["Early_hook"] == "good"
-    assert response.headers["Late_hook"] == "alright"
+    assert response.headers["Late_hook"] == "good"
 
 
 def test_minimum_site(minimum_site_client):
@@ -547,16 +548,17 @@ def test_head_falls_back_to_get_handler_without_body(head_site_client):
     assert head_response.headers["Content-Length"] == get_response.headers["Content-Length"]
 
 
-def test_head_falls_back_to_get_hooks(head_site_client):
+def test_hooks_run_for_a_head_request(head_site_client):
     response = head_site_client.head("/")
-    assert response.headers["Early-Hook"] == "get"
-    assert response.headers["Late-Hook"] == "get"
+    assert response.headers["Early-Hook"] == "root"
+    assert response.headers["Late-Hook"] == "root"
 
 
-def test_head_handler_and_hook_win_over_get_at_the_same_path(head_site_client):
+def test_head_handler_wins_over_get_at_the_same_path(head_site_client):
     response = head_site_client.head("/custom")
     assert response.headers["Page"] == "custom-head"
-    assert response.headers["Early-Hook"] == "head"
+    # the hook at /custom ran after the one at the site root
+    assert response.headers["Early-Hook"] == "custom"
     assert response.data == b""
     assert head_site_client.get("/custom").headers["Page"] == "custom-get"
 
@@ -584,7 +586,7 @@ def test_head_static_file(head_site_client):
     assert head_response.data == b""
     assert head_response.headers["Content-Type"] == get_response.headers["Content-Type"]
     assert head_response.headers["Content-Length"] == get_response.headers["Content-Length"]
-    assert head_response.headers["Late-Hook"] == "get"
+    assert head_response.headers["Late-Hook"] == "root"
 
 
 def _get_and_close(close_site, path):
@@ -1230,7 +1232,7 @@ def test_error_after_a_static_file_drops_the_headers_that_describe_the_file(tmp_
     (tmp_path / "site.tree.get.py").write_text(FILE_SERVER)
     client = _tmp_site_client(tmp_path, caplog)
     assert "ETag" in client.get("/style.css").headers
-    (tmp_path / "site.late.get.py").write_text("def main(abort):\n    abort(403)\n")
+    (tmp_path / "site.hook.late.py").write_text("def main(abort):\n    abort(403)\n")
 
     response = client.get("/style.css")
 
@@ -1270,8 +1272,8 @@ def test_late_hook_can_cache_the_files_of_a_directory_and_nothing_else(tmp_path,
     (tmp_path / "site" / "assets").mkdir(parents=True)
     (tmp_path / "site" / "assets" / "app.css").write_text("body {}\n")
     (tmp_path / "site" / "assets.tree.get.py").write_text(FILE_SERVER)
-    (tmp_path / "site" / "assets.late.get.py").write_text(ASSETS_HOOK)
-    (tmp_path / "site" / "assets.early.get.py").write_text(
+    (tmp_path / "site" / "assets.hook.late.py").write_text(ASSETS_HOOK)
+    (tmp_path / "site" / "assets.hook.early.py").write_text(
         'def main(request, response, abort):\n    if "login" in request.args:\n        abort(302, "/login")\n'
         "    return response\n"
     )
@@ -1407,7 +1409,7 @@ def test_path_below_a_handler_goes_to_the_nearest_tree_handler_above(tmp_path, c
 
 def test_early_hook_runs_before_a_url_that_no_page_serves_is_turned_down(tmp_path, caplog):
     (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
-    (tmp_path / "site.early.get.py").write_text(
+    (tmp_path / "site.hook.early.py").write_text(
         "def main(request, response, abort):\n"
         '    response.headers["X-Early"] = "ran"\n'
         '    if "anonymous" in request.args:\n'
@@ -1429,7 +1431,7 @@ def test_url_that_no_page_serves_is_answered_by_the_error_handler_and_the_late_h
     (tmp_path / "site.page.post.py").write_text(HOME_PAGE)
     (tmp_path / "site.404.py").write_text('def main(remainder):\n    return "nothing at " + "/".join(remainder)\n')
     (tmp_path / "site.405.py").write_text('def main(request):\n    return "no way to " + request.method\n')
-    (tmp_path / "site.late.default.py").write_text(
+    (tmp_path / "site.hook.late.py").write_text(
         'def main(response):\n    response.headers["X-Late"] = "ran"\n    return response\n'
     )
     client = _tmp_site_client(tmp_path, caplog)
@@ -1602,7 +1604,7 @@ def test_allow_lists_only_the_files_that_a_request_can_reach(tmp_path, caplog):
         # a method is put into filenames in lowercase letters, and hooks and error handlers are not pages
         "site/report.page.Get.py": HOME_PAGE,
         "site/report.page.f12.py": HOME_PAGE,
-        "site/report.early.default.py": _hook("early"),
+        "site/report.hook.early.py": _hook("early"),
         "site/report.404.py": 'def main():\n    return "nothing here"\n',
     })
 
@@ -1613,7 +1615,7 @@ def test_allow_lists_only_the_files_that_a_request_can_reach(tmp_path, caplog):
 
 def test_early_hook_answers_before_a_405_says_which_methods_a_url_has(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site/admin.early.default.py": 'def main(request, abort):\n    abort(401)\n',
+        "site/admin.hook.early.py": 'def main(request, abort):\n    abort(401)\n',
         "site/admin/reports.page.get.py": HOME_PAGE,
     })
 
@@ -1648,12 +1650,12 @@ def _hook_chain_site(tmp_path, caplog, files):
 
 def test_early_hooks_run_from_the_root_down_and_late_hooks_back_up(tmp_path, caplog):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.early.default.py": _hook("root-early"),
-        "site/admin.early.default.py": _hook("admin-early"),
-        "site/admin/reports.early.default.py": _hook("reports-early"),
-        "site/admin/reports.late.default.py": _hook("reports-late"),
-        "site/admin.late.default.py": _hook("admin-late"),
-        "site.late.default.py": _hook("root-late"),
+        "site.hook.early.py": _hook("root-early"),
+        "site/admin.hook.early.py": _hook("admin-early"),
+        "site/admin/reports.hook.early.py": _hook("reports-early"),
+        "site/admin/reports.hook.late.py": _hook("reports-late"),
+        "site/admin.hook.late.py": _hook("admin-late"),
+        "site.hook.late.py": _hook("root-late"),
     })
 
     response = client.get("/admin/reports")
@@ -1667,8 +1669,8 @@ def test_early_hooks_run_from_the_root_down_and_late_hooks_back_up(tmp_path, cap
 def test_early_hook_above_still_applies_when_a_section_adds_its_own(tmp_path, caplog):
     # the root hook is the site's authentication; the hook added for /admin must not switch it off
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.early.default.py": _hook("root-early", 'abort(401) if "anonymous" in request.args else None\n    return response'),
-        "site/admin.early.default.py": _hook("admin-early"),
+        "site.hook.early.py": _hook("root-early", 'abort(401) if "anonymous" in request.args else None\n    return response'),
+        "site/admin.hook.early.py": _hook("admin-early"),
     })
 
     assert client.get("/admin/reports").status_code == 200
@@ -1680,9 +1682,9 @@ def test_early_hook_above_still_applies_when_a_section_adds_its_own(tmp_path, ca
 
 def test_late_hooks_all_run_after_an_early_hook_aborts(tmp_path, caplog):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.early.default.py": _hook("root-early", 'abort(403) if "blocked" in request.args else None\n    return response'),
-        "site/admin.late.default.py": _hook("admin-late"),
-        "site.late.default.py": _hook("root-late"),
+        "site.hook.early.py": _hook("root-early", 'abort(403) if "blocked" in request.args else None\n    return response'),
+        "site/admin.hook.late.py": _hook("admin-late"),
+        "site.hook.late.py": _hook("root-late"),
     })
 
     assert client.post("/admin/reports").headers.getlist("Ran") == ["root-early", "page", "admin-late", "root-late"]
@@ -1692,21 +1694,86 @@ def test_late_hooks_all_run_after_an_early_hook_aborts(tmp_path, caplog):
     assert response.headers.getlist("Ran") == ["root-early", "admin-late", "root-late"]
 
 
-def test_one_hook_runs_at_each_path_the_exact_method_before_default(tmp_path, caplog):
+@pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "DELETE", "MOVE"])
+def test_hooks_run_for_every_method(tmp_path, caplog, method):
+    # a hook is not named for a method, so no method is left out of a check that a hook makes
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.early.default.py": _hook("root-default"),
-        "site/admin.early.get.py": _hook("admin-get"),
-        "site/admin.early.default.py": _hook("admin-default"),
+        "site.hook.early.py": _hook("root-early"),
+        "site/admin.hook.early.py": _hook("admin-early"),
+        "site/admin.hook.late.py": _hook("admin-late"),
     })
 
-    assert client.get("/admin/reports").headers.getlist("Ran") == ["root-default", "admin-get", "page"]
-    assert client.post("/admin/reports").headers.getlist("Ran") == ["root-default", "admin-default", "page"]
+    assert client.open("/admin/reports", method=method).headers.getlist("Ran") == [
+        "root-early", "admin-early", "page", "admin-late"
+    ]
+
+
+@pytest.mark.parametrize("old_name", ["admin.early.default.py", "admin.early.get.py", "admin.late.post.py"])
+def test_hook_that_is_still_named_for_a_method_is_an_error(tmp_path, caplog, old_name):
+    # A hook was named for a method once. One that kept that name would no longer run, and whatever it
+    # checks would be left unchecked without a word. So the request is turned down, and the log says why.
+    client = _hook_chain_site(tmp_path, caplog, {f"site/{old_name}": _hook("old")})
+
+    response = client.get("/admin/reports")
+
+    assert response.status_code == 500
+    assert response.headers.getlist("Ran") == []
+    assert old_name in caplog.text
+    assert f"admin.hook.{old_name.split('.')[1]}.py" in caplog.text
+
+
+@pytest.mark.parametrize("method", ["HOOK", "EARLY", "LATE"])
+def test_method_named_like_a_word_in_a_hook_filename_does_not_make_a_page_of_a_hook(tmp_path, caplog, method):
+    client = _site_of(tmp_path, caplog, {
+        "site/book.hook.early.py": _hook("book-early"),
+        "site/book.hook.late.py": _hook("book-late"),
+        "site/book.page.get.py": HOME_PAGE,
+    })
+
+    response = client.open("/book", method=method)
+
+    # the hooks ran as hooks, and nothing answered as the page for the method
+    assert _status_and_allow(response) == (405, "GET, HEAD")
+    assert response.headers.getlist("Ran") == ["book-early", "book-late"]
+
+
+def test_page_for_a_method_named_early_is_not_a_hook_for_another_url(tmp_path, caplog):
+    # Were a hook named book.page.early.py, with no word between, this file would be two things at once:
+    # the page that answers EARLY at /book, and the early hook for /book.page.
+    client = _site_of(tmp_path, caplog, {
+        "site/book.page.early.py": _hook("page-for-early", 'return "the page for EARLY at /book"'),
+        "site/book.page/inner.page.get.py": HOME_PAGE,
+    })
+
+    assert client.open("/book", method="EARLY").text == "the page for EARLY at /book"
+    response = client.get("/book.page/inner")
+    assert (response.text, response.headers.getlist("Ran")) == ("home", [])
+
+
+JSON_ONLY_HOOK_FROM_THE_HOOKS_GUIDE = """\
+def main(request, response, abort):
+    if request.method not in ("GET", "HEAD") and not request.is_json:
+        abort(415)
+    return response
+"""
+
+
+def test_hook_from_the_hooks_guide_checks_the_method_itself(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/API.hook.early.py": JSON_ONLY_HOOK_FROM_THE_HOOKS_GUIDE,
+        "site/API/users.page.default.py": HOME_PAGE,
+    })
+
+    assert [client.get("/API/users").status_code, client.head("/API/users").status_code] == [200, 200]
+    assert client.post("/API/users", json={"name": "x"}).status_code == 200
+    assert client.post("/API/users", data="name=x").status_code == 415
+    assert client.delete("/API/users").status_code == 415
 
 
 def test_late_hooks_above_still_run_after_one_below_them_fails(tmp_path, caplog):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site/admin.late.default.py": _hook("admin-late", "1 / 0"),
-        "site.late.default.py": _hook("root-late"),
+        "site/admin.hook.late.py": _hook("admin-late", "1 / 0"),
+        "site.hook.late.py": _hook("root-late"),
     })
 
     response = client.get("/admin/reports")
@@ -1716,10 +1783,10 @@ def test_late_hooks_above_still_run_after_one_below_them_fails(tmp_path, caplog)
     assert response.headers.getlist("Ran") == ["page", "admin-late", "root-late"]
 
 
-def test_method_that_cannot_name_a_file_runs_the_default_hooks_and_no_page(tmp_path, caplog):
+def test_method_that_cannot_name_a_file_runs_the_hooks_and_no_page(tmp_path, caplog):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.early.default.py": _hook("root-early"),
-        "site.late.default.py": _hook("root-late"),
+        "site.hook.early.py": _hook("root-early"),
+        "site.hook.late.py": _hook("root-late"),
     })
 
     assert client.open("/admin/reports", method="MOVE").headers.getlist("Ran") == [
@@ -1784,10 +1851,10 @@ def _record_calls(monkeypatch, *functions):
 
 def test_each_directory_is_read_once_in_a_request(tmp_path, caplog, monkeypatch):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site.early.default.py": _hook("root-early"),
-        "site/admin.early.default.py": _hook("admin-early"),
-        "site/admin.late.default.py": _hook("admin-late"),
-        "site.late.default.py": _hook("root-late"),
+        "site.hook.early.py": _hook("root-early"),
+        "site/admin.hook.early.py": _hook("admin-early"),
+        "site/admin.hook.late.py": _hook("admin-late"),
+        "site.hook.late.py": _hook("root-late"),
     })
     # the directories were made a moment ago, so nothing that is read from them is kept for the next request
     read = _record_calls(monkeypatch, (os, "scandir"))
@@ -1804,7 +1871,7 @@ def _site_with_names_in_mixed_case(tmp_path, caplog):
     """
     (tmp_path / "site" / "Admin" / "2024").mkdir(parents=True)
     (tmp_path / "site.tree.get.py").write_text(FILE_SERVER)
-    (tmp_path / "site" / "Admin.early.default.py").write_text(_hook("admin-hook"))
+    (tmp_path / "site" / "Admin.hook.early.py").write_text(_hook("admin-hook"))
     (tmp_path / "site" / "Admin" / "Report.page.get.py").write_text('def main():\n    return "report"\n')
     (tmp_path / "site" / "Admin" / "Logo.txt").write_text("logo")
     (tmp_path / "site" / "Admin" / "2024" / "Notes.txt").write_text("notes")
@@ -1897,7 +1964,7 @@ def test_nothing_is_reached_through_a_symbolic_link(tmp_path, caplog):
     _symlink_or_skip(tmp_path / "site" / "notes.txt", tmp_path / "elsewhere" / "notes.txt")
     _symlink_or_skip(tmp_path / "site" / "linked", tmp_path / "elsewhere")
     _symlink_or_skip(tmp_path / "site" / "page.page.get.py", tmp_path / "elsewhere" / "page.page.get.py")
-    _symlink_or_skip(tmp_path / "site.early.default.py", tmp_path / "elsewhere" / "hook.py")
+    _symlink_or_skip(tmp_path / "site.hook.early.py", tmp_path / "elsewhere" / "hook.py")
 
     response = client.get("/plain.txt")
     assert (response.text, response.headers.getlist("Ran")) == ("plain", [])
@@ -2008,9 +2075,9 @@ def test_url_in_any_other_spelling_is_not_found(tmp_path, caplog, path):
 
 def test_hooks_and_error_handlers_still_answer_for_a_url_in_another_spelling(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, SITE_WITH_ONE_SPELLING_PER_URL | {
-        "site.early.default.py": _hook("root-early", 'abort(401) if "anonymous" in request.args else None\n    return response'),
-        "site/users.early.default.py": _hook("users-early"),
-        "site.late.default.py": _hook("root-late"),
+        "site.hook.early.py": _hook("root-early", 'abort(401) if "anonymous" in request.args else None\n    return response'),
+        "site/users.hook.early.py": _hook("users-early"),
+        "site.hook.late.py": _hook("root-late"),
         "site.404.py": 'def main():\n    return "no such page"\n',
     })
 
@@ -2042,7 +2109,7 @@ def main(request, response, abort):
 
 
 def test_redirect_hook_from_the_hooks_guide_sends_a_stray_slash_to_the_page(tmp_path, caplog):
-    files = SITE_WITH_ONE_SPELLING_PER_URL | {"site.early.default.py": REDIRECT_HOOK_FROM_THE_HOOKS_GUIDE}
+    files = SITE_WITH_ONE_SPELLING_PER_URL | {"site.hook.early.py": REDIRECT_HOOK_FROM_THE_HOOKS_GUIDE}
     client = _site_of(tmp_path, caplog, files)
 
     redirect = client.get("/users/")
@@ -2084,7 +2151,7 @@ def test_placeholder_stands_for_one_segment_and_passes_it_by_name(tmp_path, capl
 
 def test_placeholders_nest_and_reach_hooks_and_error_handlers(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
-        "site/users/{user_id}.early.default.py": (
+        "site/users/{user_id}.hook.early.py": (
             'def main(response, user_id):\n    response.headers["Hook-Saw"] = user_id\n    return response\n'
         ),
         "site/users/{user_id}.404.py": 'def main(user_id):\n    return "nothing there for " + user_id\n',
@@ -2107,7 +2174,7 @@ def test_name_of_its_own_wins_over_a_placeholder(tmp_path, caplog):
         "site/users/{user_id}/posts.page.get.py": 'def main(user_id):\n    return "posts of " + user_id\n',
         "site/users/me.page.get.py": 'def main():\n    return "me"\n',
         "site/users/me/settings.page.get.py": 'def main():\n    return "settings"\n',
-        "site/users/admin.early.default.py": _hook("admin-hook"),
+        "site/users/admin.hook.early.py": _hook("admin-hook"),
         "site/users/logo.png": "png",
         "site/users/logo.png.page.get.py": FILE_SERVER,
     })
@@ -2185,7 +2252,7 @@ def test_same_placeholder_name_twice_on_one_path_is_an_error(tmp_path, caplog):
 
 
 JSON_API_FROM_THE_GUIDE = {
-    "site/API.late.default.py": (
+    "site/API.hook.late.py": (
         'def main(response):\n    response.content_type = "application/json"\n    return response\n'
     ),
     "site/API.404.py": (
@@ -2211,7 +2278,7 @@ JSON_API_FROM_THE_GUIDE = {
     ),
 }
 NESTED_RESOURCES_FROM_THE_GUIDE = {
-    "site/API/users/{user_id}.early.default.py": (
+    "site/API/users/{user_id}.hook.early.py": (
         "def main(response, user_id, abort, users):\n"
         "    if user_id not in users:\n        abort(404)\n    return response\n"
     ),

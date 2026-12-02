@@ -81,18 +81,18 @@ Run `python cylinder_main.py` and open <http://127.0.0.1:8080>.
 Each filename says what the file is for and which HTTP method it answers. Cylinder picks the most specific
 file that matches the request.
 
-| File                                             | What it does                                        |
-| ------------------------------------------------ | --------------------------------------------------- |
-| `my_webapps/webapp1.page.get.py`                 | Handles `GET /`                                     |
-| `my_webapps/webapp1/foo/bar.page.get.py`         | Handles `GET /foo/bar`                              |
-| `my_webapps/webapp1/foo/bar.page.post.py`        | Handles `POST /foo/bar`                             |
-| `my_webapps/webapp1/foo/bar.page.default.py`     | Handles every other method for `/foo/bar`           |
-| `my_webapps/webapp1/users/{user_id}.page.get.py` | Handles `GET /users/123`, and is passed `user_id`   |
-| `my_webapps/webapp1/files.tree.get.py`           | Handles `GET /files` and every path beneath it      |
-| `my_webapps/webapp1/foo.early.get.py`            | Early hook: runs before `GET` handlers under `/foo` |
-| `my_webapps/webapp1/foo.late.get.py`             | Late hook: runs after `GET` handlers under `/foo`   |
-| `my_webapps/webapp1.404.py`                      | Builds the response for any `404` on the site       |
-| `my_webapps/webapp1/assets.tree.get.py`          | Serves the files under `/assets`, in one line       |
+| File                                             | What it does                                       |
+| ------------------------------------------------ | -------------------------------------------------- |
+| `my_webapps/webapp1.page.get.py`                 | Handles `GET /`                                    |
+| `my_webapps/webapp1/foo/bar.page.get.py`         | Handles `GET /foo/bar`                             |
+| `my_webapps/webapp1/foo/bar.page.post.py`        | Handles `POST /foo/bar`                            |
+| `my_webapps/webapp1/foo/bar.page.default.py`     | Handles every other method for `/foo/bar`          |
+| `my_webapps/webapp1/users/{user_id}.page.get.py` | Handles `GET /users/123`, and is passed `user_id`  |
+| `my_webapps/webapp1/files.tree.get.py`           | Handles `GET /files` and every path beneath it     |
+| `my_webapps/webapp1/foo.hook.early.py`           | Early hook: runs before every handler under `/foo` |
+| `my_webapps/webapp1/foo.hook.late.py`            | Late hook: runs after every handler under `/foo`   |
+| `my_webapps/webapp1.404.py`                      | Builds the response for any `404` on the site      |
+| `my_webapps/webapp1/assets.tree.get.py`          | Serves the files under `/assets`, in one line      |
 
 A file is sent only where a handler sends it, and Cylinder comes with that handler. This is the whole of
 `assets.tree.get.py`:

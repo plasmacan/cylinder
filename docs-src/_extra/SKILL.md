@@ -4,7 +4,7 @@ description: >-
     Build, modify, and debug web applications that use Cylinder, the Python WSGI framework from Plasma with
     file-based routing on top of Werkzeug. Use when a project imports `cylinder`, calls
     `cylinder.get_app()`, has an `app_map()` function, or contains handler files named like
-    `name.page.get.py`, `name.early.default.py`, `name.late.get.py`, or `name.404.py`.
+    `name.page.get.py`, `name.hook.early.py`, `name.hook.late.py`, or `name.404.py`.
 ---
 
 # Cylinder
@@ -25,12 +25,12 @@ my_project
     |-- /my_webapps
         |-- webapp1.page.get.py             GET /
         |-- webapp1.404.py                  every 404 on the site
-        |-- webapp1.late.default.py         late hook for the whole site
+        |-- webapp1.hook.late.py         late hook for the whole site
         |-- /webapp1
             |-- assets.tree.get.py          serves the files under /assets (one line; see rule 8)
             |-- /assets
                 |-- logo.png                GET /assets/logo.png
-            |-- admin.early.default.py      early hook for /admin and below
+            |-- admin.hook.early.py      early hook for /admin and below
             |-- /foo
                 |-- bar.page.get.py         GET /foo/bar
                 |-- bar.page.post.py        POST /foo/bar
@@ -121,8 +121,9 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     mode there. Read `request.form`, `request.data`, and `request.get_json()` in the page handler.
 6.  **Every hook on the path runs.** Early hooks run from the site root down to the URL, and late hooks
     from the URL back up, so a hook for a section adds to the hooks above it and never replaces them. Do
-    not repeat a parent hook's check in a child hook. At one path, the hook for the exact method runs in
-    place of `.default`, so name hooks that enforce something `.default` to cover every HTTP method.
+    not repeat a parent hook's check in a child hook. A hook is named `<name>.hook.early.py` or
+    `<name>.hook.late.py`, with no HTTP method: it runs for every method, and checks `request.method`
+    itself if it treats one differently.
 7.  **Headers and cookies survive `abort()`.** An error or redirect replaces the status and body, and keeps
     headers and cookies set earlier. Set success-only headers such as `Cache-Control: public` after the
     last point where the handler might abort. A late hook runs on errors and redirects too, so check
@@ -170,11 +171,11 @@ filters in the query string. A parent in the URL is not a permission check.
 **Share an object with handlers.** Create it once in `cylinder_main.py`, add it to the dictionary returned
 by `app_map()`, and name it as a parameter in the handlers that need it.
 
-**Protect a section.** Add `<section>.early.default.py` beside the section's directory and call
-`abort(401)` or `abort(302, "/login")` in it.
+**Protect a section.** Add `<section>.hook.early.py` beside the section's directory and call `abort(401)`
+or `abort(302, "/login")` in it.
 
 **Return JSON.** Set `response.content_type = "application/json"` and return `json.dumps(...)`. For an API,
-set the content type once in `<api>.late.default.py`.
+set the content type once in `<api>.hook.late.py`.
 
 **Customize an error page.** Add `<name>.<status>.py`. Its `response` already has the status. Use `e.code`,
 `e.name`, and `e.description`. For `500`, the original exception is `e.original_exception`.
@@ -190,9 +191,9 @@ the directory that contains the webapps directory.
     handled by `store/account/orders/12.page.get.py`, or by the placeholder in that directory, such as
     `{order_id}.page.get.py`. Check with a directory listing. If neither exists, the nearest `.tree.` file
     upward handles it.
--   **Find what else runs for a URL by listing the directories above it.** Files with `.early.` or `.late.`
-    in the name are hooks, and files named for a status code are error handlers. Every hook applies; of the
-    error handlers, the closest one does.
+-   **Find what else runs for a URL by listing the directories above it.** Files with `.hook.` in the name
+    are hooks, and files named for a status code are error handlers. Every hook applies; of the error
+    handlers, the closest one does.
 -   **Read only the handler and what its signature names.** Every dependency is a parameter. Extras come
     from `app_map()` in `cylinder_main.py`.
 -   **Put logic in ordinary packages, and keep handlers thin.** A handler reads the request, calls the
@@ -216,7 +217,7 @@ the directory that contains the webapps directory.
 | `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
 | An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
-| A hook does not run for one method              | Its name is for another method; name it `.default`          |
+| `500` with "is named for a method"              | A hook has its old name; name it `<name>.hook.early.py`     |
 | A file that exists is passed over               | It is a symbolic link, or below one; links are not followed |
 | `404` for an image, stylesheet, or script       | No handler serves files there; see rule 8                   |
 | A module-level cache is always empty            | It is in a handler file, which runs on every request        |
