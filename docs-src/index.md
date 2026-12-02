@@ -106,9 +106,9 @@ content, served as it is at its own path. An image or a stylesheet can sit besid
 
 (dynamic-paths-dynamic-route-handling)=
 
-**[Paths with dynamic parts](routing.md#dynamic-paths).** For a URL such as `/users/123`, the handler for
-`/users` asks for `remainder` and receives `["123"]`. A handler that does not ask serves its own path only,
-so a URL nobody wrote a page for is a `404`.
+**[Paths with dynamic parts](routing.md#dynamic-paths).** A name in braces stands for any value, so
+`users/{user_id}.ex.get.py` answers `/users/123` and is passed `user_id`. A `.tree.` handler answers for a
+whole section. Every other handler serves its own path only, so a URL nobody wrote a page for is a `404`.
 
 ### Handlers
 

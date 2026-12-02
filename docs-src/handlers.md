@@ -94,9 +94,12 @@ The built-in parameters are:
 
 [rem]: routing.md#accessing-the-remaining-path
 
-`remainder` is the one parameter that also affects routing. A page handler that asks for it serves the
-paths beneath its own, such as `/users/123` for the handler of `/users`. A page handler that does not ask
-serves its own path only. See [Dynamic paths](routing.md#dynamic-paths).
+A [placeholder](routing.md#placeholders) in the path of a file adds a parameter of its own. For
+`/users/123`, the handler `users/{user_id}.ex.get.py` can ask for `user_id` and receives `"123"`. So can
+every hook and error handler that runs for that request.
+
+No parameter affects routing. Which paths a handler serves is decided by its filename, and what it asks for
+only decides what it is given. See [Dynamic paths](routing.md#dynamic-paths).
 
 Your application can add its own parameters, such as a database session factory or a template renderer.
 [Composing an application](composition.md#extra-parameters-on-main) shows how.

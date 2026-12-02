@@ -66,6 +66,8 @@ my_project
             |-- account.eh.default.py     everything under /account requires a login
             |-- /account
                 |-- orders.ex.get.py
+                |-- /orders
+                    |-- {order_id}.ex.get.py
                 |-- settings.ex.get.py
                 |-- settings.ex.post.py
             |-- admin.eh.default.py
@@ -84,21 +86,18 @@ The `shop` package sits beside `cylinder_main.py`, so handlers can import it by 
 A handler's job is to read the request, call the application's logic, and build the response:
 
 ```python
-# store/account/orders.ex.get.py
+# store/account/orders/{order_id}.ex.get.py
 from shop import orders
 
-def main(response, remainder, abort, db, render_template, g):
-    if len(remainder) > 1:
+def main(order_id, abort, db, render_template, g):
+    order = orders.find(db, g.user, order_id)
+    if order is None:
         abort(404)
-
-    if remainder:
-        order = orders.find(db, g.user, remainder[0])
-        if order is None:
-            abort(404)
-        return render_template("order.html", order=order)
-
-    return render_template("orders.html", orders=orders.for_user(db, g.user))
+    return render_template("order.html", order=order)
 ```
+
+The name in braces is a [placeholder](routing.md#placeholders): the file answers for any one order, and
+`order_id` is the segment of the URL it stood for.
 
 The rules about what an order is and who may see it live in `shop/orders.py`, where they can be unit tested
 without a request. The handler stays short enough to read at a glance, however much the rules grow.
@@ -152,9 +151,10 @@ tool that share a database can live in separate directories and still share the 
 
 A few habits make a big tree easy to move around in.
 
--   **To find the code for a URL, build the path.** `/store/account/orders/1234` is handled by the deepest
-    of `store/account/orders/1234.ex.get.py`, `store/account/orders.ex.get.py`, and so on up the tree, that
-    exists. A file above the URL's own path handles it only if it asks for `remainder`.
+-   **To find the code for a URL, build the path.** `/store/account/orders/1234` is handled by
+    `store/account/orders/1234.ex.get.py`. Nobody names a file for one order, so look in that directory for
+    the name in braces instead: `{order_id}.ex.get.py`. If neither is there, the nearest `.tree.` file up
+    the tree answers, and if there is none the URL is a `404`.
 -   **To see what else runs for a URL, list the directories above it.** Files with `.eh.` and `.lh.` in
     their names are hooks, and files named for a status code are error handlers. Every hook applies, and
     the closest error handler.
@@ -188,11 +188,12 @@ shows how to set it up.
     does.
 -   **A hook cannot opt out of the hooks above it.** Every hook on the path runs. An exception for part of
     a section [goes in the hook that covers the section](hooks.md#every-hook-on-the-path-runs).
--   **A handler that asks for `remainder` answers for every path beneath it.** It should
+-   **A `.tree.` handler answers for every path beneath it.** It should
     [turn down the ones it does not serve](routing.md#paths-a-handler-does-not-serve).
--   **Nothing is routed beneath a dynamic segment.** No directory stands for "any value", so the tree ends
-    at `/users/123`. [Keep URLs flat](routing.md#keep-urls-flat): `/posts/456` and `/posts?user=123`, not
-    `/users/123/posts/456`.
+-   **A placeholder's value is not converted or checked.** It is a string, as the client sent it. A handler
+    that wants a number [checks for one](security.md#a-placeholders-value-comes-from-the-client).
+-   **A directory holds one placeholder.** `{order_id}` and `{invoice_id}` cannot share a directory,
+    because nothing in a URL says which of them a value is for.
 -   **Handler files run on every request.** They are checked on disk and run again each time. Keep work out
     of the top of a handler file, as [Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file)
     explains.

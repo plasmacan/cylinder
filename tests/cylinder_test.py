@@ -976,11 +976,11 @@ def test_app_map_can_redirect(caplog):
     assert response.headers["Location"] == "/maintenance"
 
 
-def _tmp_site_client(tmp_path, caplog):
+def _tmp_site_client(tmp_path, caplog, extras=None):
     """Return a client for a site whose root handler is tmp_path/site.ex.get.py."""
 
     def app_map_func(request):
-        return tmp_path, "site"
+        return tmp_path, "site", extras
 
     return cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client()
 
@@ -1105,10 +1105,19 @@ def test_assets_hook_from_the_routing_guide_caches_the_file_and_nothing_else(tmp
 
 
 HOME_PAGE = 'def main():\n    return "home"\n'
-PAGE_THAT_ASKS_FOR_REMAINDER = 'def main(remainder):\n    return "saw " + "/".join(remainder)\n'
+PAGE_THAT_SHOWS_REMAINDER = 'def main(remainder):\n    return "saw " + "/".join(remainder)\n'
 
 
-def test_handler_that_does_not_ask_for_remainder_serves_only_its_own_path(tmp_path, caplog):
+def _site_of(tmp_path, caplog, files, extras=None):
+    """Return a client for a site made of the given files, as {path below tmp_path: source}."""
+    for name, source in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    return _tmp_site_client(tmp_path, caplog, extras)
+
+
+def test_ex_handler_serves_only_its_own_path(tmp_path, caplog):
     (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
     client = _tmp_site_client(tmp_path, caplog)
 
@@ -1117,6 +1126,57 @@ def test_handler_that_does_not_ask_for_remainder_serves_only_its_own_path(tmp_pa
         response = client.get(path)
         assert response.status_code == 404, path
         assert "home" not in response.text, path
+
+
+def test_ex_handler_that_asks_for_remainder_still_serves_only_its_own_path(tmp_path, caplog):
+    # which paths a handler serves is decided by its filename, and never by the parameters it asks for
+    (tmp_path / "site.ex.get.py").write_text(PAGE_THAT_SHOWS_REMAINDER)
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/").text == "saw "
+    assert client.get("/a/b").status_code == 404
+
+
+def test_tree_handler_serves_its_own_path_and_every_path_below(tmp_path, caplog):
+    (tmp_path / "site.tree.get.py").write_text(PAGE_THAT_SHOWS_REMAINDER)
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/").text == "saw "
+    assert client.get("/a/b").text == "saw a/b"
+    assert client.head("/a/b").status_code == 200
+    assert client.post("/a/b").status_code == 501
+
+
+def test_tree_handler_does_not_have_to_ask_for_remainder(tmp_path, caplog):
+    (tmp_path / "site.tree.get.py").write_text(HOME_PAGE)
+
+    assert _tmp_site_client(tmp_path, caplog).get("/a/b").text == "home"
+
+
+def test_at_one_path_the_method_counts_before_the_kind_of_page_handler(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        f"site.{suffix}.py": f'def main():\n    return "{suffix}"\n'
+        for suffix in ("ex.get", "tree.get", "tree.put", "ex.default", "tree.default")
+    })
+
+    def answers(path):
+        return [client.open(path, method=method).text for method in ("GET", "PUT", "POST")]
+
+    # an exact method wins over .default, and of two files for the same method the .ex. one wins
+    assert answers("/") == ["ex.get", "tree.put", "ex.default"]
+    # below the path of the files, the .tree. ones are the only ones left
+    assert answers("/a") == ["tree.get", "tree.put", "tree.default"]
+
+
+def test_ex_handler_above_the_url_is_not_loaded(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.tree.get.py": PAGE_THAT_SHOWS_REMAINDER,
+        "site/a.ex.get.py": "1 / 0\n",
+    })
+
+    # a.ex.get.py cannot serve a path below its own, so its file is not even run to find that out
+    assert client.get("/a/b").text == "saw a/b"
+    assert client.get("/a").status_code == 500
 
 
 def test_path_below_a_handler_is_not_found_for_head_as_it_is_for_get(tmp_path, caplog):
@@ -1141,46 +1201,20 @@ def test_path_below_a_handler_is_not_implemented_for_other_methods(tmp_path, cap
     assert client.get("/missing").status_code == 404
 
 
-def test_remainder_with_a_default_value_still_asks_for_the_paths_below(tmp_path, caplog):
-    (tmp_path / "site.ex.get.py").write_text('def main(remainder=None):\n    return "saw " + "/".join(remainder)\n')
-    client = _tmp_site_client(tmp_path, caplog)
-
-    assert client.get("/a/b").text == "saw a/b"
-
-
-def test_keyword_only_remainder_is_never_passed_so_it_does_not_ask(tmp_path, caplog):
-    (tmp_path / "site.ex.get.py").write_text('def main(*, remainder="unset"):\n    return remainder\n')
-    client = _tmp_site_client(tmp_path, caplog)
-
-    assert client.get("/").text == "unset"
-    assert client.get("/missing").status_code == 404
-
-
-def test_path_below_a_handler_goes_to_the_nearest_handler_above_that_asks_for_remainder(tmp_path, caplog):
-    (tmp_path / "site" / "a" / "b").mkdir(parents=True)
-    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
-    (tmp_path / "site" / "a" / "b.ex.get.py").write_text(PAGE_THAT_ASKS_FOR_REMAINDER)
-    (tmp_path / "site" / "a" / "b" / "c.ex.get.py").write_text('def main():\n    return "c"\n')
-    client = _tmp_site_client(tmp_path, caplog)
+def test_path_below_a_handler_goes_to_the_nearest_tree_handler_above(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.ex.get.py": HOME_PAGE,
+        "site/a/b.tree.get.py": PAGE_THAT_SHOWS_REMAINDER,
+        "site/a/b/c.ex.get.py": 'def main():\n    return "c"\n',
+    })
 
     assert client.get("/").text == "home"
     assert client.get("/a/b/c").text == "c"
-    # c.ex.get.py does not ask for remainder, so it is passed over for b.ex.get.py, which does
+    # c.ex.get.py serves its own path only, so the path below it goes up to b.tree.get.py
     assert client.get("/a/b/c/d").text == "saw c/d"
     assert client.get("/a/b/other").text == "saw other"
-    # above /a/b only the root handler is left, and it does not ask either
+    # above /a/b only the root handler is left, and it is not a .tree. file either
     assert client.get("/a/other").status_code == 404
-
-
-def test_handler_that_does_not_ask_is_passed_over_for_one_at_the_same_path_that_does(tmp_path, caplog):
-    (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
-    (tmp_path / "site.ex.default.py").write_text(PAGE_THAT_ASKS_FOR_REMAINDER)
-    client = _tmp_site_client(tmp_path, caplog)
-
-    assert client.get("/").text == "home"
-    # for a path below it, site.ex.get.py is treated as if it were not there
-    assert client.get("/a/b").text == "saw a/b"
-    assert client.put("/a/b").text == "saw a/b"
 
 
 def test_early_hook_runs_before_a_url_that_no_page_serves_is_turned_down(tmp_path, caplog):
@@ -1334,7 +1368,7 @@ def test_method_that_cannot_name_a_file_is_answered_by_the_error_handler(tmp_pat
 def test_url_below_a_static_file_is_not_the_file(tmp_path, caplog):
     (tmp_path / "site").mkdir()
     (tmp_path / "site" / "notes.txt").write_text("notes")
-    (tmp_path / "site.ex.get.py").write_text(PAGE_THAT_ASKS_FOR_REMAINDER)
+    (tmp_path / "site.tree.get.py").write_text(PAGE_THAT_SHOWS_REMAINDER)
     client = _tmp_site_client(tmp_path, caplog)
 
     assert client.get("/notes.txt").text == "notes"
@@ -1346,8 +1380,9 @@ def test_url_below_a_missing_directory_costs_no_more_for_being_longer(tmp_path, 
     (tmp_path / "site.404.py").write_text('def main(remainder):\n    return str(len(remainder))\n')
     client = _tmp_site_client(tmp_path, caplog)
     probes = []
-    is_file = os.path.isfile
+    is_file, list_dir = os.path.isfile, os.listdir
     monkeypatch.setattr(os.path, "isfile", lambda path: probes.append(path) or is_file(path))
+    monkeypatch.setattr(os, "listdir", lambda path: probes.append(path) or list_dir(path))
 
     assert client.get("/missing/a").text == "2"
     probes_for_a_short_url = len(probes)
@@ -1422,3 +1457,250 @@ def test_name_is_found_where_its_other_spelling_exists_too(tmp_path, caplog, mon
     (tmp_path / "site" / "Ab.txt").write_text("second")
 
     assert client.get("/aB.txt").status_code == 200
+
+
+SHOW_USER ='def main(user_id):\n    return "user " + user_id\n'
+
+
+def test_placeholder_stands_for_one_segment_and_passes_it_by_name(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.ex.get.py": SHOW_USER})
+
+    assert client.get("/users/123").text == "user 123"
+    assert client.get("/users/ada%20lovelace").text == "user ada lovelace"
+    # exactly one segment: not none, and not two
+    assert client.get("/users").status_code == 404
+    assert client.get("/users/123/extra").status_code == 404
+
+
+def test_placeholders_nest_and_reach_hooks_and_error_handlers(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/users/{user_id}.eh.default.py": (
+            'def main(response, user_id):\n    response.headers["Hook-Saw"] = user_id\n    return response\n'
+        ),
+        "site/users/{user_id}.404.py": 'def main(user_id):\n    return "nothing there for " + user_id\n',
+        "site/users/{user_id}/posts/{post_id}.ex.get.py": (
+            'def main(user_id, post_id, remainder):\n    return f"{user_id} {post_id} {remainder}"\n'
+        ),
+    })
+
+    response = client.get("/users/7/posts/42")
+    assert (response.text, response.headers["Hook-Saw"]) == ("7 42 []", "7")
+
+    response = client.get("/users/7/missing")
+    assert (response.status_code, response.text) == (404, "nothing there for 7")
+    assert response.headers["Hook-Saw"] == "7"
+
+
+def test_name_of_its_own_wins_over_a_placeholder(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/users/{user_id}.ex.get.py": SHOW_USER,
+        "site/users/{user_id}/posts.ex.get.py": 'def main(user_id):\n    return "posts of " + user_id\n',
+        "site/users/me.ex.get.py": 'def main():\n    return "me"\n',
+        "site/users/me/settings.ex.get.py": 'def main():\n    return "settings"\n',
+        "site/users/admin.eh.default.py": _hook("admin-hook"),
+        "site/users/logo.png": "png",
+    })
+
+    assert client.get("/users/me").text == "me"
+    assert client.get("/users/logo.png").text == "png"
+    assert client.get("/users/3/posts").text == "posts of 3"
+    # only the whole name counts: logo.png is not a file for "logo", and "ME" is not "me"
+    assert client.get("/users/logo").text == "user logo"
+    assert client.get("/users/ME").text == "user ME"
+    # there is no going back to the placeholder when the name of its own leads nowhere
+    assert client.get("/users/me/posts").status_code == 404
+    # A hook is enough to make a name a segment's own. If it were not, the placeholder would answer
+    # for /users/admin without the hook that was written for that URL.
+    response = client.get("/users/admin")
+    assert (response.status_code, response.headers.getlist("Ran")) == (404, ["admin-hook"])
+
+
+def test_segment_spelled_like_a_placeholder_is_a_value_like_any_other(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.ex.get.py": SHOW_USER})
+
+    assert client.get("/users/%7Buser_id%7D").text == "user {user_id}"
+    assert client.get("/users/%7Bother%7D").text == "user {other}"
+
+
+def test_braces_around_something_that_is_not_an_identifier_are_an_ordinary_name(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/{not-a-name}.ex.get.py": HOME_PAGE})
+
+    assert client.get("/%7Bnot-a-name%7D").text == "home"
+    assert client.get("/123").status_code == 404
+
+
+def test_tree_handler_named_with_a_placeholder_gets_the_value_and_the_rest(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/files/{bucket}.tree.get.py": 'def main(bucket, remainder):\n    return bucket + ": " + "/".join(remainder)\n',
+    })
+
+    assert client.get("/files/photos").text == "photos: "
+    assert client.get("/files/photos/2024/a.jpg").text == "photos: 2024/a.jpg"
+
+
+def test_static_file_in_a_placeholder_directory_is_served_for_every_value(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}/badge.txt": "badge"})
+
+    assert client.get("/users/1/badge.txt").text == client.get("/users/2/badge.txt").text == "badge"
+    assert client.get("/users/1").status_code == 404
+
+
+def test_two_placeholders_in_one_directory_are_an_error(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/users/{user_id}.ex.get.py": SHOW_USER,
+        "site/users/{name}/posts.ex.get.py": HOME_PAGE,
+        "site/users/me.ex.get.py": HOME_PAGE,
+    })
+    client.application.wait_for_logs = True
+
+    assert client.get("/users/123").status_code == 500
+    assert "{name}, {user_id}" in caplog.text
+    # a segment with a name of its own is not held up by them
+    assert client.get("/users/me").text == "home"
+
+
+@pytest.mark.parametrize("name", ["request", "response", "abort", "logger", "remainder", "e", "db"])
+def test_placeholder_with_the_name_of_another_parameter_is_an_error(tmp_path, caplog, name):
+    placeholder = "{" + name + "}"
+    client = _site_of(tmp_path, caplog, {f"site/{placeholder}.ex.get.py": HOME_PAGE}, extras={"db": "a database"})
+    client.application.wait_for_logs = True
+
+    assert client.get("/123").status_code == 500
+    assert f"{placeholder} in" in caplog.text
+
+
+def test_same_placeholder_name_twice_on_one_path_is_an_error(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/{item}/{item}.ex.get.py": 'def main(item):\n    return item\n'})
+
+    assert client.get("/1/2").status_code == 500
+
+
+JSON_API_FROM_THE_GUIDE = {
+    "site/API.lh.default.py": (
+        'def main(response):\n    response.content_type = "application/json"\n    return response\n'
+    ),
+    "site/API.404.py": (
+        "import json\n\ndef main(e):\n"
+        '    return json.dumps({"error": e.name, "detail": e.description, "status": e.code})\n'
+    ),
+    "site/API/users.ex.get.py": "import json\n\ndef main(users):\n    return json.dumps(list(users.values()))\n",
+    "site/API/users.ex.post.py": (
+        "import json\n\ndef main(request, response, abort, users):\n"
+        "    body = request.get_json(silent=True)\n"
+        '    if not isinstance(body, dict) or "name" not in body:\n'
+        '        abort(400, "A JSON object with a name is required")\n\n'
+        "    user_id = str(len(users) + 1)\n"
+        '    users[user_id] = {"id": user_id, "name": body["name"]}\n\n'
+        "    response.status_code = 201\n"
+        '    response.headers["Location"] = f"/API/users/{user_id}"\n'
+        "    return json.dumps(users[user_id])\n"
+    ),
+    "site/API/users.ex.default.py": 'def main(abort):\n    abort(405, valid_methods=["GET", "HEAD", "POST"])\n',
+    "site/API/users/{user_id}.ex.get.py": (
+        "import json\n\ndef main(user_id, abort, users):\n"
+        "    if user_id not in users:\n        abort(404)\n\n"
+        "    return json.dumps(users[user_id])\n"
+    ),
+    "site/API/users/{user_id}.ex.default.py": 'def main(abort):\n    abort(405, valid_methods=["GET", "HEAD"])\n',
+}
+NESTED_RESOURCES_FROM_THE_GUIDE = {
+    "site/API/users/{user_id}.eh.default.py": (
+        "def main(response, user_id, abort, users):\n"
+        "    if user_id not in users:\n        abort(404)\n    return response\n"
+    ),
+    "site/API/users/{user_id}/posts/{post_id}.ex.get.py": (
+        "import json\n\ndef main(user_id, post_id, abort, posts):\n"
+        "    post = posts.get(post_id)\n"
+        '    if post is None or post["user"] != user_id:\n        abort(404)\n\n'
+        "    return json.dumps(post)\n"
+    ),
+}
+
+
+def test_json_api_from_the_guide_answers_as_the_guide_says(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, JSON_API_FROM_THE_GUIDE, extras={"users": {}})
+
+    created = client.post("/API/users", json={"name": "Ada"})
+    assert (created.status_code, created.headers["Location"]) == (201, "/API/users/1")
+    assert client.get("/API/users").get_json() == [{"id": "1", "name": "Ada"}]
+    assert client.get("/API/users/1").get_json() == {"id": "1", "name": "Ada"}
+
+    missing = client.get("/API/users/99")
+    assert (missing.status_code, missing.get_json()["error"]) == (404, "Not Found")
+    # nobody wrote a file for this URL, and no handler has to turn it down
+    assert client.get("/API/users/1/extra").status_code == 404
+
+    assert client.post("/API/users", data="{").status_code == 400
+    assert client.delete("/API/users/1").headers["Allow"] == "GET, HEAD"
+    assert client.put("/API/users").headers["Allow"] == "GET, HEAD, POST"
+
+
+def test_nested_resources_from_the_guide(tmp_path, caplog):
+    users = {"1": {"id": "1", "name": "Ada"}, "2": {"id": "2", "name": "Grace"}}
+    posts = {"7": {"id": "7", "user": "1"}}
+    files = JSON_API_FROM_THE_GUIDE | NESTED_RESOURCES_FROM_THE_GUIDE
+    client = _site_of(tmp_path, caplog, files, extras={"users": users, "posts": posts})
+
+    assert client.get("/API/users/1/posts/7").get_json() == {"id": "7", "user": "1"}
+    # the post exists, but it is not a post of user 2
+    assert client.get("/API/users/2/posts/7").status_code == 404
+    # the hook for the user answers for every path beneath it, and before the page for the user does
+    assert client.get("/API/users/3/posts/7").status_code == 404
+    assert client.delete("/API/users/3").status_code == 404
+    assert client.delete("/API/users/1").status_code == 405
+
+
+ME_PAGE = 'def main():\n    return "me"\n'
+
+
+def test_listing_of_a_directory_is_read_again_when_its_modification_time_changes(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.ex.get.py": SHOW_USER})
+    users = tmp_path / "site" / "users"
+    a_minute_ago = time.time_ns() - 60 * 10**9
+    os.utime(users, ns=(a_minute_ago, a_minute_ago))
+    assert client.get("/users/me").text == "user me"
+
+    # The time of the directory is put back after the file is added, which nothing does by itself. The
+    # answer shows that the directory was not read again: it is the time that says whether to.
+    (users / "me.ex.get.py").write_text(ME_PAGE)
+    os.utime(users, ns=(a_minute_ago, a_minute_ago))
+    assert client.get("/users/me").text == "user me"
+
+    # a millisecond later, because some filesystems cannot tell times apart that are any closer
+    os.utime(users, ns=(a_minute_ago + 10**6, a_minute_ago + 10**6))
+    assert client.get("/users/me").text == "me"
+
+
+def test_file_added_to_a_directory_that_was_read_long_ago_is_found(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.ex.get.py": SHOW_USER})
+    users = tmp_path / "site" / "users"
+    a_minute_ago = time.time_ns() - 60 * 10**9
+    os.utime(users, ns=(a_minute_ago, a_minute_ago))
+    assert client.get("/users/me").text == "user me"
+
+    # the filesystem changes the time of the directory when the file is added, with no help from here
+    (users / "me.ex.get.py").write_text(ME_PAGE)
+    assert client.get("/users/me").text == "me"
+
+
+def test_listing_of_a_directory_that_changed_a_moment_ago_is_not_relied_on(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/users/{user_id}.ex.get.py": SHOW_USER})
+    users = tmp_path / "site" / "users"
+    now = time.time_ns()
+    os.utime(users, ns=(now, now))
+    assert client.get("/users/me").text == "user me"
+
+    # where times are kept in whole seconds, a file added in the same second leaves the time as it was
+    (users / "me.ex.get.py").write_text(ME_PAGE)
+    os.utime(users, ns=(now, now))
+    assert client.get("/users/me").text == "me"
+
+
+def test_placeholder_is_matched_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch):
+    client = _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch)
+    (tmp_path / "site" / "Admin" / "{Year}.ex.get.py").write_text('def main(Year):\n    return "year " + Year\n')
+
+    assert client.get("/Admin/1999").text == "year 1999"
+    assert client.get("/Admin/Report").text == "report"
+    # a name in another letter case is not the name of Report.ex.get.py, so it is a value
+    assert client.get("/Admin/report").text == "year report"

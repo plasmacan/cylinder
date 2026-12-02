@@ -50,7 +50,7 @@ clients for other services. Standard-library and third-party modules are better 
 handler file in the normal way.
 
 `app_map()` itself can ask for `request`, `response`, `logger`, and `abort`, in any order. It cannot ask
-for `remainder` or `e`, because it runs before any file has been matched.
+for `remainder`, `e`, or the value of a placeholder, because it runs before any file has been matched.
 
 ## Configuration and environments
 

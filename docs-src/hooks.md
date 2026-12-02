@@ -216,9 +216,11 @@ adds.
     answered with a `404` or `501`, and through the late hooks afterwards. So a hook that checks
     authentication turns an anonymous visitor away without revealing which URLs exist, and a header set in
     a hook is on that `404` too.
--   **A hook covers the paths beneath it without asking for `remainder`.** Asking for
-    [`remainder`](routing.md#dynamic-paths) is how a page handler takes on the paths beneath it. Hooks and
-    error handlers always cover theirs.
+-   **A hook always covers the paths beneath it.** A page handler takes on the paths beneath it only as a
+    [`.tree.` file](routing.md#handlers-for-a-whole-tree). Hooks and error handlers have no such kind,
+    because they always cover theirs.
+-   **A hook can be named with a placeholder.** `users/{user_id}.eh.default.py` runs for `/users/123` and
+    everything beneath it, and can ask for `user_id`. See [Placeholders](routing.md#placeholders).
 -   **Late hooks run after errors and redirects too.** If a page handler calls `abort()` or raises an
     exception, the late hook still runs on the error response, so a security header set there is never
     skipped. In a late hook, the `e` parameter is the exception, or `None` if the request succeeded. A

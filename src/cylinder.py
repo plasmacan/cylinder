@@ -24,6 +24,7 @@ import mimetypes
 import os
 import pathlib
 import queue
+import re
 import secrets
 import string
 import sys
@@ -57,6 +58,10 @@ handler_code = {}
 # on macOS: see has_exact_name().
 realpath_gives_spelling = os.name == "nt"
 swap_ascii_case = str.maketrans(string.ascii_letters, string.ascii_letters.swapcase())
+# what follows the name in the filename of a page handler, a hook or an error handler
+handler_suffix = re.compile(r"\.(?:(?:ex|tree|eh|lh)\.[^.]+|\d+)\.py$")
+# every directory read so far, as {directory: (version, names, placeholders)}; see list_names()
+directory_names = {}
 
 log_formatter = logging.Formatter(
     "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n",
@@ -103,11 +108,11 @@ def get_app(
             request.environ.get("SERVER_PROTOCOL", ""),
         )
 
-        response = werkzeug.wrappers.Response()
+        response = params["response"] = werkzeug.wrappers.Response()
         late_hooks = []
         try:
             try:
-                app_map_response = run_func_with_dict({"response": response} | params, app_map)
+                app_map_response = run_func_with_dict(params, app_map)
                 site_dir, site_name, appended_args = (*app_map_response, None)[:3]
                 params.update(appended_args or {})
                 # there is no exception yet; set here so that handlers can always ask for "e"
@@ -117,9 +122,10 @@ def get_app(
                 # directory or site_dir cannot fail the exact-path comparisons made when matching files
                 site_root = (pathlib.Path.cwd() / site_dir).resolve() / site_name
                 global_proxy.url_segments = get_url_segments(request.path)
-                global_proxy.search_paths = get_search_paths(site_root, global_proxy.url_segments)
                 # nothing in the URL is accounted for until get_processors() matches a page handler
-                params["remainder"] = get_remainder(len(global_proxy.search_paths) - 1)
+                params["remainder"] = list(global_proxy.url_segments)
+                # every parameter is in params by now, so that a placeholder cannot take the name of one
+                global_proxy.search_paths = get_search_paths(site_root, global_proxy.url_segments, params)
 
                 early_hooks, page, late_hooks = get_processors(request.method)
                 for early_hook in early_hooks:
@@ -367,10 +373,9 @@ def get_processors(http_method):
         if http_method in ("GET", "HEAD") and url_file and is_static_file(url_file):
             processor = DirectFileServe
             page_depth = 0
-        elif methods:
-            processor, page_depth = find_page([*(f"ex.{method}" for method in methods), "ex.default"])
         else:
-            processor = None
+            # a method that no file can be named for is served by no page, not even by a "default" one
+            processor, page_depth = find_page([*methods, "default"] if methods else [])
 
         if processor:
             global_proxy.param_dict["remainder"] = get_remainder(page_depth)
@@ -392,17 +397,18 @@ def is_static_file(path):
     return not is_hidden and not is_python and is_exact_file(str(path))
 
 
-def find_page(suffix_list):
+def find_page(methods):
     """Return (module, depth) for the most specific page handler that serves the URL.
 
-    A handler serves its own path. It serves the paths below it only if it asks for "remainder", so for
-    those paths one that does not ask is passed over as if it were not there.
+    An "ex" file serves its own path. A "tree" file serves its own path and every path below it, so it
+    is the only kind looked for above the path of the URL. At one path the method counts before the
+    kind: "ex.get", then "tree.get", then "ex.default", then "tree.default".
     """
-    for path, depth in find_processors(suffix_list):
-        page = get_module(path)
-        is_own_path = not get_remainder(depth)
-        if is_own_path or any(param.name == "remainder" for param in injected_parameters(page.main)):
-            return page, depth
+    for depth, path in enumerate(global_proxy.search_paths):
+        kinds = ("tree",) if get_remainder(depth) else ("ex", "tree")
+        for suffix in [f"{kind}.{method}" for method in methods for kind in kinds]:
+            if is_exact_file(f"{path}.{suffix}.py"):
+                return get_module(f"{path}.{suffix}.py"), depth
     return None, None
 
 
@@ -476,21 +482,65 @@ def get_url_segments(url_path_str):
     return [part for part in url_path_str.split("/") if part and part != ".." and part != "."]
 
 
-def get_search_paths(site_path, url_segments):
+def get_search_paths(site_path, url_segments, params):
     """Return the paths that a handler file can be named after, the most specific first.
 
     The file for a path is in the directory above it, so nothing can match below a directory that does
     not exist under that exact name, and the paths stop there. The work done for a request then depends
     on how deep the site is, and not on how long a URL the client sends.
+
+    Where a placeholder stands for a segment, the path has the name of the placeholder in the segment's
+    place, and the segment is added to params as the value of the parameter the placeholder names.
     """
     results = deque([site_path])
-    for part in url_segments:
+    for segment in url_segments:
         if not (os.path.isdir(results[0]) and has_exact_name(results[0])):
             break
+        placeholder = find_placeholder(results[0], segment)
+        if placeholder:
+            if placeholder[1:-1] in params:
+                raise ValueError(f"{placeholder} in {results[0]} has the name of another parameter")
+            params[placeholder[1:-1]] = segment
         # Built from a string, not with the "/" operator. On windows the operator reads a segment
         # such as "D:foo" as a path on another drive, and "C:foo" as plain "foo".
-        results.appendleft(pathlib.Path(f"{results[0]}{os.sep}{part}"))
+        results.appendleft(pathlib.Path(f"{results[0]}{os.sep}{placeholder or segment}"))
     return results
+
+
+def find_placeholder(directory, segment):
+    """Return the placeholder in directory that stands for a URL segment, or None if none does.
+
+    A name in braces that could be the name of a parameter, such as {user_id}, stands for any one
+    segment. It does not stand for a segment that something in the directory is named for, whatever that
+    is: if a hook is all there is for /users/admin, the hook still has to run for that URL.
+    """
+    names, placeholders = list_names(directory)
+    if not placeholders or (segment in names and segment not in placeholders):
+        return None
+    if len(placeholders) > 1:
+        raise ValueError(f"{directory} has more than one placeholder: {', '.join(placeholders)}")
+    return placeholders[0]
+
+
+def list_names(directory):
+    """Return (names, placeholders): what the files and directories in directory are named for.
+
+    The file users.ex.get.py, the file users.404.py and the directory users are all named for "users".
+
+    A directory is read again only when its modification time changes, which adding, removing or
+    renaming something in it does. A time less than two seconds old is not relied on: some filesystems
+    keep times in whole seconds, and there a file added later in the same second leaves the time as it
+    was.
+    """
+    version = os.stat(directory).st_mtime_ns
+    cached = directory_names.get(directory)
+    if not cached or cached[0] != version:
+        names = {handler_suffix.sub("", entry) for entry in os.listdir(directory)}
+        in_braces = (name for name in names if name.startswith("{") and name.endswith("}"))
+        cached = (version, names, sorted(name for name in in_braces if name[1:-1].isidentifier()))
+        if time.time_ns() - version > 2 * 10**9:
+            directory_names[directory] = cached
+    return cached[1:]
 
 
 def injected_parameters(func):

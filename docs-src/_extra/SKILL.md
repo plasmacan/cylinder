@@ -32,6 +32,8 @@ my_project
             |-- /foo
                 |-- bar.ex.get.py     GET /foo/bar
                 |-- bar.ex.post.py    POST /foo/bar
+            |-- /users
+                |-- {user_id}.ex.get.py   GET /users/123, with user_id="123"
 ```
 
 `cylinder_main.py`:
@@ -56,7 +58,10 @@ A handler file is named `<name>.<kind>.<method>.py`.
 
 -   `<name>` is the last URL path segment. Files for the site root use the webapp's name and sit beside the
     webapp's directory. The file for `/foo/bar` is `bar.*` inside the `foo` directory.
--   `<kind>` is `ex` (page handler), `eh` (early hook), or `lh` (late hook).
+-   A `<name>` in braces, such as `{user_id}`, is a placeholder. It stands for any one segment, as a file
+    or as a directory, and the segment is passed to `main()` as the parameter `user_id`.
+-   `<kind>` is `ex` (page handler for its own path), `tree` (page handler for its own path and every path
+    beneath it), `eh` (early hook), or `lh` (late hook).
 -   `<method>` is the HTTP method in lowercase, or `default` for any method without its own file.
 -   `<name>.<status>.py`, such as `webapp1.404.py`, is an error handler for that status code.
 -   Any other file in the webapp directory is content: a static file, served as it is at its own path.
@@ -85,7 +90,8 @@ def main(request, response, abort, logger):
 | `response`  | Werkzeug `Response` to modify and return                                         |
 | `abort`     | `abort(404)`, `abort(400, "description")`, `abort(302, "/login")` for a redirect |
 | `logger`    | Logger whose records carry the request ID                                        |
-| `remainder` | List of path segments after the handler's own path: `/users/123` gives `["123"]` |
+| `remainder` | List of path segments after the handler's own path; `[]` unless it is a `.tree.` |
+| placeholder | The segment a `{name}` on the path stood for, as a `str`: `user_id` is `"123"`   |
 | `e`         | Exception in an error handler or in a late hook after one; otherwise `None`      |
 | extras      | Any key of the dictionary that `app_map()` returns as its third value            |
 
@@ -98,10 +104,12 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     match the handlers already there, and in a new project set fields on `response` and return it.
 2.  **Only ask for parameters that exist.** An unknown parameter name raises `TypeError`. Give optional
     parameters a default value.
-3.  **Ask for `remainder` only to serve the paths beneath a handler.** A page handler serves its own path.
-    With `remainder` in its signature it also serves every path beneath it that has no closer handler, so
-    it must `abort(404)` for the ones it does not want. Leave `remainder` out of a handler that takes no
-    dynamic segments, and unknown URLs beneath it get a `404` without any code.
+3.  **Put the dynamic part of a URL in a filename.** For one segment, use a placeholder:
+    `users/{user_id}.ex.get.py` serves `/users/123` and nothing deeper, so unknown URLs get a `404` without
+    any code. The value is a string from the client, so check it. For a path of any depth, use
+    `<name>.tree.<method>.py`, which serves every path beneath it that has no closer handler and must
+    `abort(404)` for the ones it does not want. No parameter affects routing: asking for `remainder` in an
+    `.ex.` handler does nothing.
 4.  **Keep handler files stateless.** A handler file is executed again on every request, so module-level
     caches, counters, connection pools, and SQLAlchemy models do not belong in one. Put them in a normal
     module, or create them in `cylinder_main.py` and pass them through `app_map()`.
@@ -124,8 +132,10 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 ## Matching, in brief
 
 -   A deeper path wins over a shallower one. At the same path, the exact method wins over `default`.
--   If no file exists for a URL, the nearest handler above it that asks for `remainder` runs and receives
-    the rest of the path. A handler that does not ask is passed over.
+-   A segment matches a file or directory named for it. If there is none, it matches the placeholder in
+    that directory. A name always wins over a placeholder, and a directory can hold only one placeholder.
+-   If no file exists for a URL, the nearest `.tree.` handler above it runs and receives the rest of the
+    path in `remainder`. An `.ex.` handler is passed over.
 -   If no page handler serves the request, the response is `404` for `GET` and `HEAD`, and `501` for any
     other method. The early hook still runs first.
 -   `HEAD` runs the `.get` files and the body is dropped, so do not add `.head` files by default.
@@ -138,10 +148,14 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 **Add a page.** Create `<dir>/<name>.ex.get.py` with a `main()`. No restart is needed for handler, hook, or
 error handler files. Changes to `cylinder_main.py` or to imported modules need a restart.
 
-**Choose URLs for an API.** Keep them flat. Nothing can be routed beneath a dynamic segment, so do not nest
-one resource under another. Give each kind of resource its own path, with its ID as the only dynamic
-segment, and relate resources in the query string: `/posts/456` and `/posts?user=123`, not
-`/users/123/posts/456`.
+**Add a URL with a dynamic part.** For `/users/123`, create `users/{user_id}.ex.get.py` and ask for
+`user_id` in `main()`. For `/users/123/posts`, create `users/{user_id}/posts.ex.get.py`. Use the
+placeholder name that is already in the directory: a second one with another name is an error. A name must
+be a Python identifier, and must not be the name of another parameter such as `request`.
+
+**Choose URLs for an API.** Nest a resource that only makes sense inside its parent, as in
+`/users/123/posts/456`, and give one that stands by itself a path of its own, as in `/posts/456`, with
+filters in the query string. A parent in the URL is not a permission check.
 
 **Share an object with handlers.** Create it once in `cylinder_main.py`, add it to the dictionary returned
 by `app_map()`, and name it as a parameter in the handlers that need it.
@@ -163,9 +177,9 @@ the directory that contains the webapps directory.
 ## Working in a large project
 
 -   **Find a URL's handler by building its path.** Do not search for it. `/store/account/orders/12` is
-    handled by the deepest of `store/account/orders/12.ex.get.py`, `store/account/orders.ex.get.py`, and so
-    on upward, that exists. Check with a directory listing. A file above the URL's own path handles it only
-    if its `main()` asks for `remainder`.
+    handled by `store/account/orders/12.ex.get.py`, or by the placeholder in that directory, such as
+    `{order_id}.ex.get.py`. Check with a directory listing. If neither exists, the nearest `.tree.` file
+    upward handles it.
 -   **Find what else runs for a URL by listing the directories above it.** Files with `.eh.` or `.lh.` in
     the name are hooks, and files named for a status code are error handlers. Every hook applies; of the
     error handlers, the closest one does.
@@ -183,8 +197,11 @@ the directory that contains the webapps directory.
 | ----------------------------------------------- | ----------------------------------------------------------- |
 | `404` or `501` for every request                | Wrong working directory, wrong `site_dir`, or wrong case    |
 | `501` for one method                            | No file for that method and no `.default` above it          |
-| `404` for a dynamic path such as `/users/123`   | The handler for `/users` does not ask for `remainder`       |
-| Unknown URLs return `200`                       | A handler above them asks for `remainder` unchecked         |
+| `404` for a dynamic path such as `/users/123`   | No `users/{user_id}.ex.get.py`, or a file is named `123`    |
+| `404` beneath a handler after an upgrade        | It asks for `remainder` but is not named `.tree.`           |
+| Unknown URLs return `200`                       | A `.tree.` handler above them does not check `remainder`    |
+| `500` with "more than one placeholder"          | Two different `{names}` in one directory                    |
+| `500` with "has the name of another parameter"  | A placeholder named like a built-in or `app_map()` extra    |
 | `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
 | An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
@@ -197,7 +214,7 @@ the directory that contains the webapps directory.
 Each reference is one page of the documentation as raw Markdown. Fetch only the one the task needs.
 
 -   A first app, built step by step: <https://plasmacan.github.io/cylinder/_sources/quickstart.md.txt>
--   Matching rules, static files, `remainder`:
+-   Matching rules, placeholders, `.tree.` handlers, static files:
     <https://plasmacan.github.io/cylinder/_sources/routing.md.txt>
 -   Parameters, return values, the enforced rules:
     <https://plasmacan.github.io/cylinder/_sources/handlers.md.txt>

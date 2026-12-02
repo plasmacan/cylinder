@@ -10,6 +10,12 @@ arrives, so a change to one of those files takes effect on the next request, in 
 production alike. Cylinder sees a change as a different modification time or size, so a tool that replaces
 a file and keeps both will not be noticed.
 
+The same goes for a file that is added, removed, or renamed. Cylinder reads the names in a directory once
+and reads them again when the modification time of the directory changes, which any of those does. A tool
+that puts that time back afterwards hides its changes until the next one, or until a restart. For two
+seconds after a directory changes, Cylinder reads it on every request: some filesystems keep times in whole
+seconds, and a time that recent could hide a second change.
+
 Anything else is ordinary long-lived Python and needs a restart:
 
 | You changed                                                  | Restart needed |
