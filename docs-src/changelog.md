@@ -3,6 +3,102 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
+## 0.6.0
+
+### Changed in 0.6.0
+
+-   **The kinds in a filename are words: `page`, `early`, and `late`.** A page handler was named `.ex.`, an
+    early hook `.eh.`, and a late hook `.lh.`, and nothing said what the letters stood for. The kind is now
+    the word this documentation uses for it: `users.page.get.py`, `admin.early.default.py`,
+    `admin.late.default.py`. `.tree.` handlers and error handlers keep their names. **Rename every handler
+    and hook file when you upgrade. A file that keeps its old name is no longer a handler or a hook. It
+    does not run and nothing reports it, so a hook that checks a login would stop checking.** This script
+    renames every such file beneath the directory it is run in:
+
+    ```python
+    # rename_handlers.py: run it once, in the directory that holds your webapps
+    import pathlib
+    import re
+
+    new_kind = {"ex": "page", "eh": "early", "lh": "late"}
+
+    for path in pathlib.Path(".").rglob("*.py"):
+        name = re.sub(r"\.(ex|eh|lh)(\.[^.]+\.py)$", lambda found: f".{new_kind[found[1]]}{found[2]}", path.name)
+        if name != path.name:
+            path.rename(path.with_name(name))
+    ```
+
+-   **A file is sent only where a handler sends it.** Every file in a webapp's tree that was not Python
+    used to be public at its own path, as in the directory of a PHP site. A file that landed in the tree by
+    mistake, such as a database, an export, or a template, was sent to anyone who asked for it. No file is
+    sent by itself any more. Cylinder's file server is now an ordinary page handler,
+    `cylinder.static_file`, and a file is sent only beneath a handler file that uses it. **After upgrading,
+    every static file gets a `404` until a handler serves it. For each directory of files for the browser,
+    add `<directory>.tree.get.py` beside it, with the one line `from cylinder import static_file as main`.
+    For a single file such as `robots.txt`, add `robots.txt.page.get.py` beside it with the same line. To
+    serve every file in the site as before, put the line in `<webapp>.tree.get.py`, beside the webapp's
+    directory.** Three things follow from the file server being a page handler. A page handler closer to
+    the URL answers in its place, where a file used to win over every handler. A request with another
+    method gets a `405`, as it does at any other page. And a handler of your own can call `static_file` and
+    change the response it returns, which takes the place of a late hook that has to check the status.
+    `cylinder.DirectFileServe`, which was never documented, is gone. See [Static files](static-files.md).
+-   **A request that no page handler serves gets a `404` or a `405`, and no longer a `501`.** A request
+    with any method but `GET` and `HEAD` that no page handler served got `501 Not Implemented`, whether or
+    not anything was at the URL. A `501` is a server error, so a `POST` to a URL that never existed counted
+    against the server in its monitoring, and the response told a client nothing about what the URL does
+    accept. The response now says what is at the URL. If it has no page handler for any method, that is a
+    `404 Not Found`, whatever the method. If it has one for other methods, it is a
+    `405 Method Not Allowed`, and the `Allow` header lists the methods that have a file. `GET` is no
+    exception: a `GET` to a URL that has only a `.post` file used to get a `404`, and now gets a `405`. A
+    method that no file can be named for still gets a `501`. **If a site has an error handler file for
+    `501`, name it for `405`, and check that its `404` handler suits a request with any method. If a test,
+    a client, or a monitor expects one of the old statuses, change what it expects. A `.default` page
+    handler that only calls `abort(405)` can be removed.** See
+    [When nothing matches](routing.md#when-nothing-matches).
+-   **Log lines are written by the request, and no longer by a background thread.** Cylinder put every log
+    record on a queue for a background thread to write, so that a slow log handler could not hold up a
+    response. Handing each record to that thread cost more than writing it. Where it was measured, behind
+    an HTTP server on Linux that served one request at a time, a small page was served 10 percent faster
+    without the thread at the `INFO` level and 33 percent faster at `DEBUG`. Each record is now written by
+    the thread that logs it, so the lines of a request are written by the time its response is returned.
+    **`app.wait_for_logs`, `app.log_queue`, and `cylinder.log_queue_length` are gone, and so is the rule
+    that the oldest waiting records are dropped when the queue is full. Remove `app.wait_for_logs = True`
+    from your tests: there is nothing left to wait for. If your `log_handler` is slow, as one that sends
+    each record over the network is, give it a thread of its own, or it holds up every response that
+    logs.** See [A slow log handler](operations.md#a-slow-log-handler).
+-   **Every file is found in the listing of its directory.** 0.5.0 began to keep the names in each
+    directory on the way to a URL, and used them to tell a name from the value of a placeholder. Handlers,
+    hooks, error handlers, and static files were still looked for on disk on every request, one possible
+    filename at a time. They are now looked up in the same listings, so a request asks the disk about each
+    directory once, and not about each file that might be in it. Where it was measured, a page three
+    directories down with two hooks above it took a third less time on Linux and half the time on Windows.
+    Which file answers a URL has not changed. What has changed is how far a stale listing reaches. **If a
+    deployment tool puts the modification time of a directory back after adding or removing a file in it,
+    no file it added is found and a file it removed gets a `500`, until that time changes or the app
+    restarts. That used to affect placeholders only. Restart the app after deploying with such a tool.**
+    See [Reloading and restarts](operations.md#reloading-and-restarts).
+
+### Fixed in 0.6.0
+
+-   **A handler file saved twice in one second is no longer served from its first save.** Cylinder keeps
+    the compiled code of a handler file until the file's modification time or size changes. Some
+    filesystems keep times in whole seconds, and there a second save in the same second that left the size
+    as it was looked like no change: the old code kept answering until the file was saved again. The code
+    is now kept only once the file's modification time is more than two seconds old, which is the rule the
+    listing of a directory already followed. See
+    [Reloading and restarts](operations.md#reloading-and-restarts).
+
+### Documentation in 0.6.0
+
+-   Routing says that [links are passed over](static-files.md#what-is-never-served): nothing is served or
+    run through a symbolic link or a Windows junction. That was already so, and nothing said it. Security
+    adds what follows for [a hook that is a link](security.md#a-hook-covers-the-methods-in-its-name).
+-   [Building a JSON API](json-apis.md#refusing-other-methods) no longer writes a `.default` file for each
+    resource to refuse other methods, because the `405` now needs no code.
+-   [Static files](static-files.md) has a page of its own. It holds the sections on caching, compressed
+    files, and what is never served, which were part of Routing, and Routing keeps a short section that
+    points to it. The recipes that set headers on files now call `static_file` from a handler.
+
 ## 0.5.0
 
 ### Changed in 0.5.0
@@ -152,9 +248,8 @@ upgrade.
     Windows.
 -   Deployment explains how to use every core by running
     [a process for each core](deployment.md#a-process-for-each-core) behind nginx.
--   Routing and Security describe a webapp directory as
-    [code and content in one tree](routing.md#static-files): Python files run, and every other file is
-    served as it is. What is served has not changed.
+-   Routing and Security describe a webapp directory as [code and content in one tree](static-files.md):
+    Python files run, and every other file is served as it is. What is served has not changed.
 
 ## 0.3.3
 
@@ -172,15 +267,15 @@ upgrade.
     `Cache-Control` set it on every response, so an error or a redirect under that directory was stored for
     a year too. The example for compressed downloads described the error page for a missing file as a gzip
     file. Both now check the status. If you copied either one, add the check. See
-    [Caching and partial downloads](routing.md#caching-and-partial-downloads).
+    [Caching and partial downloads](static-files.md#caching-and-partial-downloads).
 -   Routing explains
-    [what a late hook sees for a static file](routing.md#what-a-late-hook-sees-for-a-static-file): the four
-    statuses, and that the answer is chosen before the hook runs.
+    [what a late hook sees for a static file](static-files.md#what-a-late-hook-sees-for-a-static-file): the
+    four statuses, and that the answer is chosen before the hook runs.
 -   Conditional and range requests for static files are now listed under **Changed** in 0.3.0, not
     **Added**, because they changed which responses a late hook sees.
 -   Routing explains
-    [how Cylinder tells that a static file has changed](routing.md#caching-and-partial-downloads), and when
-    a changed file can look unchanged.
+    [how Cylinder tells that a static file has changed](static-files.md#caching-and-partial-downloads), and
+    when a changed file can look unchanged.
 -   The package summary shown on PyPI was missing a word.
 
 ## 0.3.2
@@ -227,7 +322,7 @@ upgrade.
     `Range` request gets a `206` with that part of the file. A late hook on static files therefore sees
     `304`, `206`, and `416` responses as well as `200`, so a hook that checks for `200` alone no longer
     applies to all of them. See
-    [What a late hook sees for a static file](routing.md#what-a-late-hook-sees-for-a-static-file).
+    [What a late hook sees for a static file](static-files.md#what-a-late-hook-sees-for-a-static-file).
 
 -   **Headers and cookies survive `abort()`.** When a request ends in `abort()`, a redirect, or an uncaught
     exception, the headers and cookies already set on the response are now kept on the error or redirect
@@ -285,7 +380,8 @@ upgrade.
 -   **`HEAD` routing.** At a path with both a `.get` and a `.default` file, `HEAD` now runs the `.get`
     file. It used to run `.default`. `.get` hooks now run for `HEAD` requests as well.
 -   **Static files.** Paths with a segment that starts with a dot, and files whose names contain `.py` in
-    any letter case, are no longer served. See [What is never served](routing.md#what-is-never-served).
+    any letter case, are no longer served. See
+    [What is never served](static-files.md#what-is-never-served).
 -   **`e` is always available.** It is `None` when no exception has been raised. It used to be available
     only after an exception.
 -   **The error for a wrong return value** has new wording and reports the type that was returned.

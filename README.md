@@ -49,7 +49,7 @@ Cylinder works with any WSGI server. The examples use [Waitress](https://pypi.or
 my_project
     |-- cylinder_main.py
     |-- /my_webapps
-        |-- webapp1.ex.get.py
+        |-- webapp1.page.get.py
 ```
 
 `cylinder_main.py` creates the app and says which webapp handles each request:
@@ -66,7 +66,7 @@ app = cylinder.get_app(app_map)
 waitress.serve(app, host="127.0.0.1", port=8080)
 ```
 
-`webapp1.ex.get.py` handles `GET /`:
+`webapp1.page.get.py` handles `GET /`:
 
 ```python
 def main(response):
@@ -81,27 +81,34 @@ Run `python cylinder_main.py` and open <http://127.0.0.1:8080>.
 Each filename says what the file is for and which HTTP method it answers. Cylinder picks the most specific
 file that matches the request.
 
-| File                                           | What it does                                        |
-| ---------------------------------------------- | --------------------------------------------------- |
-| `my_webapps/webapp1.ex.get.py`                 | Handles `GET /`                                     |
-| `my_webapps/webapp1/foo/bar.ex.get.py`         | Handles `GET /foo/bar`                              |
-| `my_webapps/webapp1/foo/bar.ex.post.py`        | Handles `POST /foo/bar`                             |
-| `my_webapps/webapp1/foo/bar.ex.default.py`     | Handles every other method for `/foo/bar`           |
-| `my_webapps/webapp1/users/{user_id}.ex.get.py` | Handles `GET /users/123`, and is passed `user_id`   |
-| `my_webapps/webapp1/files.tree.get.py`         | Handles `GET /files` and every path beneath it      |
-| `my_webapps/webapp1/foo.eh.get.py`             | Early hook: runs before `GET` handlers under `/foo` |
-| `my_webapps/webapp1/foo.lh.get.py`             | Late hook: runs after `GET` handlers under `/foo`   |
-| `my_webapps/webapp1.404.py`                    | Builds the response for any `404` on the site       |
-| `my_webapps/webapp1/logo.png`                  | Served as a static file at `/logo.png`              |
+| File                                             | What it does                                        |
+| ------------------------------------------------ | --------------------------------------------------- |
+| `my_webapps/webapp1.page.get.py`                 | Handles `GET /`                                     |
+| `my_webapps/webapp1/foo/bar.page.get.py`         | Handles `GET /foo/bar`                              |
+| `my_webapps/webapp1/foo/bar.page.post.py`        | Handles `POST /foo/bar`                             |
+| `my_webapps/webapp1/foo/bar.page.default.py`     | Handles every other method for `/foo/bar`           |
+| `my_webapps/webapp1/users/{user_id}.page.get.py` | Handles `GET /users/123`, and is passed `user_id`   |
+| `my_webapps/webapp1/files.tree.get.py`           | Handles `GET /files` and every path beneath it      |
+| `my_webapps/webapp1/foo.early.get.py`            | Early hook: runs before `GET` handlers under `/foo` |
+| `my_webapps/webapp1/foo.late.get.py`             | Late hook: runs after `GET` handlers under `/foo`   |
+| `my_webapps/webapp1.404.py`                      | Builds the response for any `404` on the site       |
+| `my_webapps/webapp1/assets.tree.get.py`          | Serves the files under `/assets`, in one line       |
 
-Python files are code, and every other file in the tree is content, served as it is at its own path. It is
-the model PHP made familiar, with no static directory to configure.
+A file is sent only where a handler sends it, and Cylinder comes with that handler. This is the whole of
+`assets.tree.get.py`:
+
+```python
+from cylinder import static_file as main
+```
+
+Nothing else in the tree is ever sent, so a database or a template that lands there by mistake is not
+public.
 
 Notice that there are no `index` files. A handler is named after the last part of the path it serves, so
-the tabs in your editor read `payments.ex.get.py` and `users.ex.post.py`, not six copies of `index.py`.
+the tabs in your editor read `payments.page.get.py` and `users.page.post.py`, not six copies of `index.py`.
 
 A handler answers for its own path. A URL that nobody wrote a file for gets a `404`, with no code needed.
-For a path with a dynamic part, a name in braces stands for any value: `{user_id}.ex.get.py` answers
+For a path with a dynamic part, a name in braces stands for any value: `{user_id}.page.get.py` answers
 `/users/123` and is passed `user_id`, as described below.
 
 ## What a handler can ask for
@@ -118,15 +125,15 @@ def main(request, response, logger, abort):
     return response
 ```
 
-| Parameter     | What it is                                                                      |
-| ------------- | ------------------------------------------------------------------------------- |
-| `request`     | The Werkzeug `Request` for this request                                         |
-| `response`    | The Werkzeug `Response` to fill in and return                                   |
-| `logger`      | A logger that tags every record with the request ID                             |
-| `abort`       | Stops the request with an HTTP error or a redirect                              |
-| a placeholder | The value it stood for: `"123"` when `{user_id}.ex.get.py` serves `/users/123`  |
-| `remainder`   | The rest of the path: `["a", "b"]` when `files.tree.get.py` serves `/files/a/b` |
-| your own      | Anything you return from `app_map()`, such as a database or config              |
+| Parameter     | What it is                                                                       |
+| ------------- | -------------------------------------------------------------------------------- |
+| `request`     | The Werkzeug `Request` for this request                                          |
+| `response`    | The Werkzeug `Response` to fill in and return                                    |
+| `logger`      | A logger that tags every record with the request ID                              |
+| `abort`       | Stops the request with an HTTP error or a redirect                               |
+| a placeholder | The value it stood for: `"123"` when `{user_id}.page.get.py` serves `/users/123` |
+| `remainder`   | The rest of the path: `["a", "b"]` when `files.tree.get.py` serves `/files/a/b`  |
+| your own      | Anything you return from `app_map()`, such as a database or config               |
 
 Sharing something with every handler takes one line in `app_map()`:
 
@@ -141,7 +148,7 @@ The [full documentation](https://plasmacan.github.io/cylinder/) covers each of t
 
 -   **[Routing](https://plasmacan.github.io/cylinder/routing/):**
     [method files](https://plasmacan.github.io/cylinder/routing/#http-method-routing),
-    [static files](https://plasmacan.github.io/cylinder/routing/#static-files), and
+    [static files](https://plasmacan.github.io/cylinder/static-files/), and
     [paths with dynamic parts](https://plasmacan.github.io/cylinder/routing/#dynamic-paths) such as
     `/users/123`
 -   **[Hooks](https://plasmacan.github.io/cylinder/hooks/):** shared logic that runs before or after every

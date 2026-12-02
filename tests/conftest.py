@@ -30,7 +30,6 @@ def foo_site_app():
         return "test_sites", "foo_site", foo_site_extras()
 
     app = cylinder.get_app(app_map_func, logging.DEBUG)
-    app.wait_for_logs = True
     # other setup can go here
 
     return app
@@ -48,7 +47,6 @@ def no_hook_fail_site_app():
         )
 
     app = cylinder.get_app(app_map_func, logging.DEBUG)
-    app.wait_for_logs = True
     return app
 
 

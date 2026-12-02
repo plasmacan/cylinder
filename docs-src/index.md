@@ -8,16 +8,18 @@ route table to maintain, no decorators to hunt for, and no application object to
 
 ```text
 my_webapps
-    |-- webapp1.ex.get.py              GET /
+    |-- webapp1.page.get.py            GET /
     |-- /webapp1
         |-- /foo
-            |-- bar.ex.get.py          GET /foo/bar
-            |-- bar.ex.post.py         POST /foo/bar
-        |-- logo.png                   GET /logo.png
+            |-- bar.page.get.py        GET /foo/bar
+            |-- bar.page.post.py       POST /foo/bar
+        |-- assets.tree.get.py         GET /assets/logo.png, and every file beside it
+        |-- /assets
+            |-- logo.png
 ```
 
 ```python
-# bar.ex.get.py
+# bar.page.get.py
 def main(request, response):
     response.data = f"Hello from {request.path}"
     return response
@@ -53,15 +55,14 @@ you may not want. Cylinder sits between them.
 ## It grows by adding files
 
 "Small" describes the framework, not what you can build with it. The model is the one PHP made familiar: a
-URL maps to a file, code files run, and every other file is served as it is. Very large applications have
-been built that way. Cylinder keeps the model and passes every dependency in explicitly, where PHP reached
-for globals.
+URL maps to the file that answers it. Very large applications have been built that way. Cylinder keeps the
+model and passes every dependency in explicitly, where PHP reached for globals.
 
 What makes a large codebase hard is needing to understand all of it to change any of it. Cylinder keeps
 each page a separate, small problem:
 
 -   **You can work out where any page's code is.** The handler for `/store/orders` is
-    `store/orders.ex.get.py`, in a project with ten pages or ten thousand. There are no decorators or URL
+    `store/orders.page.get.py`, in a project with ten pages or ten thousand. There are no decorators or URL
     configuration to trace.
 -   **A change touches one small file.** A handler is one function, and its signature lists everything it
     uses. Reviewing a change to a page means reading that page.
@@ -96,19 +97,20 @@ How a URL finds its file. Read [Routing](routing.md) after the Quickstart.
 
 (http-method-routing)=
 
-**[Method files](routing.md#http-method-routing).** `bar.ex.get.py` answers `GET`, `bar.ex.post.py` answers
-`POST`, and `bar.ex.default.py` answers everything else. `HEAD` works without any code.
+**[Method files](routing.md#http-method-routing).** `bar.page.get.py` answers `GET`, `bar.page.post.py`
+answers `POST`, and `bar.page.default.py` answers everything else. `HEAD` works without any code.
 
 (static-files)=
 
-**[Static files](routing.md#static-files).** Python files are code, and every other file in the tree is
-content, served as it is at its own path. An image or a stylesheet can sit beside the page that uses it.
+**[Static files](static-files.md).** A file is sent only where a handler sends it, and Cylinder comes with
+that handler: a one-line `assets.tree.get.py` serves every file under `/assets`. A file that lands anywhere
+else in the tree by mistake is not public.
 
 (dynamic-paths-dynamic-route-handling)=
 
 **[Paths with dynamic parts](routing.md#dynamic-paths).** A name in braces stands for any value, so
-`users/{user_id}.ex.get.py` answers `/users/123` and is passed `user_id`. A `.tree.` handler answers for a
-whole section. Every other handler serves its own path only, so a URL nobody wrote a page for is a `404`.
+`users/{user_id}.page.get.py` answers `/users/123` and is passed `user_id`. A `.tree.` handler answers for
+a whole section. Every other handler serves its own path only, so a URL nobody wrote a page for is a `404`.
 
 ### Handlers
 

@@ -19,14 +19,11 @@ hiding how the application works.
 import importlib.util
 import inspect
 import logging
-import logging.handlers
 import mimetypes
 import os
 import pathlib
-import queue
 import re
 import secrets
-import string
 import sys
 import time
 from datetime import datetime
@@ -44,25 +41,27 @@ __author__ = "Chris Wheeler, Nick Gray"
 __copyright__ = "Copyright 2026, The Plasma Foundation Inc."
 __credits__ = ["Chris Wheeler", "Nick Gray"]
 __license__ = "Apache-2.0"
-__version__ = "v0.5.0"
+__version__ = "v0.6.0"
 __email__ = "Chris Wheeler <grintor@gmail.com>"
 __status__ = "Production"
 
 
-log_queue_length = 1000
 werkzeug_local = werkzeug.local.Local()
 global_proxy = werkzeug_local("global_proxy")
 # the compiled code of every handler file used so far, as {path: (version, code)}; see get_code()
 handler_code = {}
-# On windows, realpath() gives every name in a path the spelling it has on disk. Elsewhere it keeps the
-# letter case it is given, which is not enough on a filesystem that ignores case, such as the default one
-# on macOS: see has_exact_name().
-realpath_gives_spelling = os.name == "nt"
-swap_ascii_case = str.maketrans(string.ascii_letters, string.ascii_letters.swapcase())
 # what follows the name in the filename of a page handler, a hook or an error handler
-handler_suffix = re.compile(r"\.(?:(?:ex|tree|eh|lh)\.[^.]+|\d+)\.py$")
-# every directory read so far, as {directory: (version, names, placeholders)}; see list_names()
-directory_names = {}
+handler_suffix = re.compile(r"\.(?:(?:page|tree|early|late)\.[^.]+|\d+)\.py$")
+# the filename of a page handler, as (name, kind, method): a method is put into it in lowercase letters
+page_file = re.compile(r"(.+)\.(page|tree)\.([a-z]+)\.py")
+# every directory read so far, as {directory: (version, kinds, names, placeholders, pages)}; see
+# load_directory()
+directory_listings = {}
+# what load_directory() returns for a directory that has nothing in it
+nothing_listed = ({}, frozenset(), (), {})
+# On windows, the bit that is set in the tag of every reparse point that stands for another path, as a
+# symbolic link and a junction do. Microsoft calls such a tag a name surrogate.
+name_surrogate_bit = 0x20000000
 
 log_formatter = logging.Formatter(
     "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n",
@@ -80,7 +79,7 @@ def get_app(
     if not callable(app_map):
         raise ValueError("app_map must be a function")
 
-    logger, log_queue = configure_logging(log_level, log_handler or logging.StreamHandler(sys.stderr))
+    logger = configure_logging(log_level, log_handler or logging.StreamHandler(sys.stderr))
 
     def app(environ, start_response):
         request = werkzeug.wrappers.Request(environ, shallow=True)
@@ -93,6 +92,8 @@ def get_app(
         )
         # no handler file can be found until app_map() has chosen a site
         global_proxy.search_paths = deque()
+        # what this request has read from each directory so far; see read_directory()
+        global_proxy.listings = {}
         params = global_proxy.param_dict = {"request": request, "abort": app.abort, "logger": logger}
         request_line = (
             request.remote_addr,
@@ -112,9 +113,7 @@ def get_app(
                 # there is no exception yet; set here so that handlers can always ask for "e"
                 params["e"] = None
 
-                # resolved so that a symlink, a "..", or (on windows) different letter case in the working
-                # directory or site_dir cannot fail the exact-path comparisons made when matching files
-                site_root = (pathlib.Path.cwd() / site_dir).resolve() / site_name
+                site_root = get_site_root(site_dir, site_name)
                 # the path as the server passed it: in request.path, werkzeug has already merged the
                 # slashes at the start into one
                 url_path = werkzeug.wsgi.get_path_info(environ)
@@ -128,13 +127,11 @@ def get_app(
                 # leave out of. The slash at the start is not compared, because a server may pass the
                 # root of the site as an empty path.
                 is_canonical = url_path.removeprefix("/") == "/".join(segments)
-                early_hooks, page, late_hooks = get_processors(request.method, is_canonical)
+                early_hooks, page, late_hooks, methods = get_processors(request.method, is_canonical)
                 for early_hook in early_hooks:
                     response = process_module(early_hook, response, params, logger, shallow_request=True)
                 if not page:
-                    # No page serves this URL. A GET is told that nothing is there; for any other method
-                    # the answer is that nothing implements it there.
-                    app.abort(404 if request.method in ("GET", "HEAD") else 501)
+                    turn_down(app.abort, methods, is_canonical)
                 response = process_module(page, response, params, logger)
             except Exception as error:
                 response = handle_error(error, response, params, logger)
@@ -158,15 +155,10 @@ def get_app(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
 
-            if app.wait_for_logs:
-                app.log_queue.join()
-
         return response(environ, start_response)
 
     app.abort = werkzeug.exceptions.Aborter(extra=redirects | (abort_extra or {}))
     app.logger = logger
-    app.log_queue = log_queue
-    app.wait_for_logs = False
     app.test_client = lambda: werkzeug.test.Client(app)
     app.global_proxy = global_proxy
 
@@ -176,22 +168,32 @@ def get_app(
 
 
 def configure_logging(log_level, log_handler):
-    # every app logs through the one "cylinder" logger, so the listener of the app before this one stops
-    if getattr(configure_logging, "log_listener", None):
-        configure_logging.log_listener.stop()
+    """Return the logger that every app logs through, set up to write to log_handler.
 
-    log_queue = EvictQueue(log_queue_length)
+    A record is written by the thread that logs it, before the call that logs it returns: handing each
+    record to a thread of its own cost more than writing it. For a handler that is slow, the standard
+    library has QueueHandler, which does hand its records to another thread.
+    """
     log_handler.setFormatter(log_formatter)
-    configure_logging.log_listener = logging.handlers.QueueListener(log_queue, log_handler)
-    configure_logging.log_listener.start()
-
     logger = logging.getLogger("cylinder")
     logger.propagate = False
     logger.setLevel(log_level)
     logger.handlers.clear()
-    logger.addHandler(CustomQueueHandler(log_queue))
+    logger.addHandler(log_handler)
+    logger.addFilter(add_request_fields)
+    return logger
 
-    return logger, log_queue
+
+def add_request_fields(record):
+    """Give a log record the fields that log_formatter uses beside the standard ones. A logging filter."""
+    try:
+        record.request_id = global_proxy.request_id
+    except RuntimeError:
+        # logged by a thread that has served no request, as the line that get_app() logs can be
+        record.request_id = ""
+    created = datetime.fromtimestamp(record.created).astimezone()
+    record.timestamp = created.isoformat(timespec="microseconds")
+    return True
 
 
 def handle_error(error, response, params, logger):
@@ -308,14 +310,27 @@ def get_code(loader, path):
     Compiling is most of the cost of loading a file, and the code is still run for every request, so a
     handler file keeps no state between requests. The code is compiled from the source and not taken
     from python's bytecode cache: that cache compares modification times in whole seconds, so it misses
-    an edit that keeps the file's length and is made within a second of the last one.
+    an edit that keeps the file's length and is made within a second of the last one. The code of a file
+    that was saved a moment ago is not kept either, for the same reason: see is_settled().
     """
     stat = os.stat(path)
     version = (stat.st_mtime_ns, stat.st_size)
     cached = handler_code.get(path)
     if not cached or cached[0] != version:
-        cached = handler_code[path] = (version, loader.source_to_code(loader.get_data(path), path))
+        cached = (version, loader.source_to_code(loader.get_data(path), path))
+        if is_settled(stat.st_mtime_ns):
+            handler_code[path] = cached
     return cached[1]
+
+
+def is_settled(mtime_ns):
+    """Return True if a modification time is old enough that the next change is sure to give another one.
+
+    Some filesystems keep times in whole seconds, and there a second change made in the same second
+    leaves the time as it was. So what was read from a file or a directory is kept only once its time is
+    more than two seconds old, and until then it is read again for every request.
+    """
+    return time.time_ns() - mtime_ns > 2 * 10**9
 
 
 def get_processors(http_method, is_canonical):
@@ -324,52 +339,66 @@ def get_processors(http_method, is_canonical):
     methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
     # A method is put into filenames, so it has to be letters only, and "default" already names the
     # files for every other method. No file can be written for a method that is neither: only the
-    # default hooks run for it, and with no page to answer it, app() says it is not implemented.
+    # default hooks run for it, and with no page to answer it, turn_down() says it is not implemented.
     if http_method == "DEFAULT" or not http_method.isalpha():
         methods = []
 
     # early hooks run from the site root down to the URL, and late hooks from the URL back up
-    early_hooks = find_hooks([*(f"eh.{method}" for method in methods), "eh.default"])[::-1]
+    early_hooks = find_hooks([*(f"early.{method}" for method in methods), "early.default"])[::-1]
 
-    # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
-    # above a URL that goes below something that is not a directory, and no file is at such a URL.
-    url_file = None if get_remainder(0) else global_proxy.search_paths[0]
-
-    # No page serves a URL in another spelling than its own, and no static file is at one. The hooks still
-    # run for it, so that one that turns a visitor away answers before the URL is said not to exist.
-    if is_canonical and http_method in ("GET", "HEAD") and url_file and is_static_file(url_file):
-        processor = DirectFileServe
-        page_depth = 0
-    else:
-        # a method that no file can be named for is served by no page either, not even by a "default" one
-        processor, page_depth = find_page([*methods, "default"] if methods and is_canonical else [])
+    # No page serves a URL in another spelling than its own. The hooks still run for it, so that one that
+    # turns a visitor away answers before the URL is said not to exist. A method that no file can be
+    # named for is served by no page either, not even by a "default" one.
+    processor, page_depth = find_page([*methods, "default"] if methods and is_canonical else [])
 
     if processor:
         global_proxy.param_dict["remainder"] = get_remainder(page_depth)
 
-    late_hooks = find_hooks([*(f"lh.{method}" for method in methods), "lh.default"])
+    late_hooks = find_hooks([*(f"late.{method}" for method in methods), "late.default"])
 
-    return (early_hooks, processor, late_hooks)
+    return (early_hooks, processor, late_hooks, methods)
 
 
-def is_static_file(path):
-    """Return True if path is a file that may be served as-is."""
-    url_parts = path.relative_to(global_proxy.search_paths[-1]).parts
-    is_hidden = any(part.startswith(".") for part in url_parts)
-    # also covers .pyc and .pyz, and leftover copies of source such as .py~ and .py.bak
-    is_python = ".py" in path.name.lower()
-    return not is_hidden and not is_python and is_exact_file(str(path))
+def turn_down(abort, methods, is_canonical):
+    """Abort a request that no page serves, with the status that says why.
+
+    501 if no file can be named for its method, so that nothing implements it anywhere. 405 if the URL
+    has a page for other methods, which the Allow header then lists. 404 if it has none for any method,
+    or is in another spelling than the one it is served in.
+    """
+    if not methods:
+        abort(501)
+    allowed = allowed_methods() if is_canonical else None
+    if allowed:
+        abort(405, valid_methods=allowed)
+    abort(404)
+
+
+def allowed_methods():
+    """Return the methods that the URL has a page for, as an Allow header lists them.
+
+    They are the methods that find_page() could find a file for: those of the "page" and "tree" files at
+    the path of the URL, and of the "tree" files above it. None of the files is a "default" one, which
+    would have served the request.
+    """
+    methods = set()
+    for depth, path in enumerate(global_proxy.search_paths):
+        directory, name = os.path.split(path)
+        kinds = ("tree",) if get_remainder(depth) else ("page", "tree")
+        methods |= {method for kind, method in read_directory(directory)[3].get(name, ()) if kind in kinds}
+    # a file for GET answers HEAD as well
+    return sorted(method.upper() for method in methods | ({"head"} if "get" in methods else set()))
 
 
 def find_page(methods):
     """Return (module, depth) for the most specific page handler that serves the URL.
 
-    An "ex" file serves its own path. A "tree" file serves its own path and every path below it, so it
+    A "page" file serves its own path. A "tree" file serves its own path and every path below it, so it
     is the only kind looked for above the path of the URL. At one path the method counts before the
-    kind: "ex.get", then "tree.get", then "ex.default", then "tree.default".
+    kind: "page.get", then "tree.get", then "page.default", then "tree.default".
     """
     for depth, path in enumerate(global_proxy.search_paths):
-        kinds = ("tree",) if get_remainder(depth) else ("ex", "tree")
+        kinds = ("tree",) if get_remainder(depth) else ("page", "tree")
         for suffix in [f"{kind}.{method}" for method in methods for kind in kinds]:
             if is_exact_file(f"{path}.{suffix}.py"):
                 return get_module(f"{path}.{suffix}.py"), depth
@@ -403,34 +432,24 @@ def find_processors(suffix_list):
 
 
 def is_exact_file(path):
-    """Return True if path is a file, with its name spelled as it is on disk and no link in the path.
+    """Return True if path is a file that the listing of its directory names, and is not a link.
 
     A file can often be opened by another spelling of its name: in another letter case on windows and
-    macOS, and on windows by a short name or with a dot added to the end. Matching by exact name keeps a
-    file from answering for more than one URL.
+    macOS, and on windows by a short name or with a dot added to the end. A listing has each name once,
+    in the spelling it has on disk, so a file that is found there answers for one URL only. The
+    filesystem is never asked about a name, so it does not matter which spellings it would accept.
     """
-    return os.path.isfile(path) and os.path.realpath(path) == path and has_exact_name(path)
+    return entry_kind(path) == "file"
 
 
-def has_exact_name(path):
-    """Return True if the last name in path is in the letter case that it has on disk.
+def entry_kind(path):
+    """Return "file" or "dir" if the listing of its directory says that path is one, and None if not.
 
-    The names above it are checked by get_search_paths() on the way down to it.
+    The directory is one that was found the same way, or the one that holds the site: see
+    get_site_root(). So there is no link anywhere in a path that is found.
     """
     directory, name = os.path.split(path)
-    # Only ASCII letters are swapped, because every filesystem that ignores case ignores theirs.
-    # Filesystems differ on which of the other letters they take to be the same.
-    other_case = os.path.join(directory, name.translate(swap_ascii_case))
-    return (
-        realpath_gives_spelling
-        # a name without letters has one spelling
-        or name.lower() == name.upper()
-        # the directory tells letter case apart, so the name was found by the spelling it was asked for
-        or not os.path.exists(other_case)
-        # Only the listing shows how the name is spelled on disk. It is read last because reading it
-        # takes long in a large directory.
-        or name in os.listdir(directory)
-    )
+    return read_directory(directory)[0].get(name)
 
 
 def get_remainder(depth):
@@ -451,6 +470,23 @@ def get_url_segments(url_path_str):
     return [part for part in url_path_str.split("/") if part and part != ".." and part != "."]
 
 
+def get_site_root(site_dir, site_name):
+    """Return the root of a site: the path of its directory, which its files for "/" are named after.
+
+    Every name is looked up in the listing of its directory, and nothing lists the directory that holds
+    the site, where every search starts. site_dir is resolved, so it can be spelled in any way that leads
+    to it: through a symlink, with a "..", or (on windows) in another letter case. A site_name that names
+    directories of its own has to spell them exactly. Where it does not, the request is shown an empty
+    directory in place of the one that holds the site, and so finds nothing.
+    """
+    site_dir = (pathlib.Path.cwd() / site_dir).resolve()
+    site_root = site_dir / site_name
+    holder = os.path.dirname(site_root)
+    if holder != str(site_dir) and os.path.realpath(holder) != holder:
+        global_proxy.listings[holder] = nothing_listed
+    return site_root
+
+
 def get_search_paths(site_path, url_segments, params):
     """Return the paths that a handler file can be named after, the most specific first.
 
@@ -463,16 +499,17 @@ def get_search_paths(site_path, url_segments, params):
     """
     results = deque([site_path])
     for segment in url_segments:
-        if not (os.path.isdir(results[0]) and has_exact_name(results[0])):
+        directory = str(results[0])
+        if entry_kind(directory) != "dir":
             break
-        placeholder = find_placeholder(results[0], segment)
+        placeholder = find_placeholder(directory, segment)
         if placeholder:
             if placeholder[1:-1] in params:
-                raise ValueError(f"{placeholder} in {results[0]} has the name of another parameter")
+                raise ValueError(f"{placeholder} in {directory} has the name of another parameter")
             params[placeholder[1:-1]] = segment
         # Built from a string, not with the "/" operator. On windows the operator reads a segment
         # such as "D:foo" as a path on another drive, and "C:foo" as plain "foo".
-        results.appendleft(pathlib.Path(f"{results[0]}{os.sep}{placeholder or segment}"))
+        results.appendleft(pathlib.Path(f"{directory}{os.sep}{placeholder or segment}"))
     return results
 
 
@@ -483,7 +520,7 @@ def find_placeholder(directory, segment):
     segment. It does not stand for a segment that something in the directory is named for, whatever that
     is: if a hook is all there is for /users/admin, the hook still has to run for that URL.
     """
-    names, placeholders = list_names(directory)
+    names, placeholders = read_directory(directory)[1:3]
     if not placeholders or (segment in names and segment not in placeholders):
         return None
     if len(placeholders) > 1:
@@ -491,25 +528,67 @@ def find_placeholder(directory, segment):
     return placeholders[0]
 
 
-def list_names(directory):
-    """Return (names, placeholders): what the files and directories in directory are named for.
+def read_directory(directory):
+    """Return load_directory(directory), asking the disk about each directory once in a request.
 
-    The file users.ex.get.py, the file users.404.py and the directory users are all named for "users".
+    However many names a request looks up in a directory, it sees one state of it.
+    """
+    listings = global_proxy.listings
+    if directory not in listings:
+        listings[directory] = load_directory(directory)
+    return listings[directory]
+
+
+def load_directory(directory):
+    """Return (kinds, names, placeholders, pages) for what is in a directory: see list_directory().
 
     A directory is read again only when its modification time changes, which adding, removing or
-    renaming something in it does. A time less than two seconds old is not relied on: some filesystems
-    keep times in whole seconds, and there a file added later in the same second leaves the time as it
-    was.
+    renaming something in it does, and for as long as that time is not settled: see is_settled(). A
+    directory that is not there has nothing in it.
     """
-    version = os.stat(directory).st_mtime_ns
-    cached = directory_names.get(directory)
-    if not cached or cached[0] != version:
-        names = {handler_suffix.sub("", entry) for entry in os.listdir(directory)}
-        in_braces = (name for name in names if name.startswith("{") and name.endswith("}"))
-        cached = (version, names, sorted(name for name in in_braces if name[1:-1].isidentifier()))
-        if time.time_ns() - version > 2 * 10**9:
-            directory_names[directory] = cached
+    try:
+        version = os.stat(directory).st_mtime_ns
+        cached = directory_listings.get(directory)
+        if not cached or cached[0] != version:
+            cached = (version, *list_directory(directory))
+            if is_settled(version):
+                directory_listings[directory] = cached
+    except (FileNotFoundError, NotADirectoryError):
+        return nothing_listed
     return cached[1:]
+
+
+def list_directory(directory):
+    """Return (kinds, names, placeholders, pages), read from the disk.
+
+    kinds is {name: "file" or "dir"} for every file and directory that is not a link, so that nothing
+    is found through a link. names is what the entries are named for: the file users.page.get.py, the file
+    users.404.py and the directory users are all named for "users". placeholders is the names among them
+    that are placeholders. pages is {name: {(kind, method)}} for the page handlers among the files, where
+    users.page.get.py is ("page", "get") for "users".
+    """
+    kinds, names, pages = {}, set(), {}
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            names.add(handler_suffix.sub("", entry.name))
+            # a symbolic link that is not followed is neither a file nor a directory
+            is_file, is_dir = entry.is_file(follow_symlinks=False), entry.is_dir(follow_symlinks=False)
+            if (is_file or is_dir) and not is_windows_link(entry):
+                kinds[entry.name] = "file" if is_file else "dir"
+                page = is_file and page_file.fullmatch(entry.name)
+                if page:
+                    pages.setdefault(page[1], set()).add((page[2], page[3]))
+    in_braces = (name for name in names if name.startswith("{") and name.endswith("}"))
+    return kinds, names, sorted(name for name in in_braces if name[1:-1].isidentifier()), pages
+
+
+def is_windows_link(entry):
+    """Return True if windows says that an entry of a directory stands for another path.
+
+    A junction does, and scandir() calls it a directory. The tag comes with the listing, so looking at it
+    does not ask the disk again.
+    """
+    return os.name == "nt" and bool(entry.stat(follow_symlinks=False).st_reparse_tag & name_surrogate_bit)
 
 
 def injected_parameters(func):
@@ -536,66 +615,47 @@ def run_func_with_dict(input_dict, func):
     return func(*values)
 
 
-class DirectFileServe:
-    @staticmethod
-    def main(request, response):
-        direct_path = global_proxy.search_paths[0]
-        stat = os.stat(direct_path)
-        mimetype, content_encoding = mimetypes.guess_type(direct_path, strict=False)
-        response.mimetype = mimetype or "application/octet-stream"
-        # A compressed file is described as what is inside it, with its compression as the encoding, so
-        # that a page can use a pre-compressed asset such as script.js.br directly. The cost is that a
-        # browser also decompresses a download such as backup.tar.gz in transit; the docs show how a
-        # late hook opts a directory out.
-        if content_encoding:
-            response.content_encoding = content_encoding
-        response.content_length = stat.st_size
-        response.last_modified = stat.st_mtime
-        response.set_etag(f"{stat.st_mtime_ns:x}-{stat.st_size:x}")
-        # A browser must check with the server before reusing its copy, so that an edited file is never
-        # shown stale. The check is cheap: an unchanged file is answered with a 304 and no body.
-        response.cache_control.no_cache = True
-        response.response = read_file_in_chunks(direct_path)
-        # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416
-        response.make_conditional(request, accept_ranges=True, complete_length=stat.st_size)
-        return response
+def static_file(request, response, abort):
+    """Send the file at the path of the URL. This is a page handler, for a handler file to use as main().
+
+    No file is sent unless a handler file sends it, so a file that is left in a site by mistake is not
+    public. A handler file with the one line "from cylinder import static_file as main" serves the file
+    that it is named for if it is a "page" file, and every file beneath its path if it is a "tree" file.
+    Where the URL is not the path of a file, or the file is code, hidden or a link, the answer is a 404.
+    """
+    # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
+    # above a URL that goes below something that is not a directory, and no file is at such a URL.
+    path = global_proxy.search_paths[0]
+    is_hidden = any(part.startswith(".") for part in path.relative_to(global_proxy.search_paths[-1]).parts)
+    # also covers .pyc and .pyz, and leftover copies of source such as .py~ and .py.bak
+    is_python = ".py" in path.name.lower()
+    if get_remainder(0) or is_hidden or is_python or not is_exact_file(str(path)):
+        abort(404)
+    stat = os.stat(path)
+    mimetype, content_encoding = mimetypes.guess_type(path, strict=False)
+    response.mimetype = mimetype or "application/octet-stream"
+    # A compressed file is described as what is inside it, with its compression as the encoding, so
+    # that a page can use a pre-compressed asset such as script.js.br directly. The cost is that a
+    # browser also decompresses a download such as backup.tar.gz in transit; the docs show how a
+    # handler that calls this one opts a directory out.
+    if content_encoding:
+        response.content_encoding = content_encoding
+    response.content_length = stat.st_size
+    response.last_modified = stat.st_mtime
+    response.set_etag(f"{stat.st_mtime_ns:x}-{stat.st_size:x}")
+    # A browser must check with the server before reusing its copy, so that an edited file is never
+    # shown stale. The check is cheap: an unchanged file is answered with a 304 and no body.
+    response.cache_control.no_cache = True
+    response.response = read_file_in_chunks(path)
+    # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416
+    response.make_conditional(request, accept_ranges=True, complete_length=stat.st_size)
+    return response
 
 
 def read_file_in_chunks(file_path, chunk_size=16384):
     with open(file_path, "rb") as f:
-        while True:
-            data = f.read(chunk_size)
-            if not data:
-                break
+        while data := f.read(chunk_size):
             yield data
-
-
-class CustomQueueHandler(logging.handlers.QueueHandler):
-    # Extend QueueHandler to attach request context to record since
-    # request context won't be available inside listener thread.
-
-    def prepare(self, record):
-        try:
-            record.request_id = global_proxy.request_id
-        except Exception:
-            record.request_id = ""
-
-        dt = datetime.fromtimestamp(record.created).astimezone()
-        record.timestamp = dt.isoformat(timespec="microseconds")
-
-        return record
-
-
-class EvictQueue(queue.Queue):
-    # drops oldest items when full
-    def put(self, item, block=False, timeout=None):
-        while True:
-            try:
-                super().put(item, block=False)
-                return
-            except queue.Full:
-                _ = self.get_nowait()
-                self.task_done()
 
 
 class HTTPRedirect(werkzeug.exceptions.HTTPException):

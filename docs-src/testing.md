@@ -25,7 +25,6 @@ def webapp1_app(caplog):
         return "my_webapps", "webapp1"
 
     app = cylinder.get_app(app_map, log_handler=caplog.handler)
-    app.wait_for_logs = True  # finish writing a request's log records before returning its response
 
     # other setup can go here
 
@@ -61,7 +60,7 @@ client.get("/users?lname=Smith")
 client.post("/users", data={"name": "Ada"})
 client.post("/API/users", json={"name": "Ada"})
 client.get("/admin", headers={"X-Admin-Token": "secret"})
-client.head("/logo.png")
+client.head("/assets/logo.png")
 client.open("/foo/bar", method="MOVE")
 ```
 
@@ -93,9 +92,8 @@ provides.
 Passing pytest's `caplog.handler` as the `log_handler` sends Cylinder's log records to pytest, so a test
 can assert on them, as the first example does.
 
-Cylinder writes log records from a background thread so that a slow log handler never delays a response. A
-test that checks the log right after a request could look too early. Setting `app.wait_for_logs = True`
-makes each request wait until its records have been written. Leave it off in production.
+Cylinder writes each log record as it is logged, so the lines of a request are in `caplog` as soon as the
+request returns. A test can check them on the next line.
 
 ## Cleanup callbacks
 
@@ -125,7 +123,7 @@ def load(path):
     return module
 
 def test_welcome():
-    handler = load("my_webapps/webapp1/welcome.ex.get.py")
+    handler = load("my_webapps/webapp1/welcome.page.get.py")
     response = handler.main(Response(), {"site_name": "Test Site"})
     assert response.data == b"Welcome to Test Site"
 ```
