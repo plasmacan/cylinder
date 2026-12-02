@@ -656,10 +656,7 @@ class DirectFileServe:
 
 def read_file_in_chunks(file_path, chunk_size=16384):
     with open(file_path, "rb") as f:
-        while True:
-            data = f.read(chunk_size)
-            if not data:
-                break
+        while data := f.read(chunk_size):
             yield data
 
 
