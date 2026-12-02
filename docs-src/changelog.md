@@ -3,6 +3,31 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
+## Unreleased
+
+### Changed since 0.6.0
+
+-   **`__name__` in a handler file can have a number after the path.** It was always the path of the file.
+    It still is, except while another request is running the top-level code of the same file: for that long
+    it is the path with a number after it, such as `users.page.get.py#2`. Each request runs a handler file
+    as a module of its own, and the fix below needs each of those modules to have a name that no other has.
+    The second request is given another name, and does not wait for the first. **If a handler file uses
+    `__name__` as its path, use `__file__` there.** See
+    [What belongs at the top of a handler file](handlers.md#what-belongs-at-the-top-of-a-handler-file).
+
+### Fixed since 0.6.0
+
+-   **A dataclass in a handler file can have annotations that are strings.** A handler file that defined a
+    `@dataclass` under `from __future__ import annotations`, or with any annotation written as a string,
+    answered every request with a `500`. The traceback ended inside `dataclasses`, with
+    `AttributeError: 'NoneType' object has no attribute '__dict__'`. To read an annotation that is a
+    string, `dataclasses` looks up the module of the class in `sys.modules`, and Cylinder ran a handler
+    file as a module that was not there. A handler file is now in `sys.modules` under its `__name__` while
+    its top-level code runs, as a module that is being imported is, so any other library that looks up the
+    module of a class as the class is built finds it too. It is taken out again once that code has run, so
+    that nothing is kept from one request to the next. Code in `main()` that looks up the module of a
+    class, as `pickle` does, therefore still fails: define such a class in a module that the file imports.
+
 ## 0.6.0
 
 ### Changed in 0.6.0

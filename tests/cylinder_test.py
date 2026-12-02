@@ -1,3 +1,4 @@
+import concurrent.futures
 import importlib.machinery
 import logging
 import logging.handlers
@@ -1080,6 +1081,93 @@ def test_handler_file_knows_where_it_is(tmp_path, caplog):
     (tmp_path / "site.page.get.py").write_text("def main():\n    return __file__\n")
 
     assert _tmp_site_client(tmp_path, caplog).get("/").text == str(tmp_path.resolve() / "site.page.get.py")
+
+
+# With the import from __future__, every annotation is a string. dataclasses then looks in the module of
+# the class, which it finds by name in sys.modules, to tell that "count" is not a field.
+DATACLASS_PAGE = """\
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import ClassVar
+
+
+@dataclass
+class Greeting:
+    count: ClassVar[int] = 0
+    name: str
+
+
+def main():
+    return "hello " + Greeting("world").name
+"""
+PAGE_THAT_LOOKS_ITSELF_UP = """\
+import sys
+
+found = vars(sys.modules[__name__]) is globals()
+
+
+def main():
+    return f"{found} {__name__}"
+"""
+# The code outside main() does not go on until a second request has reached the same line. If none
+# does within five seconds, wait() raises an error, and the answer is a 500.
+PAGE_THAT_WAITS_FOR_ANOTHER_REQUEST = """\
+import sys
+
+import the_other_request
+
+the_other_request.barrier.wait(5)
+found = vars(sys.modules[__name__]) is globals()
+
+
+def main():
+    return f"{found} {__name__}"
+"""
+
+
+def test_dataclass_in_a_handler_file_can_have_annotations_that_are_strings(tmp_path, caplog):
+    (tmp_path / "site.page.get.py").write_text(DATACLASS_PAGE)
+
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == "hello world"
+
+
+def test_handler_file_is_the_module_of_its_name_while_its_code_runs(tmp_path, caplog):
+    (tmp_path / "site.page.get.py").write_text(PAGE_THAT_LOOKS_ITSELF_UP)
+    client = _tmp_site_client(tmp_path, caplog)
+
+    # the name is the path of the file, and the same for one request after another
+    assert [client.get("/").text for _ in range(2)] == [f"True {tmp_path.resolve() / 'site.page.get.py'}"] * 2
+
+
+def test_two_requests_run_the_code_outside_main_of_one_handler_file_at_once(tmp_path, caplog, monkeypatch):
+    (tmp_path / "site.page.get.py").write_text(PAGE_THAT_WAITS_FOR_ANOTHER_REQUEST)
+    monkeypatch.setitem(sys.modules, "the_other_request", SimpleNamespace(barrier=threading.Barrier(2)))
+    app = cylinder.get_app(lambda request: (tmp_path, "site"), log_handler=caplog.handler)
+
+    def answers_to_two_requests_at_once():
+        with concurrent.futures.ThreadPoolExecutor(2) as threads:
+            return sorted(threads.map(lambda _: app.test_client().get("/").text, range(2)))
+
+    answers = answers_to_two_requests_at_once()
+    # neither waited for the other, and each found its own module, under a name of its own
+    assert [answer.split()[0] for answer in answers] == ["True", "True"]
+    assert answers[0] != answers[1]
+    # The next two get the same two names. A new name for each request would leave something behind for
+    # each one, wherever a file keeps something by its name, as logging.getLogger(__name__) does.
+    assert answers_to_two_requests_at_once() == answers
+
+
+@pytest.mark.parametrize(("source", "status"), [('def main():\n    return "home"\n', 200), ("1 / 0\n", 500)])
+def test_handler_file_is_not_left_in_sys_modules(tmp_path, caplog, source, status):
+    # a module that stayed there would be state kept from one request to the next
+    (tmp_path / "site.page.get.py").write_text(source)
+    client = _tmp_site_client(tmp_path, caplog)
+
+    assert client.get("/").status_code == status
+    assert not [name for name in sys.modules if name.startswith(str(tmp_path.resolve()))]
+    # and a file that failed does not keep the next one from running
+    assert client.get("/").status_code == status
 
 
 def test_error_after_a_static_file_drops_the_headers_that_describe_the_file(tmp_path, caplog):

@@ -114,7 +114,9 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     `.page.` handler does nothing.
 4.  **Keep handler files stateless.** A handler file is executed again on every request, so module-level
     caches, counters, connection pools, and SQLAlchemy models do not belong in one. Put them in a normal
-    module, or create them in `cylinder_main.py` and pass them through `app_map()`.
+    module, or create them in `cylinder_main.py` and pass them through `app_map()`. A class defined in one
+    is built again on every request and cannot be pickled, so a class whose objects are stored goes in a
+    normal module too.
 5.  **Do not read the request body in `app_map()` or an early hook.** The request is in Werkzeug's shallow
     mode there. Read `request.form`, `request.data`, and `request.get_json()` in the page handler.
 6.  **Every hook on the path runs.** Early hooks run from the site root down to the URL, and late hooks

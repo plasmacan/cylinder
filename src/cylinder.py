@@ -296,11 +296,33 @@ def validate_response(response_in, response_out):
 
 
 def get_module(path):
+    """Return a new module made by running the code of a handler file, or None where there is no file.
+
+    While its code runs, the module is in sys.modules under its __name__. Code that makes a class often
+    looks there for the module of the class: dataclasses does, to read an annotation that is a string.
+    The name is taken out again when the code has run, which leaves nothing of a request behind.
+
+    The name is the path of the file. Each request makes a module of its own from a file, so while
+    another request is running the same file, the name is the path with a number after it. No request
+    waits for a name: a file that is slow to run would hold up the others. And a name is not made new
+    for each request, because some things are kept under the name of a module for as long as the
+    process runs, as the logger that logging.getLogger(__name__) makes is.
+    """
     if not path:
         return None
     spec = importlib.util.spec_from_file_location(path, path)
     dynamic_module = importlib.util.module_from_spec(spec)
-    exec(get_code(spec.loader, path), dynamic_module.__dict__)
+    code = get_code(spec.loader, path)
+    name, number = path, 1
+    # setdefault() puts the module under the name only if nothing has it, and does both in one step
+    while sys.modules.setdefault(name, dynamic_module) is not dynamic_module:
+        number += 1
+        name = f"{path}#{number}"
+    dynamic_module.__name__ = name
+    try:
+        exec(code, dynamic_module.__dict__)
+    finally:
+        sys.modules.pop(name, None)
     return dynamic_module
 
 
