@@ -55,6 +55,17 @@ upgrade.
     a client, or a monitor expects one of the old statuses, change what it expects. A `.default` page
     handler that only calls `abort(405)` can be removed.** See
     [When nothing matches](routing.md#when-nothing-matches).
+-   **Log lines are written by the request, and no longer by a background thread.** Cylinder put every log
+    record on a queue for a background thread to write, so that a slow log handler could not hold up a
+    response. Handing each record to that thread cost more than writing it. Where it was measured, behind
+    an HTTP server on Linux that served one request at a time, a small page was served 10 percent faster
+    without the thread at the `INFO` level and 33 percent faster at `DEBUG`. Each record is now written by
+    the thread that logs it, so the lines of a request are written by the time its response is returned.
+    **`app.wait_for_logs`, `app.log_queue`, and `cylinder.log_queue_length` are gone, and so is the rule
+    that the oldest waiting records are dropped when the queue is full. Remove `app.wait_for_logs = True`
+    from your tests: there is nothing left to wait for. If your `log_handler` is slow, as one that sends
+    each record over the network is, give it a thread of its own, or it holds up every response that
+    logs.** See [A slow log handler](operations.md#a-slow-log-handler).
 -   **Every file is found in the listing of its directory.** 0.5.0 began to keep the names in each
     directory on the way to a URL, and used them to tell a name from the value of a placeholder. Handlers,
     hooks, error handlers, and static files were still looked for on disk on every request, one possible

@@ -132,12 +132,10 @@ cylinder.get_app(
 
 `get_app()` returns the WSGI application. It has these attributes:
 
-| Attribute           | Purpose                                                                        |
-| ------------------- | ------------------------------------------------------------------------------ |
-| `app.test_client()` | Returns a Werkzeug [test client](testing.md)                                   |
-| `app.wait_for_logs` | Set to `True` in tests so each request waits for its log records to be written |
-| `app.logger`        | The app's logger                                                               |
-| `app.log_queue`     | The queue that log records pass through                                        |
+| Attribute           | Purpose                                      |
+| ------------------- | -------------------------------------------- |
+| `app.test_client()` | Returns a Werkzeug [test client](testing.md) |
+| `app.logger`        | The app's logger                             |
 
 ## The file server
 
@@ -148,12 +146,11 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 
 ## Module settings
 
-Set these on the `cylinder` module before calling `get_app()`.
+Set this on the `cylinder` module before calling `get_app()`.
 
-| Setting                     | Default            | Purpose                                                    |
-| --------------------------- | ------------------ | ---------------------------------------------------------- |
-| `cylinder.log_formatter`    | [see logging][fmt] | The `logging.Formatter` for log output                     |
-| `cylinder.log_queue_length` | `1000`             | How many log records can wait before the oldest is dropped |
+| Setting                  | Default            | Purpose                                |
+| ------------------------ | ------------------ | -------------------------------------- |
+| `cylinder.log_formatter` | [see logging][fmt] | The `logging.Formatter` for log output |
 
 ## Status codes Cylinder produces itself
 

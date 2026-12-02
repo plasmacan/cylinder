@@ -1,9 +1,12 @@
 import importlib.machinery
 import logging
+import logging.handlers
 import os
 import pathlib
+import queue
 import re
 import sys
+import threading
 import time
 
 import pytest
@@ -313,7 +316,6 @@ def test_minimum_site_exception(caplog):
     minimum_site_client = minimum_site_app.test_client()
 
     response = minimum_site_client.get("/except")
-    minimum_site_app.log_queue.join()
 
     assert response.status_code == 500
     assert 'division by zero' in caplog.text
@@ -327,7 +329,6 @@ def test_minimum_site_exception_in_exception_handler(caplog):
     minimum_site_client = minimum_site_app.test_client()
 
     response = minimum_site_client.get("/except2")
-    minimum_site_app.log_queue.join()
 
     assert response.status_code == 500
     assert 'division by zero' in caplog.text
@@ -338,7 +339,6 @@ def test_minimum_site_logging(caplog):
         return "test_sites", "minimum_site"
 
     minimum_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
-    minimum_site_app.wait_for_logs = True
     minimum_site_client = minimum_site_app.test_client()
     response = minimum_site_client.get("/")
 
@@ -351,87 +351,80 @@ def test_no_hook_fail_site(no_hook_fail_site_client):
     assert b"there is an error in the application" in response.data
 
 
-def test_request_wait(capsys):
+class _LinesAndTheirThreads(logging.Handler):
+    """A log handler that keeps each line it is given, with the thread that gave it."""
 
+    def __init__(self):
+        super().__init__()
+        self.written = []
+
+    def emit(self, record):
+        self.written.append((threading.get_ident(), self.format(record)))
+
+
+def test_log_lines_of_a_request_are_written_by_the_request(capsys):
     def app_map_func(request):
         return "test_sites", "minimum_site"
 
-    minimum_site_app = cylinder.get_app(app_map_func, logging.DEBUG)
+    handler = _LinesAndTheirThreads()
+    client = cylinder.get_app(app_map_func, log_handler=handler).test_client()
 
-    minimum_site_app.wait_for_logs = True
-    test_client = minimum_site_app.test_client()
-    test_client.get("/")
-    test_client.get("/")
+    client.get("/")
 
-    captured1 = capsys.readouterr()
-
-    # wait for the logger queue to drain
-    while not minimum_site_app.log_queue.empty():
-        time.sleep(0.01)
-
-    captured2 = capsys.readouterr()
-
-    assert len(captured1.err) > 0
-    assert len(captured2.err) == 0
+    # nothing is waited for: the lines are there, and the thread that wrote them is the one that asked
+    assert {thread for thread, line in handler.written} == {threading.get_ident()}
+    assert "request completed" in handler.written[-1][1]
 
 
-def test_request_nowait(capsys):
-
+def test_log_goes_to_standard_error_by_default(capsys):
     def app_map_func(request):
         return "test_sites", "minimum_site"
 
-    minimum_site_app = cylinder.get_app(app_map_func, logging.DEBUG)
+    cylinder.get_app(app_map_func).test_client().get("/")
 
-    minimum_site_app.wait_for_logs = False
-    test_client = minimum_site_app.test_client()
-    test_client.get("/")
-    test_client.get("/")
+    assert "request completed" in capsys.readouterr().err
 
-    captured1 = capsys.readouterr()
-    sys.stderr.write(captured1.err)
 
-    # wait for the logger queue to drain
-    while not minimum_site_app.log_queue.empty():
-        time.sleep(0.01)
+def test_slow_log_handler_can_be_given_a_thread_of_its_own_as_operations_shows():
+    def app_map_func(request):
+        return "test_sites", "minimum_site"
 
-    captured2 = capsys.readouterr()
+    slow_handler = _LinesAndTheirThreads()
+    log_queue = queue.SimpleQueue()
+    listener = logging.handlers.QueueListener(log_queue, slow_handler)
+    listener.start()
+    app = cylinder.get_app(app_map_func, log_handler=logging.handlers.QueueHandler(log_queue))
 
-    assert len(captured1.err) < len(captured2.err)
+    app.test_client().get("/")
+    listener.stop()  # writes what is still waiting
+
+    (thread, line) = slow_handler.written[-1]
+    assert thread != threading.get_ident()
+    # the line was put together before it went onto the queue, with the fields that Cylinder adds
+    assert re.fullmatch(r"INFO \S+ cylinder\.py:\d+ req_[0-9A-F]{13}\n    .* request completed in \d+ ms\n", line)
+
+
+def test_line_logged_outside_a_request_has_no_request_id():
+    def app_map_func(request):
+        return "test_sites", "minimum_site"
+
+    handler = _LinesAndTheirThreads()
+    app = cylinder.get_app(app_map_func, log_handler=handler)
+
+    # a new thread has served no request
+    thread = threading.Thread(target=app.logger.info, args=("outside",))
+    thread.start()
+    thread.join()
+
+    assert re.fullmatch(r"INFO \S+ threading\.py:\d+ \n    outside\n", handler.written[-1][1])
 
 
 def test_invalid_app_map(capsys):
     try:
-        tiny_queue_app = cylinder.get_app("app_map", logging.DEBUG)
+        cylinder.get_app("app_map", logging.DEBUG)
         assert False, "there should be a ValueError exception"
     except ValueError as e:
         assert "app_map must be a function" in str(e)
-
-
-def test_logger_full(capsys):
-
-    def app_map_func(request):
-        return "test_sites", "minimum_site"
-
-    cylinder.log_queue_length = 1
-
-    tiny_queue_app = cylinder.get_app(app_map_func, logging.DEBUG)
-
-    # the buffer only holds 1, this test fills is up
-    log = tiny_queue_app.logger
-    for num in range(10):
-        log.error(f"test_logger_full {num}")
-
-    # wait for the logger to finish output
-    while not tiny_queue_app.log_queue.empty():
-        time.sleep(0.01)
-
-    captured = capsys.readouterr()
-
-    # lines had to be dropped if buffer was full
-    assert len(captured.err.splitlines()) < 10
-    assert len(captured.err.splitlines()) > 0
-
-    cylinder.log_queue_length = 1000
 
 
 def test_faulty_late_hook(caplog):
@@ -447,10 +440,6 @@ def test_faulty_late_hook(caplog):
     assert response.headers["Late_hook"] == "good"
     assert response.status_code == 500
     assert b"division by zero" in response.data
-
-    foo_site_app.log_queue.join()
-
-    print(f"{caplog.text=} {foo_site_app.log_queue=}")
 
 
 def test_late_redirect(foo_site_client, no_hook_fail_site_client):
@@ -480,7 +469,6 @@ def test_late_abort():
     foo_site_client = foo_site_app.test_client()
 
     response = foo_site_client.get("/late_abort")
-    foo_site_app.log_queue.join()
 
     print(foo_site_app.global_proxy.param_dict)
 
@@ -695,7 +683,6 @@ def test_unknown_parameter_in_app_map_is_an_error(caplog):
         return "test_sites", "inject_site"
 
     app = cylinder.get_app(app_map_func, logging.DEBUG, log_handler=caplog.handler)
-    app.wait_for_logs = True
     response = app.test_client().get("/")
     assert response.status_code == 500
     assert "app_map_func() in" in caplog.text
@@ -909,7 +896,6 @@ def _escape_site_app(caplog, app_map_func=None):
         return "test_sites", "escape_site"
 
     app = cylinder.get_app(app_map_func or default_app_map, logging.DEBUG, log_handler=caplog.handler)
-    app.wait_for_logs = True
     return app
 
 
@@ -987,6 +973,24 @@ def _tmp_site_client(tmp_path, caplog, extras=None):
         return tmp_path, "site", extras
 
     return cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client()
+
+
+def test_log_level_is_debug_unless_another_is_asked_for(tmp_path, caplog):
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
+
+    def client_with(**options):
+        app = cylinder.get_app(lambda request: (tmp_path, "site"), log_handler=caplog.handler, **options)
+        return app.test_client()
+
+    assert client_with().get("/").text == "home"
+    # how the request was routed, and then the one line that every request gets
+    assert "passing request to" in caplog.text
+    assert "request completed" in caplog.text
+
+    caplog.clear()
+    assert client_with(log_level=logging.INFO).get("/").text == "home"
+    assert "passing request to" not in caplog.text
+    assert "request completed" in caplog.text
 
 
 def test_edited_handler_takes_effect_on_the_next_request(tmp_path, caplog):
@@ -2016,7 +2020,6 @@ def test_two_placeholders_in_one_directory_are_an_error(tmp_path, caplog):
         "site/users/{name}/posts.page.get.py": HOME_PAGE,
         "site/users/me.page.get.py": HOME_PAGE,
     })
-    client.application.wait_for_logs = True
 
     assert client.get("/users/123").status_code == 500
     assert "{name}, {user_id}" in caplog.text
@@ -2028,7 +2031,6 @@ def test_two_placeholders_in_one_directory_are_an_error(tmp_path, caplog):
 def test_placeholder_with_the_name_of_another_parameter_is_an_error(tmp_path, caplog, name):
     placeholder = "{" + name + "}"
     client = _site_of(tmp_path, caplog, {f"site/{placeholder}.page.get.py": HOME_PAGE}, extras={"db": "a database"})
-    client.application.wait_for_logs = True
 
     assert client.get("/123").status_code == 500
     assert f"{placeholder} in" in caplog.text

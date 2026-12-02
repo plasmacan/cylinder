@@ -25,7 +25,6 @@ def webapp1_app(caplog):
         return "my_webapps", "webapp1"
 
     app = cylinder.get_app(app_map, log_handler=caplog.handler)
-    app.wait_for_logs = True  # finish writing a request's log records before returning its response
 
     # other setup can go here
 
@@ -93,9 +92,8 @@ provides.
 Passing pytest's `caplog.handler` as the `log_handler` sends Cylinder's log records to pytest, so a test
 can assert on them, as the first example does.
 
-Cylinder writes log records from a background thread so that a slow log handler never delays a response. A
-test that checks the log right after a request could look too early. Setting `app.wait_for_logs = True`
-makes each request wait until its records have been written. Leave it off in production.
+Cylinder writes each log record as it is logged, so the lines of a request are in `caplog` as soon as the
+request returns. A test can check them on the next line.
 
 ## Cleanup callbacks
 

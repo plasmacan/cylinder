@@ -19,11 +19,9 @@ hiding how the application works.
 import importlib.util
 import inspect
 import logging
-import logging.handlers
 import mimetypes
 import os
 import pathlib
-import queue
 import re
 import secrets
 import sys
@@ -48,7 +46,6 @@ __email__ = "Chris Wheeler <grintor@gmail.com>"
 __status__ = "Production"
 
 
-log_queue_length = 1000
 werkzeug_local = werkzeug.local.Local()
 global_proxy = werkzeug_local("global_proxy")
 # the compiled code of every handler file used so far, as {path: (version, code)}; see get_code()
@@ -82,7 +79,7 @@ def get_app(
     if not callable(app_map):
         raise ValueError("app_map must be a function")
 
-    logger, log_queue = configure_logging(log_level, log_handler or logging.StreamHandler(sys.stderr))
+    logger = configure_logging(log_level, log_handler or logging.StreamHandler(sys.stderr))
 
     def app(environ, start_response):
         request = werkzeug.wrappers.Request(environ, shallow=True)
@@ -158,15 +155,10 @@ def get_app(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
 
-            if app.wait_for_logs:
-                app.log_queue.join()
-
         return response(environ, start_response)
 
     app.abort = werkzeug.exceptions.Aborter(extra=redirects | (abort_extra or {}))
     app.logger = logger
-    app.log_queue = log_queue
-    app.wait_for_logs = False
     app.test_client = lambda: werkzeug.test.Client(app)
     app.global_proxy = global_proxy
 
@@ -176,22 +168,32 @@ def get_app(
 
 
 def configure_logging(log_level, log_handler):
-    # every app logs through the one "cylinder" logger, so the listener of the app before this one stops
-    if getattr(configure_logging, "log_listener", None):
-        configure_logging.log_listener.stop()
+    """Return the logger that every app logs through, set up to write to log_handler.
 
-    log_queue = EvictQueue(log_queue_length)
+    A record is written by the thread that logs it, before the call that logs it returns: handing each
+    record to a thread of its own cost more than writing it. For a handler that is slow, the standard
+    library has QueueHandler, which does hand its records to another thread.
+    """
     log_handler.setFormatter(log_formatter)
-    configure_logging.log_listener = logging.handlers.QueueListener(log_queue, log_handler)
-    configure_logging.log_listener.start()
-
     logger = logging.getLogger("cylinder")
     logger.propagate = False
     logger.setLevel(log_level)
     logger.handlers.clear()
-    logger.addHandler(CustomQueueHandler(log_queue))
+    logger.addHandler(log_handler)
+    logger.addFilter(add_request_fields)
+    return logger
 
-    return logger, log_queue
+
+def add_request_fields(record):
+    """Give a log record the fields that log_formatter uses beside the standard ones. A logging filter."""
+    try:
+        record.request_id = global_proxy.request_id
+    except RuntimeError:
+        # logged by a thread that has served no request, as the line that get_app() logs can be
+        record.request_id = ""
+    created = datetime.fromtimestamp(record.created).astimezone()
+    record.timestamp = created.isoformat(timespec="microseconds")
+    return True
 
 
 def handle_error(error, response, params, logger):
@@ -654,34 +656,6 @@ def read_file_in_chunks(file_path, chunk_size=16384):
     with open(file_path, "rb") as f:
         while data := f.read(chunk_size):
             yield data
-
-
-class CustomQueueHandler(logging.handlers.QueueHandler):
-    # Extend QueueHandler to attach request context to record since
-    # request context won't be available inside listener thread.
-
-    def prepare(self, record):
-        try:
-            record.request_id = global_proxy.request_id
-        except Exception:
-            record.request_id = ""
-
-        dt = datetime.fromtimestamp(record.created).astimezone()
-        record.timestamp = dt.isoformat(timespec="microseconds")
-
-        return record
-
-
-class EvictQueue(queue.Queue):
-    # drops oldest items when full
-    def put(self, item, block=False, timeout=None):
-        while True:
-            try:
-                super().put(item, block=False)
-                return
-            except queue.Full:
-                _ = self.get_nowait()
-                self.task_done()
 
 
 class HTTPRedirect(werkzeug.exceptions.HTTPException):

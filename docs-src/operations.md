@@ -133,20 +133,38 @@ if `get_app()` is called more than once, the `log_level` and `log_handler` of th
 of the apps. To serve several sites from one process, use one app and choose the site in
 [`app_map()`](routing.md#several-sites-from-one-process).
 
-### Logging never slows a response
+### A slow log handler
 
-Log records go onto a queue and are written by a background thread, so a response is never held up by a
-slow handler such as [`SMTPHandler`](https://docs.python.org/3/library/logging.handlers.html#smtphandler).
+Cylinder writes each log record as it is logged, on the thread that serves the request. The lines of a
+request are written by the time its response is returned. With the default handler, or a file, writing a
+line takes a few tens of microseconds.
 
-The queue holds at most 1000 records. If the handler falls that far behind, Cylinder discards the oldest
-waiting records to make room for new ones, without reporting that it did so. To change the limit, set
-`cylinder.log_queue_length` before calling `get_app()`:
+A handler that waits for something holds the response up while it waits. One that sends each record over
+the network, such as [`HTTPHandler`](https://docs.python.org/3/library/logging.handlers.html#httphandler),
+is the usual example. Give a handler like that a thread of its own, with the
+[`QueueHandler` and `QueueListener`](https://docs.python.org/3/library/logging.handlers.html#queuehandler)
+of the standard library:
 
 ```python
+import atexit
+import logging
+import logging.handlers
+import queue
+
 import cylinder
 
-cylinder.log_queue_length = 10000
+slow_handler = logging.handlers.HTTPHandler("logs.example.com", "/collect", method="POST", secure=True)
+log_queue = queue.SimpleQueue()
+listener = logging.handlers.QueueListener(log_queue, slow_handler)
+listener.start()
+atexit.register(listener.stop)  # sends what is still waiting when the process ends
+
+log_handler = logging.handlers.QueueHandler(log_queue)
+app = cylinder.get_app(app_map, log_handler=log_handler)
 ```
+
+Cylinder gives the `QueueHandler` its format. Each line is put together on the thread that logged it, with
+its request ID, and the slow handler only has to send it.
 
 ## Streaming
 
