@@ -44,6 +44,7 @@ the files beside it whose names start with `webapp1.`
 | A name wins over a placeholder, and one placeholder is allowed per directory  | [Placeholders][placeholder]  |
 | A static file is served for `GET` and `HEAD` when the URL matches it exactly  | [Static files][static]       |
 | Hidden paths and filenames containing `.py` are never served                  | [What is never served][deny] |
+| Nothing is found through a symbolic link or a Windows junction                | [What is never served][deny] |
 | Matching is case-sensitive on every operating system                          | [Routing](routing.md)        |
 | A URL is served in one spelling: no stray slash, `.`, `..`, or backslash      | [One spelling][spelling]     |
 | Every hook from the site root to the URL runs, one of each kind per path      | [Hooks][one]                 |

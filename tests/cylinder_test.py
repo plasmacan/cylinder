@@ -1415,10 +1415,7 @@ def test_url_below_a_missing_directory_costs_no_more_for_being_longer(tmp_path, 
     (tmp_path / "site").mkdir()
     (tmp_path / "site.404.py").write_text('def main(remainder):\n    return str(len(remainder))\n')
     client = _tmp_site_client(tmp_path, caplog)
-    probes = []
-    is_file, list_dir = os.path.isfile, os.listdir
-    monkeypatch.setattr(os.path, "isfile", lambda path: probes.append(path) or is_file(path))
-    monkeypatch.setattr(os, "listdir", lambda path: probes.append(path) or list_dir(path))
+    probes = _record_calls(monkeypatch, (os, "stat"), (os, "scandir"))
 
     assert client.get("/missing/a").text == "2"
     probes_for_a_short_url = len(probes)
@@ -1426,19 +1423,44 @@ def test_url_below_a_missing_directory_costs_no_more_for_being_longer(tmp_path, 
 
     # every segment is still in remainder, but no file is looked for below a directory that is not there
     assert client.get("/missing" + "/a" * 2000).text == "2001"
-    assert len(probes) == probes_for_a_short_url
+    assert len(probes) == probes_for_a_short_url > 0
 
 
-def _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch):
-    """Return a client for a site on a filesystem like the default one on macOS.
+def _record_calls(monkeypatch, *functions):
+    """Return a list that the first argument of every call to the given (module, name) functions goes on."""
+    calls = []
+    for module, name in functions:
+        function = getattr(module, name)
+        monkeypatch.setattr(
+            module,
+            name,
+            lambda path, *args, _function=function, **options: (
+                calls.append(str(path)) or _function(path, *args, **options)
+            ),
+        )
+    return calls
 
-    There a file opens by its name in any letter case, and realpath() returns the case it was given. The
-    filesystem of windows has the first half of that, and the second half is put on here, so that a test
-    means the same on windows as on macOS. Where the filesystem tells letter case apart, it turns down
-    the same names by itself.
+
+def test_each_directory_is_read_once_in_a_request(tmp_path, caplog, monkeypatch):
+    client = _hook_chain_site(tmp_path, caplog, {
+        "site.eh.default.py": _hook("root-early"),
+        "site/admin.eh.default.py": _hook("admin-early"),
+        "site/admin.lh.default.py": _hook("admin-late"),
+        "site.lh.default.py": _hook("root-late"),
+    })
+    # the directories were made a moment ago, so nothing that is read from them is kept for the next request
+    read = _record_calls(monkeypatch, (os, "scandir"))
+
+    assert client.get("/admin/reports").text == "reports"
+    assert sorted(read) == [str(tmp_path.resolve() / name) for name in ("", "site", "site/admin")]
+
+
+def _site_with_names_in_mixed_case(tmp_path, caplog):
+    """Return a client for a site whose names would match in any letter case if the filesystem were asked.
+
+    The default filesystems of windows and macOS open a file by its name in any letter case. Where the
+    filesystem tells letter case apart, it turns down the same names by itself.
     """
-    monkeypatch.setattr(cylinder, "realpath_gives_spelling", False)
-    monkeypatch.setattr(os.path, "realpath", lambda path, **options: os.path.abspath(path))
     (tmp_path / "site" / "Admin" / "2024").mkdir(parents=True)
     (tmp_path / "site" / "Admin.eh.default.py").write_text(_hook("admin-hook"))
     (tmp_path / "site" / "Admin" / "Report.ex.get.py").write_text('def main():\n    return "report"\n')
@@ -1447,8 +1469,8 @@ def _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch):
     return _tmp_site_client(tmp_path, caplog)
 
 
-def test_names_are_matched_in_the_letter_case_they_have_on_disk(tmp_path, caplog, monkeypatch):
-    client = _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch)
+def test_names_are_matched_in_the_letter_case_they_have_on_disk(tmp_path, caplog):
+    client = _site_with_names_in_mixed_case(tmp_path, caplog)
     (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
 
     assert client.get("/").text == "home"
@@ -1466,8 +1488,8 @@ def test_names_are_matched_in_the_letter_case_they_have_on_disk(tmp_path, caplog
     "/ADMIN/Logo.txt",  # a directory above a static file
     "/Admin/2024/notes.txt",
 ])
-def test_name_in_another_letter_case_is_not_found(tmp_path, caplog, monkeypatch, url):
-    client = _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch)
+def test_name_in_another_letter_case_is_not_found(tmp_path, caplog, url):
+    client = _site_with_names_in_mixed_case(tmp_path, caplog)
 
     response = client.get(url)
 
@@ -1476,8 +1498,8 @@ def test_name_in_another_letter_case_is_not_found(tmp_path, caplog, monkeypatch,
     assert response.headers.getlist("Ran") == (["admin-hook"] if url.startswith("/Admin/") else [])
 
 
-def test_site_name_in_another_letter_case_finds_nothing(tmp_path, caplog, monkeypatch):
-    _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch)
+def test_site_name_in_another_letter_case_finds_nothing(tmp_path, caplog):
+    _site_with_names_in_mixed_case(tmp_path, caplog)
     (tmp_path / "site.ex.get.py").write_text(HOME_PAGE)
     client = cylinder.get_app(lambda request: (tmp_path, "SITE"), log_handler=caplog.handler).test_client()
 
@@ -1485,14 +1507,108 @@ def test_site_name_in_another_letter_case_finds_nothing(tmp_path, caplog, monkey
     assert client.get("/Admin/Report").status_code == 404
 
 
-def test_name_is_found_where_its_other_spelling_exists_too(tmp_path, caplog, monkeypatch):
-    client = _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch)
+def test_name_is_found_where_its_other_spelling_exists_too(tmp_path, caplog):
+    client = _site_with_names_in_mixed_case(tmp_path, caplog)
     # Where the filesystem tells letter case apart, these are two files. Where it does not, the second
     # line writes to the first file. Either way the first name is the one on disk.
     (tmp_path / "site" / "aB.txt").write_text("first")
     (tmp_path / "site" / "Ab.txt").write_text("second")
 
     assert client.get("/aB.txt").status_code == 200
+
+
+def test_filesystem_is_only_asked_about_names_that_a_directory_lists(tmp_path, caplog, monkeypatch):
+    # A filesystem can find a file by more spellings than the one its directory lists: in another letter
+    # case, by a short name on windows, with a dot added to the end. None of them can match when a name
+    # from a URL only ever reaches the filesystem after it was found in a listing.
+    client = _site_with_names_in_mixed_case(tmp_path, caplog)
+    asked = _record_calls(
+        monkeypatch,
+        *((os, name) for name in ("stat", "lstat", "scandir", "listdir")),
+        *((os.path, name) for name in ("isfile", "isdir", "exists", "realpath")),
+    )
+
+    for url in ("/ADMIN/Logo.txt", "/Admin/LOGO.TXT", "/Admin/REPORT", "/Admin/2024/NOTES.TXT."):
+        assert client.get(url).status_code == 404, url
+
+    assert asked
+    assert [path for path in asked if re.search("ADMIN|LOGO|REPORT|NOTES", path)] == []
+
+
+def _symlink_or_skip(link, target):
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        if os.name != "nt":
+            raise
+        pytest.skip("this account may not make symbolic links")
+
+
+def test_nothing_is_reached_through_a_symbolic_link(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "elsewhere/notes.txt": "notes",
+        "elsewhere/page.ex.get.py": HOME_PAGE,
+        "elsewhere/hook.py": _hook("linked-hook"),
+        "site/plain.txt": "plain",
+    })
+    _symlink_or_skip(tmp_path / "site" / "notes.txt", tmp_path / "elsewhere" / "notes.txt")
+    _symlink_or_skip(tmp_path / "site" / "linked", tmp_path / "elsewhere")
+    _symlink_or_skip(tmp_path / "site" / "page.ex.get.py", tmp_path / "elsewhere" / "page.ex.get.py")
+    _symlink_or_skip(tmp_path / "site.eh.default.py", tmp_path / "elsewhere" / "hook.py")
+
+    response = client.get("/plain.txt")
+    assert (response.text, response.headers.getlist("Ran")) == ("plain", [])
+    for url in ("/notes.txt", "/linked/notes.txt", "/page", "/linked/page"):
+        assert client.get(url).status_code == 404, url
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only windows has junctions")
+def test_nothing_is_reached_through_a_junction(tmp_path, caplog):
+    import _winapi
+
+    client = _site_of(tmp_path, caplog, {"elsewhere/notes.txt": "notes", "site/plain.txt": "plain"})
+    _winapi.CreateJunction(str(tmp_path / "elsewhere"), str(tmp_path / "site" / "joined"))
+
+    assert client.get("/plain.txt").text == "plain"
+    assert client.get("/joined/notes.txt").status_code == 404
+
+
+def _client_for_site(caplog, site_dir, site_name):
+    return cylinder.get_app(lambda request: (site_dir, site_name), log_handler=caplog.handler).test_client()
+
+
+def test_site_name_can_name_the_directories_on_the_way_to_the_site(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {"group/site.ex.get.py": HOME_PAGE, "group/site/logo.txt": "logo"})
+    client = _client_for_site(caplog, tmp_path, "group/site")
+
+    assert client.get("/").text == "home"
+    assert client.get("/logo.txt").text == "logo"
+
+
+def test_site_name_with_a_step_back_in_it_finds_nothing(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {"site.ex.get.py": HOME_PAGE, "site/logo.txt": "logo", "group/empty.txt": ""})
+
+    # site_dir may be spelled in any way that leads to the directory, and site_name in one way only
+    assert _client_for_site(caplog, tmp_path / "group" / "..", "site").get("/logo.txt").text == "logo"
+    for url in ("/", "/logo.txt"):
+        assert _client_for_site(caplog, tmp_path / "group", "../site").get(url).status_code == 404, url
+
+
+def test_site_name_that_goes_through_a_link_finds_nothing(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {"real/site.ex.get.py": HOME_PAGE})
+    _symlink_or_skip(tmp_path / "linked", tmp_path / "real")
+
+    assert _client_for_site(caplog, tmp_path / "linked", "site").get("/").text == "home"
+    assert _client_for_site(caplog, tmp_path, "linked/site").get("/").status_code == 404
+
+
+def test_site_dir_that_is_not_a_directory_finds_nothing(tmp_path, caplog):
+    (tmp_path / "a_file").write_text("")
+
+    for site_dir in (tmp_path / "missing", tmp_path / "a_file"):
+        client = _client_for_site(caplog, site_dir, "site")
+        assert client.get("/").status_code == 404, site_dir
+        assert client.post("/anything").status_code == 501, site_dir
 
 
 SITE_WITH_ONE_SPELLING_PER_URL = {
@@ -1813,9 +1929,26 @@ def test_listing_of_a_directory_is_read_again_when_its_modification_time_changes
     os.utime(users, ns=(a_minute_ago, a_minute_ago))
     assert client.get("/users/me").text == "user me"
 
-    # a millisecond later, because some filesystems cannot tell times apart that are any closer
-    os.utime(users, ns=(a_minute_ago + 10**6, a_minute_ago + 10**6))
+    # a second later, because some filesystems store a time that is set in whole seconds
+    os.utime(users, ns=(a_minute_ago + 10**9, a_minute_ago + 10**9))
     assert client.get("/users/me").text == "me"
+
+
+def test_page_and_static_file_are_found_in_the_listing_like_any_other_name(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site/users/list.ex.get.py": HOME_PAGE})
+    users = tmp_path / "site" / "users"
+    a_minute_ago = time.time_ns() - 60 * 10**9
+    os.utime(users, ns=(a_minute_ago, a_minute_ago))
+    assert [client.get(url).status_code for url in ("/users/me", "/users/logo.txt")] == [404, 404]
+
+    # the time is put back as in the test above, and the answers show that the listing is all that is asked
+    (users / "me.ex.get.py").write_text(ME_PAGE)
+    (users / "logo.txt").write_text("logo")
+    os.utime(users, ns=(a_minute_ago, a_minute_ago))
+    assert [client.get(url).status_code for url in ("/users/me", "/users/logo.txt")] == [404, 404]
+
+    os.utime(users, ns=(a_minute_ago + 10**9, a_minute_ago + 10**9))
+    assert [client.get(url).text for url in ("/users/me", "/users/logo.txt")] == ["me", "logo"]
 
 
 def test_file_added_to_a_directory_that_was_read_long_ago_is_found(tmp_path, caplog):
@@ -1843,8 +1976,8 @@ def test_listing_of_a_directory_that_changed_a_moment_ago_is_not_relied_on(tmp_p
     assert client.get("/users/me").text == "me"
 
 
-def test_placeholder_is_matched_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch):
-    client = _site_where_only_cylinder_checks_letter_case(tmp_path, caplog, monkeypatch)
+def test_name_in_another_letter_case_is_a_value_for_a_placeholder(tmp_path, caplog):
+    client = _site_with_names_in_mixed_case(tmp_path, caplog)
     (tmp_path / "site" / "Admin" / "{Year}.ex.get.py").write_text('def main(Year):\n    return "year " + Year\n')
 
     assert client.get("/Admin/1999").text == "year 1999"

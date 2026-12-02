@@ -5,6 +5,20 @@ upgrade.
 
 ## Unreleased
 
+### Changed since 0.5.0
+
+-   **Every file is found in the listing of its directory.** 0.5.0 began to keep the names in each
+    directory on the way to a URL, and used them to tell a name from the value of a placeholder. Handlers,
+    hooks, error handlers, and static files were still looked for on disk on every request, one possible
+    filename at a time. They are now looked up in the same listings, so a request asks the disk about each
+    directory once, and not about each file that might be in it. Where it was measured, a page three
+    directories down with two hooks above it took a third less time on Linux and half the time on Windows.
+    Which file answers a URL has not changed. What has changed is how far a stale listing reaches. **If a
+    deployment tool puts the modification time of a directory back after adding or removing a file in it,
+    no file it added is found and a file it removed gets a `500`, until that time changes or the app
+    restarts. That used to affect placeholders only. Restart the app after deploying with such a tool.**
+    See [Reloading and restarts](operations.md#reloading-and-restarts).
+
 ### Fixed since 0.5.0
 
 -   **A handler file saved twice in one second is no longer served from its first save.** Cylinder keeps
@@ -14,6 +28,12 @@ upgrade.
     is now kept only once the file's modification time is more than two seconds old, which is the rule the
     listing of a directory already followed. See
     [Reloading and restarts](operations.md#reloading-and-restarts).
+
+### Documentation since 0.5.0
+
+-   Routing says that [links are passed over](routing.md#what-is-never-served): nothing is served or run
+    through a symbolic link or a Windows junction. That was already so, and nothing said it. Security adds
+    what follows for [a hook that is a link](security.md#a-hook-covers-the-methods-in-its-name).
 
 ## 0.5.0
 

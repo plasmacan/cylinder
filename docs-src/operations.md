@@ -10,9 +10,10 @@ arrives, so a change to one of those files takes effect on the next request, in 
 production alike. Cylinder sees a change as a different modification time or size, so a tool that replaces
 a file and keeps both will not be noticed.
 
-The same goes for a file that is added, removed, or renamed. Cylinder reads the names in a directory once
-and reads them again when the modification time of the directory changes, which any of those does. A tool
-that puts that time back afterwards hides its changes until the next one, or until a restart.
+The same goes for a file that is added, removed, or renamed, whether it is a handler, a hook, an error
+handler, or a static file. Cylinder finds every file in the listing of its directory. It reads a directory
+once, and reads it again when the modification time of the directory changes, which any of those does. A
+tool that puts that time back afterwards hides its changes until the next one, or until a restart.
 
 For two seconds after a handler file or a directory changes, Cylinder reads it again on every request. Some
 filesystems keep times in whole seconds, and there a second change made in the same second leaves the time

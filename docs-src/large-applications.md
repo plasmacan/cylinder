@@ -37,10 +37,11 @@ never form import cycles with each other.
 and you see the result, with a traceback that points at one file if it fails. That loop takes the same few
 seconds in a large project as in a small one.
 
-**The cost of a request does not grow with the site.** To match a request, Cylinder checks a handful of
-paths for each segment of the URL, and stops at the first directory that does not exist. The work depends
-on how deep the tree is along that URL, not on how many pages exist or on how long a URL the client sends.
-A site with ten thousand handlers does the same work to route a request as a site with ten.
+**The cost of a request does not grow with the site.** To match a request, Cylinder looks a handful of
+names up in the listing of each directory on the way to the URL, and stops at the first directory that does
+not exist. It keeps each listing in memory until the directory changes, so the work depends on how deep the
+tree is along that URL, not on how many pages exist or on how long a URL the client sends. A site with ten
+thousand handlers does the same work to route a request as a site with ten.
 
 ## A layout for a large project
 

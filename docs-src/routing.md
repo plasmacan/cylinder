@@ -459,12 +459,14 @@ download that does not exist is not described as a gzip file.
 
 ### What is never served
 
-Two kinds of file in the tree are not content, and Cylinder never sends them:
+Three kinds of file in the tree are not content, and Cylinder never sends them:
 
 -   **Python files.** Any file whose name contains `.py`, in any letter case. That covers `.py`, `.pyc`,
     and `.pyz` files, as well as leftover copies of source such as `handler.py~`, `handler.py.bak`, and
     `handler.py.orig`.
 -   **Hidden files.** Any path with a segment that starts with a dot, such as `/.env` or `/.git/config`.
+-   **Links.** A symbolic link, or a junction on Windows, and everything reached through one. A link is
+    passed over as code too: a handler or a hook that is a link does not run.
 
 A request for one of them is treated as if the file were not there, so it goes on to the normal handler
 matching.

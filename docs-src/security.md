@@ -66,6 +66,8 @@ made by a hook above it. What a hook does not cover is a method that its name le
 -   Name enforcing hooks `.default`. A hook named `.get` does not run for `POST`.
 -   At one path, a hook for the exact method runs in place of the `.default` hook at that path. If
     `admin.eh.default.py` checks authentication, an `admin.eh.post.py` beside it has to check it too.
+-   Keep a hook as a file of its own. Cylinder [passes over links](routing.md#what-is-never-served), so a
+    hook that is a symbolic link does not run. To share a check between sections, import it from a module.
 -   Confirm with a test that a protected section rejects an unauthenticated request, for each method it
     accepts.
 

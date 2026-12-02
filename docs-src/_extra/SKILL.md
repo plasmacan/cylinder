@@ -209,6 +209,7 @@ the directory that contains the webapps directory.
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
 | An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
 | A hook does not run for one method              | Its name is for another method; name it `.default`          |
+| A file that exists is passed over               | It is a symbolic link, or below one; links are not followed |
 | A module-level cache is always empty            | It is in a handler file, which runs on every request        |
 | An edit has no effect                           | The file is an imported module; restart the process         |
 

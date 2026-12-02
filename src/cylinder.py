@@ -26,7 +26,6 @@ import pathlib
 import queue
 import re
 import secrets
-import string
 import sys
 import time
 from datetime import datetime
@@ -54,15 +53,15 @@ werkzeug_local = werkzeug.local.Local()
 global_proxy = werkzeug_local("global_proxy")
 # the compiled code of every handler file used so far, as {path: (version, code)}; see get_code()
 handler_code = {}
-# On windows, realpath() gives every name in a path the spelling it has on disk. Elsewhere it keeps the
-# letter case it is given, which is not enough on a filesystem that ignores case, such as the default one
-# on macOS: see has_exact_name().
-realpath_gives_spelling = os.name == "nt"
-swap_ascii_case = str.maketrans(string.ascii_letters, string.ascii_letters.swapcase())
 # what follows the name in the filename of a page handler, a hook or an error handler
 handler_suffix = re.compile(r"\.(?:(?:ex|tree|eh|lh)\.[^.]+|\d+)\.py$")
-# every directory read so far, as {directory: (version, names, placeholders)}; see list_names()
-directory_names = {}
+# every directory read so far, as {directory: (version, kinds, names, placeholders)}; see load_directory()
+directory_listings = {}
+# what load_directory() returns for a directory that has nothing in it
+nothing_listed = ({}, frozenset(), ())
+# On windows, the bit that is set in the tag of every reparse point that stands for another path, as a
+# symbolic link and a junction do. Microsoft calls such a tag a name surrogate.
+name_surrogate_bit = 0x20000000
 
 log_formatter = logging.Formatter(
     "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n",
@@ -93,6 +92,8 @@ def get_app(
         )
         # no handler file can be found until app_map() has chosen a site
         global_proxy.search_paths = deque()
+        # what this request has read from each directory so far; see read_directory()
+        global_proxy.listings = {}
         params = global_proxy.param_dict = {"request": request, "abort": app.abort, "logger": logger}
         request_line = (
             request.remote_addr,
@@ -112,9 +113,7 @@ def get_app(
                 # there is no exception yet; set here so that handlers can always ask for "e"
                 params["e"] = None
 
-                # resolved so that a symlink, a "..", or (on windows) different letter case in the working
-                # directory or site_dir cannot fail the exact-path comparisons made when matching files
-                site_root = (pathlib.Path.cwd() / site_dir).resolve() / site_name
+                site_root = get_site_root(site_dir, site_name)
                 # the path as the server passed it: in request.path, werkzeug has already merged the
                 # slashes at the start into one
                 url_path = werkzeug.wsgi.get_path_info(environ)
@@ -416,34 +415,24 @@ def find_processors(suffix_list):
 
 
 def is_exact_file(path):
-    """Return True if path is a file, with its name spelled as it is on disk and no link in the path.
+    """Return True if path is a file that the listing of its directory names, and is not a link.
 
     A file can often be opened by another spelling of its name: in another letter case on windows and
-    macOS, and on windows by a short name or with a dot added to the end. Matching by exact name keeps a
-    file from answering for more than one URL.
+    macOS, and on windows by a short name or with a dot added to the end. A listing has each name once,
+    in the spelling it has on disk, so a file that is found there answers for one URL only. The
+    filesystem is never asked about a name, so it does not matter which spellings it would accept.
     """
-    return os.path.isfile(path) and os.path.realpath(path) == path and has_exact_name(path)
+    return entry_kind(path) == "file"
 
 
-def has_exact_name(path):
-    """Return True if the last name in path is in the letter case that it has on disk.
+def entry_kind(path):
+    """Return "file" or "dir" if the listing of its directory says that path is one, and None if not.
 
-    The names above it are checked by get_search_paths() on the way down to it.
+    The directory is one that was found the same way, or the one that holds the site: see
+    get_site_root(). So there is no link anywhere in a path that is found.
     """
     directory, name = os.path.split(path)
-    # Only ASCII letters are swapped, because every filesystem that ignores case ignores theirs.
-    # Filesystems differ on which of the other letters they take to be the same.
-    other_case = os.path.join(directory, name.translate(swap_ascii_case))
-    return (
-        realpath_gives_spelling
-        # a name without letters has one spelling
-        or name.lower() == name.upper()
-        # the directory tells letter case apart, so the name was found by the spelling it was asked for
-        or not os.path.exists(other_case)
-        # Only the listing shows how the name is spelled on disk. It is read last because reading it
-        # takes long in a large directory.
-        or name in os.listdir(directory)
-    )
+    return read_directory(directory)[0].get(name)
 
 
 def get_remainder(depth):
@@ -464,6 +453,23 @@ def get_url_segments(url_path_str):
     return [part for part in url_path_str.split("/") if part and part != ".." and part != "."]
 
 
+def get_site_root(site_dir, site_name):
+    """Return the root of a site: the path of its directory, which its files for the URL "/" are named after.
+
+    Every name is looked up in the listing of its directory, and nothing lists the directory that holds
+    the site, where every search starts. site_dir is resolved, so it can be spelled in any way that leads
+    to it: through a symlink, with a "..", or (on windows) in another letter case. A site_name that names
+    directories of its own has to spell them exactly. Where it does not, the request is shown an empty
+    directory in place of the one that holds the site, and so finds nothing.
+    """
+    site_dir = (pathlib.Path.cwd() / site_dir).resolve()
+    site_root = site_dir / site_name
+    holder = os.path.dirname(site_root)
+    if holder != str(site_dir) and os.path.realpath(holder) != holder:
+        global_proxy.listings[holder] = nothing_listed
+    return site_root
+
+
 def get_search_paths(site_path, url_segments, params):
     """Return the paths that a handler file can be named after, the most specific first.
 
@@ -476,16 +482,17 @@ def get_search_paths(site_path, url_segments, params):
     """
     results = deque([site_path])
     for segment in url_segments:
-        if not (os.path.isdir(results[0]) and has_exact_name(results[0])):
+        directory = str(results[0])
+        if entry_kind(directory) != "dir":
             break
-        placeholder = find_placeholder(results[0], segment)
+        placeholder = find_placeholder(directory, segment)
         if placeholder:
             if placeholder[1:-1] in params:
-                raise ValueError(f"{placeholder} in {results[0]} has the name of another parameter")
+                raise ValueError(f"{placeholder} in {directory} has the name of another parameter")
             params[placeholder[1:-1]] = segment
         # Built from a string, not with the "/" operator. On windows the operator reads a segment
         # such as "D:foo" as a path on another drive, and "C:foo" as plain "foo".
-        results.appendleft(pathlib.Path(f"{results[0]}{os.sep}{placeholder or segment}"))
+        results.appendleft(pathlib.Path(f"{directory}{os.sep}{placeholder or segment}"))
     return results
 
 
@@ -496,7 +503,7 @@ def find_placeholder(directory, segment):
     segment. It does not stand for a segment that something in the directory is named for, whatever that
     is: if a hook is all there is for /users/admin, the hook still has to run for that URL.
     """
-    names, placeholders = list_names(directory)
+    _, names, placeholders = read_directory(directory)
     if not placeholders or (segment in names and segment not in placeholders):
         return None
     if len(placeholders) > 1:
@@ -504,23 +511,63 @@ def find_placeholder(directory, segment):
     return placeholders[0]
 
 
-def list_names(directory):
-    """Return (names, placeholders): what the files and directories in directory are named for.
+def read_directory(directory):
+    """Return load_directory(directory), asking the disk about each directory once in a request.
 
-    The file users.ex.get.py, the file users.404.py and the directory users are all named for "users".
+    However many names a request looks up in a directory, it sees one state of it.
+    """
+    listings = global_proxy.listings
+    if directory not in listings:
+        listings[directory] = load_directory(directory)
+    return listings[directory]
+
+
+def load_directory(directory):
+    """Return (kinds, names, placeholders) for what is in a directory: see list_directory().
 
     A directory is read again only when its modification time changes, which adding, removing or
-    renaming something in it does, and for as long as that time is not settled: see is_settled().
+    renaming something in it does, and for as long as that time is not settled: see is_settled(). A
+    directory that is not there has nothing in it.
     """
-    version = os.stat(directory).st_mtime_ns
-    cached = directory_names.get(directory)
-    if not cached or cached[0] != version:
-        names = {handler_suffix.sub("", entry) for entry in os.listdir(directory)}
-        in_braces = (name for name in names if name.startswith("{") and name.endswith("}"))
-        cached = (version, names, sorted(name for name in in_braces if name[1:-1].isidentifier()))
-        if is_settled(version):
-            directory_names[directory] = cached
+    try:
+        version = os.stat(directory).st_mtime_ns
+        cached = directory_listings.get(directory)
+        if not cached or cached[0] != version:
+            cached = (version, *list_directory(directory))
+            if is_settled(version):
+                directory_listings[directory] = cached
+    except (FileNotFoundError, NotADirectoryError):
+        return nothing_listed
     return cached[1:]
+
+
+def list_directory(directory):
+    """Return (kinds, names, placeholders), read from the disk.
+
+    kinds is {name: "file" or "dir"} for every file and directory that is not a link, so that nothing
+    is found through a link. names is what the entries are named for: the file users.ex.get.py, the file
+    users.404.py and the directory users are all named for "users". placeholders is the names among them
+    that are placeholders.
+    """
+    kinds, names = {}, set()
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            names.add(handler_suffix.sub("", entry.name))
+            # a symbolic link that is not followed is neither a file nor a directory
+            is_file, is_dir = entry.is_file(follow_symlinks=False), entry.is_dir(follow_symlinks=False)
+            if (is_file or is_dir) and not is_windows_link(entry):
+                kinds[entry.name] = "file" if is_file else "dir"
+    in_braces = (name for name in names if name.startswith("{") and name.endswith("}"))
+    return kinds, names, sorted(name for name in in_braces if name[1:-1].isidentifier())
+
+
+def is_windows_link(entry):
+    """Return True if windows says that an entry of a directory stands for another path.
+
+    A junction does, and scandir() calls it a directory. The tag comes with the listing, so looking at it
+    does not ask the disk again.
+    """
+    return os.name == "nt" and bool(entry.stat(follow_symlinks=False).st_reparse_tag & name_surrogate_bit)
 
 
 def injected_parameters(func):
