@@ -7,12 +7,15 @@ Minimum system requirements are:
 
 -   Java 8+
 -   Ruby 2.7+
--   Python 3.10+
+-   Python 3.12+
+
+Cylinder itself runs on Python 3.10. The newer Python is for the tools in `requirements.txt`, which no
+longer install on anything older.
 
 After installing the prerequisites, enter the repo directory and create a new python virtual environment
 using `python -m venv venv`
 
-Enter the virtual environment using `./venv/Scripts/activate` (or `.\venv\Scripts\activate` on windows)
+Enter the virtual environment using `source venv/bin/activate` (or `.\venv\Scripts\activate` on windows)
 
 From within the virtual environment, install the requirements `pip install -r requirements.txt`
 
@@ -95,6 +98,8 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
 -   **One topic per page, and every page under 500 lines.** Each page is also published as raw Markdown,
     and the [skill file for AI assistants](../ai-assistants.md) loads pages one at a time. A page that
     grows past the limit should be split. A test enforces this.
+-   **The changelog is two pages.** `changelog.md` has the newest releases. When it nears the limit, move
+    the oldest releases on it to the top of `changelog-older.md`.
 -   **`docs-src/_extra/SKILL.md` is published as it is** at the root of the site. When you add a page to
     the guide, add it to the table of references in that file. A test checks that none is missing.
 -   **Keep the anchors on the home page.** The README published with each release is the project

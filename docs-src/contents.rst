@@ -29,6 +29,7 @@ Table Of Contents
     reference
     security
     changelog
+    changelog-older
     ai-assistants
 
 .. toctree::

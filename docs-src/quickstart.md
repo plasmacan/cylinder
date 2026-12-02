@@ -179,7 +179,7 @@ my_project
     |-- /my_webapps
         |-- webapp1.404.py             every 404 on the site
         |-- webapp1.page.get.py        GET /
-        |-- webapp1.hook.late.py    runs after every request
+        |-- webapp1.hook.late.py       runs after every request
         |-- /webapp1
             |-- /foo
                 |-- bar.page.get.py    GET /foo/bar

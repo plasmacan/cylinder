@@ -5,11 +5,19 @@
 # http://www.sphinx-doc.org/en/master/config
 
 
+import pathlib
+import re
+
 # -- Project information -----------------------------------------------------
 
 project = "cylinder"
 author = "Chris Wheeler"
-release = "0.4"
+# The version in the title of every page. It is read from the code, so that a release cannot leave it
+# behind.
+framework_source = (pathlib.Path(__file__).parent.parent / "src" / "cylinder.py").read_text(
+    encoding="utf-8"
+)
+release = re.search(r'^__version__ = "v(.+)"$', framework_source, re.MULTILINE)[1]
 
 
 # -- General configuration ---------------------------------------------------

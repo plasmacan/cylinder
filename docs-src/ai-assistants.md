@@ -85,6 +85,7 @@ trailing slash, and put `_sources/` before the page name and `.md.txt` after it:
 | [Reference][f]   | <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>          |
 | [Security][s]    | <https://plasmacan.github.io/cylinder/_sources/security.md.txt>           |
 | [Changelog][l]   | <https://plasmacan.github.io/cylinder/_sources/changelog.md.txt>          |
+| [Older][n]       | <https://plasmacan.github.io/cylinder/_sources/changelog-older.md.txt>    |
 
 [q]: quickstart.md
 [r]: routing.md
@@ -100,3 +101,4 @@ trailing slash, and put `_sources/` before the page name and `.md.txt` after it:
 [f]: reference.md
 [s]: security.md
 [l]: changelog.md
+[n]: changelog-older.md

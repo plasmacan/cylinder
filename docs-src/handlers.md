@@ -189,7 +189,8 @@ restart done for you during development.
 ## The rules Cylinder enforces
 
 Cylinder includes two small safeguards. Both exist to prevent a class of bug that is hard to track down
-once it is in a large codebase.
+once it is in a large codebase, and the second also keeps a site from working on a request that it has not
+let in.
 
 ### Handlers must return the same response object
 
@@ -227,26 +228,73 @@ The reason for the rule: a hook that sets a security header or a cookie would be
 handler that swapped in a fresh response. With one shared object, nothing a hook does can be lost by
 accident.
 
-### Request bodies cannot be read in early hooks
+### Only a page handler reads the request body
 
-During `app_map()` and [early hooks](hooks.md), the request is in Werkzeug's
-[shallow](https://werkzeug.palletsprojects.com/en/stable/wrappers/#werkzeug.wrappers.Request.shallow) mode.
-Code in those stages cannot read the request body through `request.data`, `request.form`,
-`request.get_json()`, or `request.stream`.
+A page handler can read the body of a request. Everywhere else the request is in Werkzeug's
+[shallow](https://werkzeug.palletsprojects.com/en/stable/wrappers/#werkzeug.wrappers.Request.shallow) mode:
+in `app_map()`, in early and late [hooks](hooks.md), and in
+[error handlers](errors.md#error-handler-files). Code there cannot read the body through `request.data`,
+`request.form`, `request.files`, `request.get_json()`, or `request.stream` unless it
+[says so first](#when-a-hook-or-an-error-handler-needs-the-body). Reading it raises a `RuntimeError`, so
+the request gets a `500`, and the traceback in the log names the line that read it.
 
-A request body can only be read once. Without this rule, a shared hook could consume it before the page
-handler had a chance to, and the handler would see an empty body.
+Headers, cookies, query parameters, the method, the host, and the path are available everywhere.
 
-Headers, cookies, query parameters, the method, the host, and the path are all still available in
-`app_map()` and early hooks. Read the body in the page handler.
+The rule does two things:
 
-If an early hook really does need the body, it can opt out:
+-   **Nothing is done with a body unless the request was let in.** Early hooks are where a site decides who
+    may go on, and everything such a check needs is in the head of the request: a session cookie, a token
+    in a header, the path. The body is the part whose size and shape a stranger chooses, and reading it is
+    work: a form is decoded, JSON is built into objects, an upload is written to a temporary file. A
+    request that an early hook turns away has had none of that done for it, by the hooks on the way in or
+    by the error handler and the late hooks that answer it.
+-   **Code that reads the body by mistake fails at once.** A body can be read from the connection once. A
+    hook that read `request.stream`, or parsed a form that the page handler wanted as bytes, would leave
+    the handler with an empty body, and nothing in the handler's file would say why. Under the rule, the
+    first request through such a hook is a `500`, and the log says which line to look at. That is why a
+    late hook is held to the rule on every request, and not only on one that was turned away: a late hook
+    that reads the body fails the first time it runs, and not the first time a stranger is turned away.
+
+The rule is about what your code does with a body, not about receiving it. A WSGI server may take in the
+whole body before it calls the app, as Waitress does, so a limit on its size belongs in the server or the
+proxy. See [Request size](security.md#request-size).
+
+#### When a hook or an error handler needs the body
+
+Most checks do not need it. A token that a script sends can go in a header such as `X-CSRF-Token`, and an
+early hook can read every header.
+
+A check that does need the body, such as a CSRF token in a form field, opts in by setting
+`request.shallow = False`. Put that line after the checks that need no body, so that only a visitor who has
+passed them reaches it:
 
 ```python
-def main(request, response):
-    request.shallow = False
-    payload = request.get_json()
+# account.hook.early.py
+import hmac
+
+def main(request, response, abort, session):
+    if "user" not in session:
+        abort(302, "/login")
+    if request.method == "POST":
+        request.shallow = False  # this visitor is signed in, so the form may be read
+        sent = request.form.get("csrf_token", "")
+        if not hmac.compare_digest(sent.encode(), session["csrf_token"].encode()):
+            abort(403)
     return response
 ```
 
-Werkzeug caches the parsed result, so the page handler can still call `request.get_json()` afterwards.
+`session` is the [extra parameter](composition.md#sessions) that holds the visitor's session, and the token
+is one that the site put there when it built the form. A few details:
+
+-   **The opt-in lasts for one file.** Cylinder puts the request back into shallow mode before each hook
+    and each error handler runs, so every file that reads the body says so itself. An error handler or a
+    late hook opts in with the same line.
+-   **What was read is kept.** Werkzeug keeps what `request.form`, `request.get_json()`, and
+    `request.get_data()` returned. Code that runs later is given the same values without opting in, because
+    nothing is read again. That covers the page handler after a hook that opted in, and an error handler or
+    a late hook after a page handler that read the body. An error handler that cannot count on that,
+    because the page handler may abort before it reads, opts in itself.
+-   **Parsing a form uses the body up.** Once `request.form` or `request.files` has parsed a form,
+    `request.get_data()` returns nothing, in the hook and in the page handler alike. A page that needs the
+    bytes as they were sent, to check the signature of a webhook for example, cannot sit beneath a hook
+    that parses the form. `request.get_json()` keeps the bytes.

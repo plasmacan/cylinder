@@ -90,7 +90,9 @@ def main(response, logger):
 ```
 
 Cylinder also logs each request itself: a line when it arrives and a line with the status and duration when
-it completes.
+it completes. It logs the traceback of every [uncaught exception](errors.md#uncaught-exceptions) at the
+`ERROR` level, whether or not an error handler answers for it, so a log kept at `INFO` or `WARNING` still
+has every traceback.
 
 ### Request IDs
 

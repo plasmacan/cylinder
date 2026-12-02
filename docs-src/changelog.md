@@ -3,6 +3,64 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
+## Unreleased
+
+### Changed since 0.7.0
+
+-   **Only a page handler reads the request body without saying so.** `app_map()` and early hooks were
+    already given a request whose body could not be read. Error handlers and late hooks were not, so the
+    body of a request that an early hook had turned away could still be read by the error handler that
+    answered it, or by a late hook. They are now given the same request as an early hook: reading the body
+    there raises an error, and the request gets a `500`, unless the code sets `request.shallow = False`
+    first. That holds on every request, so a late hook that reads the body fails the first time it runs,
+    and not the first time a visitor is turned away. What a page handler has already read is still there
+    for them: `request.form`, `request.get_json()`, and `request.get_data()` return what they returned to
+    the page handler. **If an error handler or a late hook reads the request body, put
+    `request.shallow = False` before the line that reads it.** See
+    [Only a page handler reads the request body](handlers.md#only-a-page-handler-reads-the-request-body).
+-   **An uncaught exception is logged whether or not a `500` handler answers for it.** Cylinder logged the
+    traceback only where a site had no `500` error handler, and left it to the handler where it had one. A
+    `500` handler that only built the error page, as the two-line ones in
+    [Building a JSON API](json-apis.md#errors-as-json) do, kept every traceback out of the log. The
+    traceback is now logged before the `500` handler is looked for. The same goes for an exception in
+    another error handler or in a late hook, and for `abort(500)`. **If your `500` handler logs the
+    traceback, take that line out, or every traceback is logged twice.** See
+    [Uncaught exceptions](errors.md#uncaught-exceptions).
+-   **A file is kept back as Python only where its name has a Python extension.** Beneath a handler that
+    serves files, any name that contained `.py` was taken for a Python file, so `summary.pypi.csv` and
+    `happy.pyramid.png` got a `404`. A file is now kept back where its name has `.py`, `.py` and one more
+    letter, such as `.pyc`, or `.pyzw`, with no letter after it: `handler.py~`, `handler.py.bak`, and
+    `handler.py2` are kept back as before. **A file whose name has `.py` with two or more letters straight
+    after it, other than `.pyzw`, is now sent where a handler serves its directory. If you keep a copy of
+    source under such a name, as `handler.pybak` is, move it out of the directories that are served.** See
+    [What is never served](static-files.md#what-is-never-served).
+
+### Documentation since 0.7.0
+
+-   **The hook that [redirects a stray slash](hooks.md#example-redirecting-a-stray-slash) could send a
+    visitor to another site.** The hook in the guide put `request.path` into the `Location` of its redirect
+    as it was. That path has the client's percent-encoding undone, so `/%09/evil.example/` was sent on to
+    `//evil.example`, which a browser reads as another site, and `/a%3Fb/` to `/a?b`. The hook now encodes
+    the path again with `urllib.parse.quote()`. **If you copied the hook from the guide, copy it again.**
+    Security has a new section on [where a redirect may go](security.md#redirect-only-where-you-mean-to).
+-   The token check in [Protecting a section](hooks.md#example-protecting-a-section-of-a-site) compares
+    bytes. `hmac.compare_digest()` raises an error for a `str` that is not ASCII, so a client that sent
+    such a token got a `500` where it should get a `401`. **If you copied that hook, add the two
+    `.encode()` calls.**
+-   Handlers says why
+    [only a page handler reads the request body](handlers.md#only-a-page-handler-reads-the-request-body): a
+    request is let in before anything is done with its body, and code that reads the body by mistake fails
+    at once. It shows how a hook that needs the body, as a CSRF check on a form field does, opts in after
+    its other checks.
+-   The skill file for AI assistants named hooks as they were named before 0.7.0 in its list of filenames,
+    so an assistant could write a hook that is now an error. It names them as they are.
+-   The title of every page said that the documentation was for version 0.4. It now gives the version in
+    the code.
+-   The contributing guide gives the Python that its tools need, 3.12, and the command that enters a
+    virtual environment outside Windows.
+-   The releases before 0.5.0 have moved to [a page of their own](changelog-older.md), because this page
+    had reached the length that every page is kept under.
+
 ## 0.7.0
 
 ### Changed in 0.7.0
@@ -231,248 +289,6 @@ upgrade.
 -   Security explains that
     [a placeholder's value comes from the client](security.md#a-placeholders-value-comes-from-the-client).
 
-## 0.4.1
+## Older releases
 
-### Fixed in 0.4.1
-
--   **A long URL no longer costs more than a short one.** Cylinder looked for handler files at every
-    segment of a URL, including the segments below a directory that does not exist, where no file can be.
-    The time and memory a request took grew with the square of the number of segments. Where it was
-    measured, a URL of 4,000 segments, which fits in 8 KB, took over a second and about 100 MB, so one
-    client could keep a server busy with such requests. The search now stops at the first directory that
-    does not exist. Which file answers a URL has not changed, and `remainder` still holds every segment.
--   **Matching is case-sensitive on every filesystem that ignores letter case, not only on Windows.** The
-    default filesystem of macOS, and a Windows drive used from Linux, open a file by its name in any letter
-    case. Cylinder turned such a match down on Windows only. Elsewhere `/USERS` was answered by
-    `users.ex.get.py`, a static file was served under any spelling of its path, and a webapp name in the
-    wrong case worked. A check that compares `request.path` with a fixed string, such as a hook at the root
-    that asks for a login under `/admin`, could be passed by asking for `/ADMIN`. A name now matches only
-    in the letter case it has on disk. **If a link, a URL in a test, or the webapp name in `app_map()` was
-    in the wrong case and worked on macOS, it now gets a `404` there, as it always did on Linux and
-    Windows.** On a filesystem that ignores case, outside Windows, the spelling is read from the listing of
-    the directory, so a request into a directory with thousands of files takes longer there.
-
-### Changed in 0.4.1
-
--   **A method that no file can be named for gets `501 Not Implemented`.** A request whose method is not
-    alphabetic, such as `M-SEARCH`, or is the reserved `DEFAULT`, used to get a `500` and a logged
-    traceback, so a client could set off a site's `500` handler at will. It is now turned down like any
-    other request that no page handler serves: the `.default` hooks run, and the error handler for `501`
-    answers. See [When nothing matches](routing.md#when-nothing-matches).
-
-### Documentation in 0.4.1
-
--   Routing explains why to [keep URLs flat](json-apis.md#nested-resources): nothing is routed beneath a
-    dynamic segment, so `/users/123/posts/456` is better served as `/posts/456`, with relationships such as
-    `/posts?user=123` in the query string.
-
-## 0.4.0
-
-### Changed in 0.4.0
-
--   **A page handler serves the paths beneath it only if it asks for `remainder`.** A handler used to
-    answer for every path beneath its own that had no closer match, so an unknown URL returned `200` unless
-    the handler checked `remainder` and called `abort(404)`. A handler without `remainder` in its signature
-    now serves its own path only. For a path beneath it, it is passed over as if it were not there, and the
-    request goes to the nearest handler above that does ask. A handler that already asks for `remainder`
-    behaves as before. **If a handler of yours answers for deeper paths without asking, for example a root
-    handler that looks at `request.path`, add `remainder` to its parameters.** A check such as
-    `if remainder: abort(404)` in a handler that takes no dynamic segments can be removed, together with
-    the parameter. See [Dynamic paths](routing.md#dynamic-paths).
--   **A `GET` or `HEAD` that no page handler serves gets `404 Not Found`.** It used to get
-    `501 Not Implemented`, which every other method still gets. This is also the answer for a static file
-    that does not exist, on a site with no page handler above it. See
-    [When nothing matches](routing.md#when-nothing-matches).
--   **The early hook runs before a request that no page handler serves is turned down.** It used to be
-    skipped for such a request. A hook that checks authentication now answers before the `404` does, and
-    the headers and cookies an early hook sets are on the `404` or `501` response.
--   **Every hook between the site root and the URL runs.** Cylinder used to run one early hook and one late
-    hook for a request, the closest of each, so a hook added for a section switched off the hooks above it
-    there. Early hooks now run from the site root down to the URL, and late hooks from the URL back up,
-    with one hook of each kind per path. An authentication check in a hook at the root can no longer be
-    lost, and a late hook at the root has the last word on every response. **If a hook of yours repeats
-    what a hook above it does, that work now happens twice, so remove the repeat. If a hook was added to
-    replace one above it, move the exception into the hook above.** After a late hook fails, the late hooks
-    above it still run, on the error. See
-    [Every hook on the path runs](hooks.md#every-hook-on-the-path-runs).
--   **Requires Werkzeug 3.1.7 or newer.** The package metadata now says so. It is the oldest release that
-    passes Cylinder's tests: earlier ones leave the `Accept-Ranges` header off a static file that is sent
-    whole.
-
-### Documentation in 0.4.0
-
--   **Deployment has its own page.** The sections on WSGI servers, reverse proxies, ASGI servers, and
-    static files in production moved from Operations to [Deployment](deployment.md), and kept their
-    anchors. An old link to one of them now opens the Operations page at the top.
--   **The reverse proxy instructions now work under Waitress.** They said to wrap the app in `ProxyFix`.
-    Waitress removes the forwarding headers before the app sees them, so under Waitress that had no effect,
-    and `request.remote_addr`, `request.scheme`, and `request.host` stayed the proxy's. Deployment now
-    shows Waitress's own `trusted_proxy` settings. If you followed the earlier instructions with Waitress,
-    switch to them. See [Behind a reverse proxy](deployment.md#behind-a-reverse-proxy).
--   Deployment explains how to serve
-    [many slow requests at once](deployment.md#many-slow-requests-at-once): Waitress starts with 4 threads
-    and 100 connections, how to raise both, and why `connection_limit` must stay at 500 or below on
-    Windows.
--   Deployment explains how to use every core by running
-    [a process for each core](deployment.md#a-process-for-each-core) behind nginx.
--   Routing and Security describe a webapp directory as [code and content in one tree](static-files.md):
-    Python files run, and every other file is served as it is. What is served has not changed.
-
-## 0.3.3
-
-### Fixed in 0.3.3
-
--   **An error or redirect no longer carries the `ETag` of the response it replaced.** When a request was
-    aborted after an `ETag` had been set, most often by a late hook that refused a static file, the error
-    response kept the `ETag` and `Accept-Ranges` headers of the file. A browser could store the error page
-    under the file's `ETag`, and later be told that the page was still current. Both headers are now
-    dropped, as `Location` already was. See [What survives an abort](errors.md#what-survives-an-abort).
-
-### Documentation in 0.3.3
-
--   **The late hook examples in Routing no longer apply to errors.** The example that gives assets a long
-    `Cache-Control` set it on every response, so an error or a redirect under that directory was stored for
-    a year too. The example for compressed downloads described the error page for a missing file as a gzip
-    file. Both now check the status. If you copied either one, add the check. See
-    [Caching and partial downloads](static-files.md#caching-and-partial-downloads).
--   Routing explains
-    [what a late hook sees for a static file](static-files.md#what-a-late-hook-sees-for-a-static-file): the
-    four statuses, and that the answer is chosen before the hook runs.
--   Conditional and range requests for static files are now listed under **Changed** in 0.3.0, not
-    **Added**, because they changed which responses a late hook sees.
--   Routing explains
-    [how Cylinder tells that a static file has changed](static-files.md#caching-and-partial-downloads), and
-    when a changed file can look unchanged.
--   The package summary shown on PyPI was missing a word.
-
-## 0.3.2
-
-### Fixed in 0.3.2
-
--   **Request IDs no longer repeat.** A generated request ID was made from the time the request arrived, so
-    requests that started in the same instant, in different threads or worker processes, were given the
-    same ID and their log records could not be told apart. The ID is now random. It keeps its form, `req_`
-    followed by 13 hexadecimal digits. See [Request IDs](operations.md#request-ids).
-
--   **An edit is no longer missed when it keeps a handler file's length.** If a handler file was saved
-    twice within one second and the second save left its length unchanged, such as changing a `1` to a `2`,
-    Cylinder kept running the first version. It now runs the second. See
-    [Reloading and restarts](operations.md#reloading-and-restarts).
-
-### Improved in 0.3.2
-
--   **Requests are faster.** Cylinder compiles a handler file only when the file changes, and still runs it
-    for every request. In a benchmark of small pages, a request took 21% to 26% less time on Linux and 30%
-    to 39% less on Windows. Cylinder no longer writes `__pycache__` directories beside handler files.
-
-## 0.3.1
-
-### Fixed in 0.3.1
-
--   **A failing `500` handler runs once.** A `500` error handler that raised an exception, or called
-    `abort(500)`, was run a second time to answer for its own failure, so anything it did before failing,
-    such as sending an alert, happened twice. The client still gets a plain `500`, and the traceback is
-    still logged. See [Cylinder always answers](errors.md#cylinder-always-answers).
-
-### Documentation in 0.3.1
-
--   Operations explains how to
-    [restart automatically during development](operations.md#restarting-automatically-during-development)
-    when an imported module changes, using Werkzeug's reloading server.
-
-## 0.3.0
-
-### Changed in 0.3.0
-
--   **Conditional and range requests for static files.** Static files are sent with `ETag`,
-    `Last-Modified`, and `Accept-Ranges` headers. A client that already has the file gets a `304`, and a
-    `Range` request gets a `206` with that part of the file. A late hook on static files therefore sees
-    `304`, `206`, and `416` responses as well as `200`, so a hook that checks for `200` alone no longer
-    applies to all of them. See
-    [What a late hook sees for a static file](static-files.md#what-a-late-hook-sees-for-a-static-file).
-
--   **Headers and cookies survive `abort()`.** When a request ends in `abort()`, a redirect, or an uncaught
-    exception, the headers and cookies already set on the response are now kept on the error or redirect
-    response. They used to be dropped. Headers that describe the discarded body, such as `Content-Type`,
-    and a `Location` header are not kept, and a header the error sets itself is not overridden. If a
-    handler sets a success-only header such as `Cache-Control: public` and then aborts, that header is now
-    sent with the error. See [What survives an abort](errors.md#what-survives-an-abort).
-
--   **No `Content-Encoding: identity`.** Static files that are not compressed no longer carry this header.
-    Compressed files are served as before, with their compression as the `Content-Encoding`.
-
--   **Static files are sent with `Cache-Control: no-cache`,** so browsers check with the server before
-    reusing a cached copy. They used to be sent with no caching headers at all. A late hook can override
-    it.
-
-### Fixed in 0.3.0
-
--   **Exceptions no longer escape to the WSGI server.** Three cases used to: a late hook that raised after
-    an `abort()` or a redirect, an error handler that called `abort()` with a status other than `500`, and
-    an exception in `app_map()`. Cylinder now answers all of them itself and logs the cause. As a result,
-    `abort()` can be used in an error handler and in `app_map()`, and cleanup registered in `app_map()`
-    runs even if it raises afterwards. See [Cylinder always answers](errors.md#cylinder-always-answers).
--   **Drive letters in a URL on Windows.** A path segment such as `D:foo` caused a `500`, and a segment
-    such as `C:foo` was treated as `foo`. Both are now ordinary segments on every operating system.
-
-### Documentation in 0.3.0
-
--   The documentation is reorganized into separate pages, with new pages for JSON APIs, security, and a
-    reference.
--   A [skill file for AI coding assistants](ai-assistants.md) is published with the documentation.
--   A new page covers [large applications](large-applications.md): why the model scales, how to lay out a
-    big project, and the limits.
--   Operations explains how to [run under an ASGI server](deployment.md#running-under-an-asgi-server),
-    alone or beside async code.
-
-## 0.2.3
-
-### Added in 0.2.3
-
--   **`remainder` parameter.** Handlers can ask for the URL path segments left over after their file was
-    matched, so they no longer need to count segments of `request.path`. See
-    [Accessing the remaining path](routing.md#accessing-the-remaining-path).
--   **`HEAD` requests work without code.** A `HEAD` request runs the `.get` files and the body is dropped.
-    A `.head` file still takes precedence. See [HEAD requests](routing.md#head-requests).
--   **Returning a string.** A handler can return a `str` or `bytes`, which becomes the response body. See
-    [Returning a string as a shorthand](handlers.md#returning-a-string-as-a-shorthand).
--   **Default values for parameters.** A handler parameter with a default value keeps its default when
-    Cylinder has nothing to pass for it.
-
-### Changed in 0.2.3
-
--   **Unknown parameters are an error.** A handler, hook, or `app_map()` that asks for a parameter Cylinder
-    cannot supply now raises `TypeError`. It used to receive `None`. Give the parameter a default value if
-    it is optional.
--   **`HEAD` routing.** At a path with both a `.get` and a `.default` file, `HEAD` now runs the `.get`
-    file. It used to run `.default`. `.get` hooks now run for `HEAD` requests as well.
--   **Static files.** Paths with a segment that starts with a dot, and files whose names contain `.py` in
-    any letter case, are no longer served. See
-    [What is never served](static-files.md#what-is-never-served).
--   **`e` is always available.** It is `None` when no exception has been raised. It used to be available
-    only after an exception.
--   **The error for a wrong return value** has new wording and reports the type that was returned.
--   **A built-in parameter named `remainder`** now takes precedence over an extra parameter of the same
-    name from `app_map()`.
--   **Requires Python 3.10 or newer.** The package metadata now says so. Earlier versions were never able
-    to run it.
--   **License metadata corrected** to Apache-2.0, matching the license file.
-
-### Fixed in 0.2.3
-
--   **Cleanup callbacks.** Functions registered with `response.call_on_close()` were not called when a
-    request ended in `abort()`, a redirect, or an uncaught exception. They now run however the request
-    ends.
--   **Decorated handlers.** A `main()` wrapped by a decorator that uses `functools.wraps` now receives its
-    parameters.
--   **Webapp directory.** A `site_dir` that contains `..`, is reached through a symbolic link, or differs
-    in letter case from the working directory no longer causes every request to return `501`.
--   **`.` path segments** in a URL are now ignored, as `..` and empty segments already were.
-
-## 0.2.2
-
--   Static files are read and sent in chunks, so a large file is no longer loaded into memory.
-
-## Earlier releases
-
-See the [releases page](https://github.com/plasmacan/cylinder/releases) on GitHub.
+Releases before 0.5.0 are on [a page of their own](changelog-older.md).

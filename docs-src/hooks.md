@@ -91,7 +91,7 @@ import hmac
 
 def main(request, response, abort, config):
     supplied = request.headers.get("X-Admin-Token", "")
-    if not hmac.compare_digest(supplied, config["admin_token"]):
+    if not hmac.compare_digest(supplied.encode(), config["admin_token"].encode()):
         abort(401)
     return response
 ```
@@ -100,6 +100,10 @@ Calling [`abort()`](errors.md#abort) in an early hook stops the request before t
 hook runs for [every HTTP method](#hooks-and-http-methods), so no request gets past this one by using
 another. `config` is an [extra parameter](composition.md#extra-parameters-on-main) supplied by the
 application.
+
+`hmac.compare_digest()` takes the same time whether the token is wrong in its first character or its last,
+so the time a request takes tells a client nothing about the token. It is given bytes because it raises an
+error for a `str` that is not ASCII, and a client is free to send one.
 
 None of the handlers under `/admin` mention authentication. A page added to that directory next year is
 protected without anyone remembering to protect it.
@@ -231,11 +235,13 @@ hook at the root, because hooks run before a request is turned down:
 `webapp1.hook.early.py`:
 
 ```python
+from urllib.parse import quote
+
 def main(request, response, abort):
     tidy = "/" + "/".join(part for part in request.path.split("/") if part)
     if request.path != tidy:
         query = request.query_string.decode()
-        abort(308, f"{tidy}?{query}" if query else tidy)
+        abort(308, quote(tidy) + (f"?{query}" if query else ""))
     return response
 ```
 
@@ -243,10 +249,18 @@ The hook takes out a slash at the end and a slash too many, and keeps the query 
 keeps the method and the body of the request as well. A URL that the hook leaves as it is, such as one with
 a `..` in it, is still a `404`.
 
+`quote()` is not optional. `request.path` is the path with the client's percent-encoding undone, so it can
+hold characters that mean something else in a `Location`. Sent back as it is, `/%09/evil.example/` becomes
+a redirect to `//evil.example`, which a browser reads as another site, and `/a%3Fb/` becomes one to `/a?b`.
+Encoded again, each stays a path on this site. [Security](security.md#redirect-only-where-you-mean-to) has
+the general rule.
+
 ## What hooks can and cannot do
 
--   **Early hooks cannot read the request body** unless they opt in. See
-    [the rules Cylinder enforces](handlers.md#request-bodies-cannot-be-read-in-early-hooks).
+-   **Hooks cannot read the request body** unless they opt in. A request is let in or turned away on its
+    headers, before anything is done with its body, and a late hook is held to the same rule as an early
+    one. See [the rules Cylinder enforces](handlers.md#only-a-page-handler-reads-the-request-body), which
+    also shows a hook that needs the body, for a CSRF token in a form.
 -   **Hooks run whether or not a page is found.** A request for a URL that
     [no page handler serves](routing.md#when-nothing-matches) passes through the early hooks before it is
     answered with a `404` or `405`, and through the late hooks afterwards. So a hook that checks
