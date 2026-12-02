@@ -28,6 +28,18 @@ upgrade.
     directory changes. **If a deployment tool puts the modification times of directories back after
     changing what is in them, restart the app after deploying.** See
     [Reloading and restarts](operations.md#reloading-and-restarts).
+-   **The exception classes for redirects have no names of their own.** `cylinder.RedirectFound` and the
+    four classes like it are gone. `cylinder.HTTPRedirect`, which every redirect is an instance of, is
+    unchanged, and `e.code` says which redirect it is. Nothing in the documentation used the names, so this
+    matters only to code that caught one of them.
+
+### Fixed since 0.4.1
+
+-   **What a `500` handler aborts with is final, whatever it is answering for.** When an error handler
+    raised an exception and the `500` handler then redirected or aborted with another status, the client
+    got a plain `500`. It now gets what the `500` handler chose, as it already did when the exception came
+    from a page handler. See
+    [Aborting from an error handler](errors.md#aborting-from-an-error-handler-or-from-app_map).
 
 ### Added since 0.4.1
 

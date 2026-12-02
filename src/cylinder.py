@@ -79,13 +79,7 @@ def get_app(
     if not callable(app_map):
         raise ValueError("app_map must be a function")
 
-    if not log_handler:
-        log_handler = logging.StreamHandler(sys.stderr)
-
-    logger, log_queue, log_listener = configure_logging(
-        log_level=log_level,
-        log_handler=log_handler,
-    )
+    logger, log_queue = configure_logging(log_level, log_handler or logging.StreamHandler(sys.stderr))
 
     def app(environ, start_response):
         request = werkzeug.wrappers.Request(environ, shallow=True)
@@ -99,14 +93,13 @@ def get_app(
         # no handler file can be found until app_map() has chosen a site
         global_proxy.search_paths = deque()
         params = global_proxy.param_dict = {"request": request, "abort": app.abort, "logger": logger}
-
-        logger.debug(
-            "INCOMING_REQUEST: %s %s %s %s",
+        request_line = (
             request.remote_addr,
             request.method,
             request.url,
-            request.environ.get("SERVER_PROTOCOL", ""),
+            environ.get("SERVER_PROTOCOL", ""),
         )
+        logger.debug("INCOMING_REQUEST: %s %s %s %s", *request_line)
 
         response = params["response"] = werkzeug.wrappers.Response()
         late_hooks = []
@@ -152,14 +145,9 @@ def get_app(
             response = werkzeug.exceptions.InternalServerError().get_response()
 
         finally:
+            ms = round((time.time() - global_proxy.start_time) * 1000)
             logger.info(
-                "%s %s %s %s | %s | request completed in %s ms",
-                request.remote_addr,
-                request.method,
-                request.url,
-                request.environ.get("SERVER_PROTOCOL", ""),
-                response.status,
-                round((time.time() - global_proxy.start_time) * 1000),
+                "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
 
             if app.wait_for_logs:
@@ -167,23 +155,11 @@ def get_app(
 
         return response(environ, start_response)
 
-    def test_client():
-        return werkzeug.test.Client(app)
-
-    app.abort = werkzeug.exceptions.Aborter(
-        extra={
-            301: RedirectMovedPermanently,
-            302: RedirectFound,
-            303: RedirectSeeOther,
-            307: RedirectTemporaryRedirect,
-            308: RedirectPermanentRedirect,
-        }
-        | (abort_extra or {})
-    )
+    app.abort = werkzeug.exceptions.Aborter(extra=redirects | (abort_extra or {}))
     app.logger = logger
     app.log_queue = log_queue
     app.wait_for_logs = False
-    app.test_client = test_client
+    app.test_client = lambda: werkzeug.test.Client(app)
     app.global_proxy = global_proxy
 
     logger.debug("Plasma cylinder energized. Awaiting requests.")
@@ -192,17 +168,14 @@ def get_app(
 
 
 def configure_logging(log_level, log_handler):
-    log_queue = getattr(configure_logging, "log_queue", None)
-    log_listener = getattr(configure_logging, "log_listener", None)
-
-    if log_listener:
-        log_listener.stop()
+    # every app logs through the one "cylinder" logger, so the listener of the app before this one stops
+    if getattr(configure_logging, "log_listener", None):
+        configure_logging.log_listener.stop()
 
     log_queue = EvictQueue(log_queue_length)
     log_handler.setFormatter(log_formatter)
-
-    log_listener = logging.handlers.QueueListener(log_queue, log_handler)
-    log_listener.start()
+    configure_logging.log_listener = logging.handlers.QueueListener(log_queue, log_handler)
+    configure_logging.log_listener.start()
 
     logger = logging.getLogger("cylinder")
     logger.propagate = False
@@ -210,10 +183,7 @@ def configure_logging(log_level, log_handler):
     logger.handlers.clear()
     logger.addHandler(CustomQueueHandler(log_queue))
 
-    setattr(configure_logging, "log_queue", log_queue)
-    setattr(configure_logging, "log_listener", log_listener)
-
-    return logger, log_queue, log_listener
+    return logger, log_queue
 
 
 def handle_error(error, response, params, logger):
@@ -227,7 +197,7 @@ def handle_error(error, response, params, logger):
 
     is_redirect = isinstance(error, HTTPRedirect)
     is_server_error = response.status_code == 500  # noqa: PLR2004
-    handler = None if is_redirect else get_http_error_handler(response.status_code)
+    handler = None if is_redirect else get_module(find_processor([response.status_code])[0])
     if not handler and is_server_error:
         logger.error("".join(traceback.format_exception(error)))
     try:
@@ -237,12 +207,8 @@ def handle_error(error, response, params, logger):
             # The handler that failed is the 500 handler. It is not asked to answer for its own failure,
             # so that whatever it does, such as raising an alert, happens once. app() sends a plain 500.
             raise
-        # an exception in any other error handler becomes a 500 error
-        params["e"] = handler_error
-        handler = get_http_error_handler(500)
-        if not handler:
-            logger.error("".join(traceback.format_exception(handler_error)))
-        return process_module(handler, exception_response(handler_error, response), params, logger)
+        # an exception in any other error handler is a 500 error, and is handled like any other one
+        return handle_error(handler_error, response, params, logger)
     except werkzeug.exceptions.HTTPException as handler_error:
         # An error handler that aborts or redirects has the last word. No other error handler runs for
         # it, so that two handlers can never send a request back and forth.
@@ -260,22 +226,19 @@ def exception_response(error, response):
 
 
 def process_module(module, response, params, logger, shallow_request=False):
-    params.update({"response": response})
+    params["response"] = response
     if not module:
         return response
-    request = params["request"]
-    request.shallow = shallow_request
+    params["request"].shallow = shallow_request
     logger.debug("passing request to %s", module.__name__)
     start_time = time.time()
     try:
         response = validate_response(response, run_func_with_dict(params, module.main))
+    except werkzeug.exceptions.HTTPException:
+        raise
     except Exception as e:
-        if isinstance(e, werkzeug.exceptions.HTTPException):
-            raise e
-        else:
-            raise werkzeug.exceptions.InternalServerError(original_exception=e)
-    ms = round((time.time() - start_time) * 1000)
-    logger.debug("%s completed in %s ms", module.__name__, ms)
+        raise werkzeug.exceptions.InternalServerError(original_exception=e)
+    logger.debug("%s completed in %s ms", module.__name__, round((time.time() - start_time) * 1000))
     return response
 
 
@@ -347,45 +310,36 @@ def get_code(loader, path):
     return cached[1]
 
 
-def get_http_error_handler(error_code):
-    file_path, _ = find_processor([error_code])
-    return get_module(file_path)
-
-
 def get_processors(http_method):
-    try:
-        # HEAD is answered by the GET files unless a head-specific file exists at the same path.
-        # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
-        methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
-        # A method is put into filenames, so it has to be letters only, and "default" already names the
-        # files for every other method. No file can be written for a method that is neither: only the
-        # default hooks run for it, and with no page to answer it, app() says it is not implemented.
-        if http_method == "DEFAULT" or not http_method.isalpha():
-            methods = []
+    # HEAD is answered by the GET files unless a head-specific file exists at the same path.
+    # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
+    methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
+    # A method is put into filenames, so it has to be letters only, and "default" already names the
+    # files for every other method. No file can be written for a method that is neither: only the
+    # default hooks run for it, and with no page to answer it, app() says it is not implemented.
+    if http_method == "DEFAULT" or not http_method.isalpha():
+        methods = []
 
-        # early hooks run from the site root down to the URL, and late hooks from the URL back up
-        early_hooks = find_hooks([*(f"eh.{method}" for method in methods), "eh.default"])[::-1]
+    # early hooks run from the site root down to the URL, and late hooks from the URL back up
+    early_hooks = find_hooks([*(f"eh.{method}" for method in methods), "eh.default"])[::-1]
 
-        # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
-        # above a URL that goes below something that is not a directory, and no file is at such a URL.
-        url_file = None if get_remainder(0) else global_proxy.search_paths[0]
+    # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
+    # above a URL that goes below something that is not a directory, and no file is at such a URL.
+    url_file = None if get_remainder(0) else global_proxy.search_paths[0]
 
-        if http_method in ("GET", "HEAD") and url_file and is_static_file(url_file):
-            processor = DirectFileServe
-            page_depth = 0
-        else:
-            # a method that no file can be named for is served by no page, not even by a "default" one
-            processor, page_depth = find_page([*methods, "default"] if methods else [])
+    if http_method in ("GET", "HEAD") and url_file and is_static_file(url_file):
+        processor = DirectFileServe
+        page_depth = 0
+    else:
+        # a method that no file can be named for is served by no page, not even by a "default" one
+        processor, page_depth = find_page([*methods, "default"] if methods else [])
 
-        if processor:
-            global_proxy.param_dict["remainder"] = get_remainder(page_depth)
+    if processor:
+        global_proxy.param_dict["remainder"] = get_remainder(page_depth)
 
-        late_hooks = find_hooks([*(f"lh.{method}" for method in methods), "lh.default"])
+    late_hooks = find_hooks([*(f"lh.{method}" for method in methods), "lh.default"])
 
-        return (early_hooks, processor, late_hooks)
-
-    except Exception as e:
-        raise werkzeug.exceptions.InternalServerError(original_exception=e)
+    return (early_hooks, processor, late_hooks)
 
 
 def is_static_file(path):
@@ -634,21 +588,7 @@ class HTTPRedirect(werkzeug.exceptions.HTTPException):
     name = "HTTPRedirect"
 
 
-class RedirectMovedPermanently(HTTPRedirect):
-    code = 301
-
-
-class RedirectFound(HTTPRedirect):
-    code = 302
-
-
-class RedirectSeeOther(HTTPRedirect):
-    code = 303
-
-
-class RedirectTemporaryRedirect(HTTPRedirect):
-    code = 307
-
-
-class RedirectPermanentRedirect(HTTPRedirect):
-    code = 308
+# abort() raises the class it finds for a status, so each status that redirects has a class of its own
+redirects = {
+    code: type(f"Redirect{code}", (HTTPRedirect,), {"code": code}) for code in (301, 302, 303, 307, 308)
+}

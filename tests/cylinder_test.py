@@ -1459,7 +1459,22 @@ def test_name_is_found_where_its_other_spelling_exists_too(tmp_path, caplog, mon
     assert client.get("/aB.txt").status_code == 200
 
 
-SHOW_USER ='def main(user_id):\n    return "user " + user_id\n'
+@pytest.mark.parametrize(("handler_for_500", "status"), [
+    ('def main(abort):\n    abort(302, "/sorry")\n', 302),
+    ("def main(abort):\n    abort(503)\n", 503),
+    ('def main():\n    return "sorry"\n', 500),
+    ("def main():\n    1 / 0\n", 500),
+])
+def test_500_handler_has_the_last_word_when_it_answers_for_a_failing_error_handler(
+    tmp_path, caplog, handler_for_500, status
+):
+    # the 404 handler raises, which is a 500 error, and what the 500 handler aborts with is final
+    files = {"site.404.py": "def main():\n    1 / 0\n", "site.500.py": handler_for_500}
+
+    assert _site_of(tmp_path, caplog, files).get("/missing").status_code == status
+
+
+SHOW_USER = 'def main(user_id):\n    return "user " + user_id\n'
 
 
 def test_placeholder_stands_for_one_segment_and_passes_it_by_name(tmp_path, caplog):
