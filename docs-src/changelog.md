@@ -3,9 +3,9 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
-## Unreleased
+## 0.7.0
 
-### Changed since 0.6.0
+### Changed in 0.7.0
 
 -   **A hook is named `.hook.early` or `.hook.late`, and no longer for a method.** A hook was named for a
     method, as a page handler is: `admin.early.get.py` ran for `GET`, and `admin.early.default.py` for
@@ -47,7 +47,7 @@ upgrade.
     `__name__` as its path, use `__file__` there.** See
     [What belongs at the top of a handler file](handlers.md#what-belongs-at-the-top-of-a-handler-file).
 
-### Fixed since 0.6.0
+### Fixed in 0.7.0
 
 -   **A dataclass in a handler file can have annotations that are strings.** A handler file that defined a
     `@dataclass` under `from __future__ import annotations`, or with any annotation written as a string,
@@ -60,7 +60,7 @@ upgrade.
     that nothing is kept from one request to the next. Code in `main()` that looks up the module of a
     class, as `pickle` does, therefore still fails: define such a class in a module that the file imports.
 
-### Improved since 0.6.0
+### Improved in 0.7.0
 
 -   **Requests are faster.** Three things that Cylinder did for every request took longer than they had to.
     It resolved the directory that holds the webapps through `pathlib`, which takes half as long again as
