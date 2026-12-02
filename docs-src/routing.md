@@ -22,11 +22,13 @@ Every handler file is named in three parts:
 | Part   | Example | Meaning                                                           |
 | ------ | ------- | ----------------------------------------------------------------- |
 | name   | `bar`   | The last segment of the URL path this file handles                |
-| kind   | `.page` | A page handler. `.early` and `.late` are [hooks](hooks.md)        |
+| kind   | `.page` | A page handler. `.hook` is a [hook](hooks.md)                     |
 | method | `.get`  | The HTTP method, in lowercase, or `.default` for any other method |
 
 A page handler can also be of the kind `.tree`, which serves the [paths beneath it](#dynamic-paths) as
-well, and a name can be a [placeholder](#placeholders) such as `{user_id}`, which stands for any value.
+well, and a name can be a [placeholder](#placeholders) such as `{user_id}`, which stands for any value. A
+hook has `.early` or `.late` where a page handler has its method, as in `admin.hook.early.py`: it is not
+named for a method, and runs for every one.
 
 The file that handles `/foo/bar` is named `bar` and lives in the `foo` directory. The file that handles the
 root of the site is named after the webapp and lives beside the webapp's directory.
@@ -83,9 +85,9 @@ The method is part of the filename, so one URL can have a separate file for each
 ### HEAD requests
 
 You do not need to write anything to support `HEAD`. A `HEAD` request is answered by the same files as a
-`GET` to that URL: the `.get` page handler, along with the `.get` hooks. Werkzeug then sends the status and
-headers and drops the body, so the response carries the same `Content-Length` and other headers the `GET`
-would have.
+`GET` to that URL: the `.get` page handler, between the hooks that run for every method. Werkzeug then
+sends the status and headers and drops the body, so the response carries the same `Content-Length` and
+other headers the `GET` would have.
 
 If you want `HEAD` to behave differently, for example to skip expensive work that only matters for the
 body, add a `.head` file. `bar.page.head.py` takes over `HEAD /foo/bar` from `bar.page.get.py`.
@@ -157,7 +159,7 @@ where a URL has only a `.post` file, it gets a `405`.
 
 A method that no file can be named for gets `501 Not Implemented` at every URL. That is a method that is
 not alphabetic, such as `M-SEARCH`, or the reserved `DEFAULT`. No page handler serves it, not even a
-`.default` one. The `.default` hooks run for it as they do for any request.
+`.default` one. The hooks run for it as they do for any request.
 
 A site therefore needs no code to turn down a URL that nobody wrote a page for, or a method that a URL has
 no file for. The response is built like any other error: the [early hooks](hooks.md) run first, then the
@@ -232,7 +234,7 @@ The value is a string, as the client sent it. Cylinder does not convert or check
 `123`, `abc`, or a thousand characters long. The handler decides what is valid.
 
 Everything else about a file works as it does under an ordinary name. `{user_id}.page.put.py` handles
-another method, `{user_id}.404.py` is an error handler, and `{user_id}.early.default.py` is a hook for
+another method, `{user_id}.404.py` is an error handler, and `{user_id}.hook.early.py` is a hook for
 `/API/v1/users/123` and everything beneath it. Hooks, error handlers, and the handlers beneath a
 placeholder can all ask for its value.
 

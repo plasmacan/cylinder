@@ -245,15 +245,16 @@ my_webapps
     |-- webapp1.400.py
     |-- webapp1.page.get.py
     |-- /webapp1
-        |-- foo.early.get.py
-        |-- foo.late.get.py
+        |-- foo.hook.early.py
+        |-- foo.hook.late.py
         |-- /foo
             |-- bar.400.py
             |-- bar.page.get.py
 ```
 
-a `GET /foo/bar` whose handler calls `abort(400)` runs `foo.early.get.py`, then `bar.page.get.py`, then
-`bar.400.py`, then `foo.late.get.py`. Without `bar.400.py`, the error would be handled by `webapp1.400.py`.
+a `GET /foo/bar` whose handler calls `abort(400)` runs `foo.hook.early.py`, then `bar.page.get.py`, then
+`bar.400.py`, then `foo.hook.late.py`. Without `bar.400.py`, the error would be handled by
+`webapp1.400.py`.
 
 Anything registered with [`response.call_on_close()`](composition.md#cleaning-up-after-a-request) runs
 however the request ends, including after an error or a redirect.

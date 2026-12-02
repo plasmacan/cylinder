@@ -62,20 +62,20 @@ my_project
         |-- store.404.py
         |-- store.500.py
         |-- store.page.get.py
-        |-- store.late.default.py         headers for the whole site
+        |-- store.hook.late.py         headers for the whole site
         |-- /store
-            |-- account.early.default.py  everything under /account requires a login
+            |-- account.hook.early.py  everything under /account requires a login
             |-- /account
                 |-- orders.page.get.py
                 |-- /orders
                     |-- {order_id}.page.get.py
                 |-- settings.page.get.py
                 |-- settings.page.post.py
-            |-- admin.early.default.py
+            |-- admin.hook.early.py
             |-- /admin
                 |-- ...
             |-- API.404.py
-            |-- API.late.default.py
+            |-- API.hook.late.py
             |-- /API
                 |-- ...
 ```
@@ -118,7 +118,7 @@ def require_login(request, abort, g):
 ```
 
 ```python
-# store/account.early.default.py
+# store/account.hook.early.py
 from shop import checks
 
 def main(request, response, abort, g):
@@ -156,9 +156,9 @@ A few habits make a big tree easy to move around in.
     `store/account/orders/1234.page.get.py`. Nobody names a file for one order, so look in that directory
     for the name in braces instead: `{order_id}.page.get.py`. If neither is there, the nearest `.tree.`
     file up the tree answers, and if there is none the URL is a `404`.
--   **To see what else runs for a URL, list the directories above it.** Files with `.early.` and `.late.`
-    in their names are hooks, and files named for a status code are error handlers. Every hook applies, and
-    the closest error handler.
+-   **To see what else runs for a URL, list the directories above it.** Files with `.hook.` in their names
+    are hooks, and files named for a status code are error handlers. Every hook applies, and the closest
+    error handler.
 -   **To see what a handler depends on, read its signature.**
 -   **To find every page that uses something, search for the parameter name.** Handlers ask for
     dependencies by name, so `db` or `render_template` is a reliable search term.

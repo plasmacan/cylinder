@@ -41,17 +41,21 @@ __author__ = "Chris Wheeler, Nick Gray"
 __copyright__ = "Copyright 2026, The Plasma Foundation Inc."
 __credits__ = ["Chris Wheeler", "Nick Gray"]
 __license__ = "Apache-2.0"
-__version__ = "v0.6.0"
+__version__ = "v0.7.0"
 __email__ = "Chris Wheeler <grintor@gmail.com>"
 __status__ = "Production"
 
 
 werkzeug_local = werkzeug.local.Local()
 global_proxy = werkzeug_local("global_proxy")
-# the compiled code of every handler file used so far, as {path: (version, code)}; see get_code()
+# what the modules of each handler file used so far are made from, as {path: (version, spec, code)}; see
+# get_code()
 handler_code = {}
 # what follows the name in the filename of a page handler, a hook or an error handler
-handler_suffix = re.compile(r"\.(?:(?:page|tree|early|late)\.[^.]+|\d+)\.py$")
+handler_suffix = re.compile(r"\.(?:(?:page|tree)\.[^.]+|hook\.(?:early|late)|\d+)\.py$")
+# the filename of a hook as one was named when hooks were named for a method, as (name, early or late);
+# see list_directory()
+old_hook_file = re.compile(r"(.+)\.(early|late)\.[a-z]+\.py")
 # the filename of a page handler, as (name, kind, method): a method is put into it in lowercase letters
 page_file = re.compile(r"(.+)\.(page|tree)\.([a-z]+)\.py")
 # every directory read so far, as {directory: (version, kinds, names, placeholders, pages)}; see
@@ -207,7 +211,7 @@ def handle_error(error, response, params, logger):
 
     is_redirect = isinstance(error, HTTPRedirect)
     is_server_error = response.status_code == 500  # noqa: PLR2004
-    handler = None if is_redirect else get_module(find_processor([response.status_code])[0])
+    handler = None if is_redirect else get_module(next(find_files(response.status_code), None))
     if not handler and is_server_error:
         logger.error("".join(traceback.format_exception(error)))
     try:
@@ -296,17 +300,39 @@ def validate_response(response_in, response_out):
 
 
 def get_module(path):
+    """Return a new module made by running the code of a handler file, or None where there is no file.
+
+    While its code runs, the module is in sys.modules under its __name__. Code that makes a class often
+    looks there for the module of the class: dataclasses does, to read an annotation that is a string.
+    The name is taken out again when the code has run, which leaves nothing of a request behind.
+
+    The name is the path of the file. Each request makes a module of its own from a file, so while
+    another request is running the same file, the name is the path with a number after it. No request
+    waits for a name: a file that is slow to run would hold up the others. And a name is not made new
+    for each request, because some things are kept under the name of a module for as long as the
+    process runs, as the logger that logging.getLogger(__name__) makes is.
+    """
     if not path:
         return None
-    spec = importlib.util.spec_from_file_location(path, path)
+    spec, code = get_code(path)
     dynamic_module = importlib.util.module_from_spec(spec)
-    exec(get_code(spec.loader, path), dynamic_module.__dict__)
+    name, number = path, 1
+    # setdefault() puts the module under the name only if nothing has it, and does both in one step
+    while sys.modules.setdefault(name, dynamic_module) is not dynamic_module:
+        number += 1
+        name = f"{path}#{number}"
+    dynamic_module.__name__ = name
+    try:
+        exec(code, dynamic_module.__dict__)
+    finally:
+        sys.modules.pop(name, None)
     return dynamic_module
 
 
-def get_code(loader, path):
-    """Return the compiled code of a handler file, compiling it only when the file has changed.
+def get_code(path):
+    """Return (spec, code) for a handler file: what a module of it is made from, and its compiled code.
 
+    Both are made only when the file has changed, and every request for the file uses the same two.
     Compiling is most of the cost of loading a file, and the code is still run for every request, so a
     handler file keeps no state between requests. The code is compiled from the source and not taken
     from python's bytecode cache: that cache compares modification times in whole seconds, so it misses
@@ -317,10 +343,11 @@ def get_code(loader, path):
     version = (stat.st_mtime_ns, stat.st_size)
     cached = handler_code.get(path)
     if not cached or cached[0] != version:
-        cached = (version, loader.source_to_code(loader.get_data(path), path))
+        spec = importlib.util.spec_from_file_location(path, path)
+        cached = (version, spec, spec.loader.source_to_code(spec.loader.get_data(path), path))
         if is_settled(stat.st_mtime_ns):
             handler_code[path] = cached
-    return cached[1]
+    return cached[1:]
 
 
 def is_settled(mtime_ns):
@@ -337,14 +364,14 @@ def get_processors(http_method, is_canonical):
     # HEAD is answered by the GET files unless a head-specific file exists at the same path.
     # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
     methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
-    # A method is put into filenames, so it has to be letters only, and "default" already names the
-    # files for every other method. No file can be written for a method that is neither: only the
-    # default hooks run for it, and with no page to answer it, turn_down() says it is not implemented.
+    # A method is put into the filename of a page, so it has to be letters only, and "default" already
+    # names the page for every other method. No page can be written for a method that is neither. The
+    # hooks run for it as they do for any request, and turn_down() then says it is not implemented.
     if http_method == "DEFAULT" or not http_method.isalpha():
         methods = []
 
     # early hooks run from the site root down to the URL, and late hooks from the URL back up
-    early_hooks = find_hooks([*(f"early.{method}" for method in methods), "early.default"])[::-1]
+    early_hooks = find_hooks("early")[::-1]
 
     # No page serves a URL in another spelling than its own. The hooks still run for it, so that one that
     # turns a visitor away answers before the URL is said not to exist. A method that no file can be
@@ -354,7 +381,7 @@ def get_processors(http_method, is_canonical):
     if processor:
         global_proxy.param_dict["remainder"] = get_remainder(page_depth)
 
-    late_hooks = find_hooks([*(f"late.{method}" for method in methods), "late.default"])
+    late_hooks = find_hooks("late")
 
     return (early_hooks, processor, late_hooks, methods)
 
@@ -405,30 +432,24 @@ def find_page(methods):
     return None, None
 
 
-def find_hooks(suffix_list):
-    """Return the hook of every path that has one, the most specific path first.
+def find_hooks(when):
+    """Return the early or the late hook of every path that has one, the most specific path first.
 
     Every hook between the site root and the URL runs, so that a hook added for one section cannot switch
-    off a check made by a hook above it. At a single path only the first match in suffix_list runs.
+    off a check made by a hook above it. A hook is not named for a method, so it runs whatever the method
+    of the request is, and nothing beside it can take its place for one.
     """
-    hook_files = {}
-    for path, depth in find_processors(suffix_list):
-        hook_files.setdefault(depth, path)
-    return [get_module(path) for path in hook_files.values()]
+    return [get_module(path) for path in find_files(f"hook.{when}")]
 
 
-def find_processor(suffix_list):
-    """Return (file, depth) for the most specific match, where depth is its index in search_paths."""
-    return next(find_processors(suffix_list), (None, None))
+def find_files(suffix):
+    """Yield the file with a suffix after its name, for every path that has one, the most specific first.
 
-
-def find_processors(suffix_list):
-    """Yield (file, depth) for every match, the most specific first: by path, then by suffix_list order."""
-    for depth, path in enumerate(global_proxy.search_paths):
-        for suffix in suffix_list:
-            potential_file = f"{path}.{suffix}.py"
-            if is_exact_file(potential_file):
-                yield potential_file, depth
+    The suffix is "hook.early" or "hook.late" for a hook, and a status for an error handler.
+    """
+    for path in global_proxy.search_paths:
+        if is_exact_file(f"{path}.{suffix}.py"):
+            yield f"{path}.{suffix}.py"
 
 
 def is_exact_file(path):
@@ -479,7 +500,9 @@ def get_site_root(site_dir, site_name):
     directories of its own has to spell them exactly. Where it does not, the request is shown an empty
     directory in place of the one that holds the site, and so finds nothing.
     """
-    site_dir = (pathlib.Path.cwd() / site_dir).resolve()
+    # realpath() starts a path that is not absolute at the working directory. It is asked directly: a
+    # pathlib.Path that resolves itself calls it too, and takes half as long again to do so.
+    site_dir = pathlib.Path(os.path.realpath(site_dir))
     site_root = site_dir / site_name
     holder = os.path.dirname(site_root)
     if holder != str(site_dir) and os.path.realpath(holder) != holder:
@@ -566,10 +589,21 @@ def list_directory(directory):
     users.404.py and the directory users are all named for "users". placeholders is the names among them
     that are placeholders. pages is {name: {(kind, method)}} for the page handlers among the files, where
     users.page.get.py is ("page", "get") for "users".
+
+    A hook was named for a method once, as admin.early.default.py. A file that still has such a name is
+    an error, and not a file that is passed over: a hook that was not renamed would no longer run, and
+    what it checks would go unchecked with nothing to show for it.
     """
     kinds, names, pages = {}, set(), {}
     with os.scandir(directory) as entries:
         for entry in entries:
+            old_hook = old_hook_file.fullmatch(entry.name)
+            if old_hook:
+                raise ValueError(
+                    f"{entry.name} in {directory} is named for a method, and a hook no longer is. "
+                    f"Name it {old_hook[1]}.hook.{old_hook[2]}.py, and have it check request.method if "
+                    f"it is not for every method."
+                )
             names.add(handler_suffix.sub("", entry.name))
             # a symbolic link that is not followed is neither a file nor a directory
             is_file, is_dir = entry.is_file(follow_symlinks=False), entry.is_dir(follow_symlinks=False)
@@ -592,24 +626,37 @@ def is_windows_link(entry):
 
 
 def injected_parameters(func):
-    """Return the parameters of func that are passed in by name, which are its positional ones."""
+    """Return (name, default) for each parameter of func that is passed in by name: its positional ones.
+
+    The default is inspect.Parameter.empty where there is none. A plain function is asked itself, where
+    inspect.signature() reads the same from, in a tenth of the time. Anything else is left to
+    inspect.signature(): it sees through decorators that use functools.wraps, and it knows a method, a
+    partial and an object that can be called.
+    """
+    if (
+        inspect.isfunction(func)
+        and not hasattr(func, "__wrapped__")
+        and not hasattr(func, "__signature__")
+    ):
+        names = func.__code__.co_varnames[: func.__code__.co_argcount]
+        defaults = func.__defaults__ or ()
+        return zip(names, (inspect.Parameter.empty,) * (len(names) - len(defaults)) + defaults)
     positional_kinds = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    # inspect.signature() sees through decorators that use functools.wraps
     parameters = inspect.signature(func).parameters.values()
-    return [param for param in parameters if param.kind in positional_kinds]
+    return [(param.name, param.default) for param in parameters if param.kind in positional_kinds]
 
 
 def run_func_with_dict(input_dict, func):
     """Call func, passing each of its positional parameters the value of the same name in input_dict."""
     values = []
-    for param in injected_parameters(func):
-        if param.name in input_dict:
-            values.append(input_dict[param.name])
-        elif param.default is not param.empty:
-            values.append(param.default)
+    for name, default in injected_parameters(func):
+        if name in input_dict:
+            values.append(input_dict[name])
+        elif default is not inspect.Parameter.empty:
+            values.append(default)
         else:
             raise TypeError(
-                f"{func.__name__}() in {func.__module__} asks for the parameter {param.name!r}, "
+                f"{func.__name__}() in {func.__module__} asks for the parameter {name!r}, "
                 f"which is not available. Available parameters: {', '.join(sorted(input_dict))}"
             )
     return func(*values)

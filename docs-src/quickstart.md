@@ -130,10 +130,10 @@ root of the site:
 ```text
     |-- /my_webapps
         |-- webapp1.page.get.py
-        |-- webapp1.late.default.py
+        |-- webapp1.hook.late.py
 ```
 
-`webapp1.late.default.py`:
+`webapp1.hook.late.py`:
 
 ```python
 def main(response):
@@ -141,8 +141,8 @@ def main(response):
     return response
 ```
 
-`.late` marks a late hook, and `.default` means it runs for every HTTP method. Every response from the site
-now carries that header, including the pages you wrote before the hook existed.
+`.hook.late` marks a late hook. A hook is not named for an HTTP method, and runs for every one. Every
+response from the site now carries that header, including the pages you wrote before the hook existed.
 
 ## Step 5: a custom 404 page
 
@@ -158,7 +158,7 @@ To use your own `404` page, add an error handler file named after the status cod
     |-- /my_webapps
         |-- webapp1.404.py
         |-- webapp1.page.get.py
-        |-- webapp1.late.default.py
+        |-- webapp1.hook.late.py
 ```
 
 `webapp1.404.py`:
@@ -179,7 +179,7 @@ my_project
     |-- /my_webapps
         |-- webapp1.404.py             every 404 on the site
         |-- webapp1.page.get.py        GET /
-        |-- webapp1.late.default.py    runs after every request
+        |-- webapp1.hook.late.py    runs after every request
         |-- /webapp1
             |-- /foo
                 |-- bar.page.get.py    GET /foo/bar

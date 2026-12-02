@@ -11,7 +11,7 @@ my_webapps
     |-- /webapp1
         |-- API.404.py
         |-- API.405.py
-        |-- API.late.default.py
+        |-- API.hook.late.py
         |-- /API
             |-- users.page.get.py
             |-- users.page.post.py
@@ -26,7 +26,7 @@ only deal with users.
 
 A late hook sets the content type for the whole API, so no handler has to:
 
-`API.late.default.py`:
+`API.hook.late.py`:
 
 ```python
 def main(response):
@@ -155,7 +155,7 @@ user at `/API/users/<id>/posts/<id>`:
 
 ```text
             |-- /users
-                |-- {user_id}.early.default.py
+                |-- {user_id}.hook.early.py
                 |-- /{user_id}
                     |-- /posts
                         |-- {post_id}.page.get.py
@@ -176,7 +176,7 @@ def main(user_id, post_id, abort, posts):
 
 `posts` is another extra parameter, passed in beside `users`.
 
-A check that belongs to the parent goes in a hook named for it. `{user_id}.early.default.py` runs for
+A check that belongs to the parent goes in a hook named for it. `{user_id}.hook.early.py` runs for
 `/API/users/<id>` and for every path beneath it, so no handler there has to ask whether the user exists:
 
 ```python
@@ -240,4 +240,4 @@ The fourth request returns a `404` with a JSON body, and the fifth a `405` with 
 -   Adding `/API/orders` means adding `orders.page.get.py`. The content type and error format already apply
     to it.
 -   Protecting the API takes one more file, an
-    [early hook](hooks.md#example-protecting-a-section-of-a-site) named `API.early.default.py`.
+    [early hook](hooks.md#example-protecting-a-section-of-a-site) named `API.hook.early.py`.

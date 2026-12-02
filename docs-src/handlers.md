@@ -155,16 +155,31 @@ There is one thing to know. Cylinder loads handler files at request time, which 
 page and see the change without restarting. It also means each handler file is executed again on every
 request that uses it. Cylinder compiles a file only when it changes, but it runs the file every time. A
 handler file behaves more like a script that runs per request than like a normal imported module, and that
-has two consequences for code outside `main()`:
+has consequences for code outside `main()`:
 
 -   **Module-level state does not persist.** A counter, cache, or connection pool defined at the top of a
     handler file is created again for each request, so it never accumulates anything.
 -   **Code that must only run once will misbehave.** Declaring a SQLAlchemy model in a handler file is a
     common example: the second request raises an error because the table is already defined.
+-   **A class is built again for each request.** A dataclass, or any other class, can be defined in a
+    handler file, and is a new class every time the file runs. Building one takes time: where it was
+    measured, a dataclass with three fields took about 160 microseconds to build, which is longer than a
+    small page took to serve on Linux. An object that outlives its request, in a cache or a session, is not
+    an instance of the class that the next request builds.
+-   **Python can find a handler file by name only while its top-level code runs.** For that long the file
+    is in `sys.modules` under its `__name__`, as a module that is being imported is. That is when
+    `dataclasses` looks there, to read an annotation that is a string. Code in `main()` that looks up the
+    module of a class does not find it: `pickle` cannot store an object of a class from a handler file, and
+    `typing.get_type_hints()` cannot resolve a name that the file defines.
+-   **`__name__` is the path of the file, and can have a number after it.** Each request runs a file as a
+    module of its own, and each module needs a name that no other has. So while another request is running
+    the top-level code of the same file, the name is the path with a number after it, such as
+    `users.page.get.py#2`. Neither request waits for the other. For the path, use `__file__`.
 
 Keep the top of a handler file to imports, constants, and helper functions. Anything that must live longer
 than one request belongs in a normal module that the handler imports, or in an object created in
-`cylinder_main.py` and passed in through [`app_map()`](composition.md#extra-parameters-on-main).
+`cylinder_main.py` and passed in through [`app_map()`](composition.md#extra-parameters-on-main). So does a
+class that is costly to build, or whose objects are stored.
 
 Modules that a handler imports are loaded once and cached by Python in the usual way. Editing
 `users.page.get.py` takes effect on the next request; editing a `models.py` that it imports requires a
