@@ -48,7 +48,8 @@ __status__ = "Production"
 
 werkzeug_local = werkzeug.local.Local()
 global_proxy = werkzeug_local("global_proxy")
-# the compiled code of every handler file used so far, as {path: (version, code)}; see get_code()
+# what the modules of each handler file used so far are made from, as {path: (version, spec, code)}; see
+# get_code()
 handler_code = {}
 # what follows the name in the filename of a page handler, a hook or an error handler
 handler_suffix = re.compile(r"\.(?:(?:page|tree|early|late)\.[^.]+|\d+)\.py$")
@@ -310,9 +311,8 @@ def get_module(path):
     """
     if not path:
         return None
-    spec = importlib.util.spec_from_file_location(path, path)
+    spec, code = get_code(path)
     dynamic_module = importlib.util.module_from_spec(spec)
-    code = get_code(spec.loader, path)
     name, number = path, 1
     # setdefault() puts the module under the name only if nothing has it, and does both in one step
     while sys.modules.setdefault(name, dynamic_module) is not dynamic_module:
@@ -326,9 +326,10 @@ def get_module(path):
     return dynamic_module
 
 
-def get_code(loader, path):
-    """Return the compiled code of a handler file, compiling it only when the file has changed.
+def get_code(path):
+    """Return (spec, code) for a handler file: what a module of it is made from, and its compiled code.
 
+    Both are made only when the file has changed, and every request for the file uses the same two.
     Compiling is most of the cost of loading a file, and the code is still run for every request, so a
     handler file keeps no state between requests. The code is compiled from the source and not taken
     from python's bytecode cache: that cache compares modification times in whole seconds, so it misses
@@ -339,10 +340,11 @@ def get_code(loader, path):
     version = (stat.st_mtime_ns, stat.st_size)
     cached = handler_code.get(path)
     if not cached or cached[0] != version:
-        cached = (version, loader.source_to_code(loader.get_data(path), path))
+        spec = importlib.util.spec_from_file_location(path, path)
+        cached = (version, spec, spec.loader.source_to_code(spec.loader.get_data(path), path))
         if is_settled(stat.st_mtime_ns):
             handler_code[path] = cached
-    return cached[1]
+    return cached[1:]
 
 
 def is_settled(mtime_ns):
@@ -501,7 +503,9 @@ def get_site_root(site_dir, site_name):
     directories of its own has to spell them exactly. Where it does not, the request is shown an empty
     directory in place of the one that holds the site, and so finds nothing.
     """
-    site_dir = (pathlib.Path.cwd() / site_dir).resolve()
+    # realpath() starts a path that is not absolute at the working directory. It is asked directly: a
+    # pathlib.Path that resolves itself calls it too, and takes half as long again to do so.
+    site_dir = pathlib.Path(os.path.realpath(site_dir))
     site_root = site_dir / site_name
     holder = os.path.dirname(site_root)
     if holder != str(site_dir) and os.path.realpath(holder) != holder:
@@ -614,24 +618,37 @@ def is_windows_link(entry):
 
 
 def injected_parameters(func):
-    """Return the parameters of func that are passed in by name, which are its positional ones."""
+    """Return (name, default) for each parameter of func that is passed in by name: its positional ones.
+
+    The default is inspect.Parameter.empty where there is none. A plain function is asked itself, where
+    inspect.signature() reads the same from, in a tenth of the time. Anything else is left to
+    inspect.signature(): it sees through decorators that use functools.wraps, and it knows a method, a
+    partial and an object that can be called.
+    """
+    if (
+        inspect.isfunction(func)
+        and not hasattr(func, "__wrapped__")
+        and not hasattr(func, "__signature__")
+    ):
+        names = func.__code__.co_varnames[: func.__code__.co_argcount]
+        defaults = func.__defaults__ or ()
+        return zip(names, (inspect.Parameter.empty,) * (len(names) - len(defaults)) + defaults)
     positional_kinds = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    # inspect.signature() sees through decorators that use functools.wraps
     parameters = inspect.signature(func).parameters.values()
-    return [param for param in parameters if param.kind in positional_kinds]
+    return [(param.name, param.default) for param in parameters if param.kind in positional_kinds]
 
 
 def run_func_with_dict(input_dict, func):
     """Call func, passing each of its positional parameters the value of the same name in input_dict."""
     values = []
-    for param in injected_parameters(func):
-        if param.name in input_dict:
-            values.append(input_dict[param.name])
-        elif param.default is not param.empty:
-            values.append(param.default)
+    for name, default in injected_parameters(func):
+        if name in input_dict:
+            values.append(input_dict[name])
+        elif default is not inspect.Parameter.empty:
+            values.append(default)
         else:
             raise TypeError(
-                f"{func.__name__}() in {func.__module__} asks for the parameter {param.name!r}, "
+                f"{func.__name__}() in {func.__module__} asks for the parameter {name!r}, "
                 f"which is not available. Available parameters: {', '.join(sorted(input_dict))}"
             )
     return func(*values)

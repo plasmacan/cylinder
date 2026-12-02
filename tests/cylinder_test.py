@@ -1,4 +1,5 @@
 import concurrent.futures
+import functools
 import importlib.machinery
 import logging
 import logging.handlers
@@ -694,6 +695,59 @@ def test_only_positional_parameters_are_injected(inject_site_client):
     response = inject_site_client.get("/variadic")
     assert response.status_code == 200
     assert response.data == b"() keyword-default {}"
+
+
+def test_positional_only_parameter_and_one_that_an_inner_function_uses_are_injected(tmp_path, caplog):
+    (tmp_path / "site.page.get.py").write_text(
+        'def main(request, /, response, greeting="hello"):\n'
+        "    def path():\n"
+        "        return request.path\n"
+        "\n"
+        '    return f"{greeting} {path()} {type(response).__name__}"\n'
+    )
+
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == "hello / Response"
+
+
+def test_decorator_without_functools_wraps_hides_the_parameters(tmp_path, caplog):
+    (tmp_path / "site.page.get.py").write_text(
+        "def plain(func):\n"
+        "    def wrapper(*args, **kwargs):\n"
+        "        return func(*args, **kwargs)\n"
+        "\n"
+        "    return wrapper\n"
+        "\n"
+        "\n"
+        "@plain\n"
+        'def main(response="nothing was passed in"):\n'
+        "    return str(response)\n"
+    )
+
+    # what Cylinder sees is the wrapper, which has no parameter with a name to pass anything in by
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == "nothing was passed in"
+
+
+class _SiteChooser:
+    """Something that chooses the site for a request, to make an app_map of in more than one form."""
+
+    def __init__(self, site_dir):
+        self.site_dir = site_dir
+
+    def __call__(self, request):
+        return self.site_dir, "site", {"asked_for": request.path}
+
+    def choose(self, request, site_name="site"):
+        return self.site_dir, site_name, {"asked_for": request.path}
+
+
+@pytest.mark.parametrize("form", ["object", "method", "partial"])
+def test_app_map_that_is_not_a_plain_function_is_passed_its_parameters(tmp_path, caplog, form):
+    (tmp_path / "site.page.get.py").write_text("def main(asked_for):\n    return asked_for\n")
+    chooser = _SiteChooser(tmp_path)
+    # the partial has its site_name already, and the request is still passed in by its name
+    app_map = {"object": chooser, "method": chooser.choose, "partial": functools.partial(chooser.choose, site_name="site")}[form]
+
+    assert cylinder.get_app(app_map, log_handler=caplog.handler).test_client().get("/").text == "/"
 
 
 def test_returning_str_sets_the_body(return_site_client):

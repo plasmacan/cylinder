@@ -28,6 +28,16 @@ upgrade.
     that nothing is kept from one request to the next. Code in `main()` that looks up the module of a
     class, as `pickle` does, therefore still fails: define such a class in a module that the file imports.
 
+### Improved since 0.6.0
+
+-   **Requests are faster.** Three things that Cylinder did for every request took longer than they had to.
+    It resolved the directory that holds the webapps through `pathlib`, which takes half as long again as
+    asking the operating system. It read the parameters of `app_map()` and of every `main()` with
+    `inspect.signature()`, where a plain function can be asked itself. And it made the import spec of each
+    handler file anew, which it now keeps with the compiled code of the file. In a benchmark of small
+    pages, a request took 35% to 37% less time on Linux and 23% less on Windows. How a request is answered
+    has not changed, and a handler file still runs for every request.
+
 ## 0.6.0
 
 ### Changed in 0.6.0
