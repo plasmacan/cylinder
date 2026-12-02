@@ -57,6 +57,8 @@ upgrade.
     nested URL such as `/users/123/posts/456`, and hooks and error handlers can be named with one. A file
     or directory named for a segment always wins over a placeholder. See
     [Placeholders](routing.md#placeholders).
+-   **Python 3.14 and 3.15 are listed as supported.** The tests now run on Python 3.15, the newest release,
+    as well as on 3.10, the oldest that Cylinder supports.
 
 ### Documentation since 0.4.1
 
