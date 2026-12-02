@@ -33,14 +33,16 @@ jobs:
       # The PAT is used, not GITHUB_TOKEN, because GitHub raises no push event for a merge made by
       # auto-merge that GITHUB_TOKEN enabled. Without that event the testing workflow does not run on
       # main and the site is not published.
+      #
+      # gh is called here, and no action is used, so that the PAT is given to no code from outside
+      # this repository.
       - name: automerge with PAT
         if: >-
           ${{
             contains(fromJSON(env.USER_ALLOWLIST), github.actor) &&
             contains(fromJSON(env.USER_ALLOWLIST), github.event.pull_request.user.login)
           }}
-        uses: peter-evans/enable-pull-request-automerge@684fed02ccc9b5eefcf7d40b65b3cd44255bd5bc # v2.5.0
-        with:
-          token: ${{secrets.PAT}}
-          pull-request-number: ${{github.event.pull_request.number}}
-          merge-method: squash
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          GH_TOKEN: ${{secrets.PAT}}
+          PR_URL: ${{github.event.pull_request.html_url}}
