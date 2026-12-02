@@ -3,9 +3,9 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
-## Unreleased
+## 0.6.0
 
-### Changed since 0.5.0
+### Changed in 0.6.0
 
 -   **The kinds in a filename are words: `page`, `early`, and `late`.** A page handler was named `.ex.`, an
     early hook `.eh.`, and a late hook `.lh.`, and nothing said what the letters stood for. The kind is now
@@ -78,7 +78,7 @@ upgrade.
     restarts. That used to affect placeholders only. Restart the app after deploying with such a tool.**
     See [Reloading and restarts](operations.md#reloading-and-restarts).
 
-### Fixed since 0.5.0
+### Fixed in 0.6.0
 
 -   **A handler file saved twice in one second is no longer served from its first save.** Cylinder keeps
     the compiled code of a handler file until the file's modification time or size changes. Some
@@ -88,7 +88,7 @@ upgrade.
     listing of a directory already followed. See
     [Reloading and restarts](operations.md#reloading-and-restarts).
 
-### Documentation since 0.5.0
+### Documentation in 0.6.0
 
 -   Routing says that [links are passed over](static-files.md#what-is-never-served): nothing is served or
     run through a symbolic link or a Windows junction. That was already so, and nothing said it. Security
