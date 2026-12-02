@@ -39,7 +39,7 @@ jobs:
             contains(fromJSON(env.USER_ALLOWLIST), github.actor) &&
             contains(fromJSON(env.USER_ALLOWLIST), github.event.pull_request.user.login)
           }}
-        uses: peter-evans/enable-pull-request-automerge@v2
+        uses: peter-evans/enable-pull-request-automerge@684fed02ccc9b5eefcf7d40b65b3cd44255bd5bc # v2.5.0
         with:
           token: ${{secrets.PAT}}
           pull-request-number: ${{github.event.pull_request.number}}

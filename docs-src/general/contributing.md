@@ -66,6 +66,25 @@ pip-compile requirements.in --generate-hashes --strip-extras --allow-unsafe
 
 On Windows, run that command inside WSL.
 
+## Actions in the workflows
+
+A workflow names each action it uses by a commit, with the version that the commit is in a comment:
+
+```yaml
+uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+```
+
+A tag such as `v5` can be moved to other code by whoever controls the repository of the action, and two of
+the workflows hand an action a personal access token. A commit cannot be changed. The image that
+`autoupdate.yaml` runs is named by its digest for the same reason.
+
+To move to a newer release of an action, look up the commit of its tag, and change the commit and the
+comment together:
+
+```bash
+gh api repos/actions/checkout/commits/v5.1.0 --jq .sha
+```
+
 ## Working on the documentation
 
 The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and publishes it to GitHub Pages.
