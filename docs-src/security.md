@@ -131,6 +131,14 @@ proxies do not set lets a client forge its address.
 
 Terminate HTTPS at the proxy or the WSGI server. Cylinder does not handle TLS.
 
+A rule in the proxy that names a path, such as one that keeps `/admin` to an office network, holds only if
+the proxy and the app agree on what the path is. Cylinder serves a URL in
+[one spelling only](routing.md#one-spelling-for-each-url), so `//admin`, `/admin/`, and `/./admin` are not
+other ways to reach `/admin`. One thing is settled before Cylinder sees a request: the WSGI server decodes
+a percent-encoded slash, `%2F`, so Cylinder cannot tell it from a plain one. Check that the proxy treats it
+as a slash too, or put the check in a [hook](hooks.md#example-protecting-a-section-of-a-site), which is
+matched the same way as the page it protects.
+
 ## Request size
 
 Cylinder does not limit the size of a request body. Set a limit in your proxy or WSGI server.

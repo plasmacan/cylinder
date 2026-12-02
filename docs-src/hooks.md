@@ -207,6 +207,27 @@ def main(response):
 Because the hook is at the root, it runs for every request to the site, whatever other hooks a section
 adds.
 
+## Example: redirecting a stray slash
+
+Cylinder serves a page at [one URL only](routing.md#one-spelling-for-each-url), so `/about/` is a `404`
+when the page is `/about`. A site that would sooner send that visitor on to the page can do it in an early
+hook at the root, because hooks run before a request is turned down:
+
+`webapp1.eh.default.py`:
+
+```python
+def main(request, response, abort):
+    tidy = "/" + "/".join(part for part in request.path.split("/") if part)
+    if request.path != tidy:
+        query = request.query_string.decode()
+        abort(308, f"{tidy}?{query}" if query else tidy)
+    return response
+```
+
+The hook takes out a slash at the end and a slash too many, and keeps the query string. A `308` redirect
+keeps the method and the body of the request as well. A URL that the hook leaves as it is, such as one with
+a `..` in it, is still a `404`.
+
 ## What hooks can and cannot do
 
 -   **Early hooks cannot read the request body** unless they opt in. See

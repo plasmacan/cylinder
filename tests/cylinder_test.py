@@ -146,12 +146,12 @@ def test_txt(foo_site_client):
 
 
 def test_path_traversal(foo_site_client):
+    # ".." is not followed, and a URL that has one is not served either, though static.txt is in the site
     response = foo_site_client.get("/../../static.txt")
     assert response.headers["Early_hook"] == "good"
     assert response.headers["Late_hook"] == "good"
-    assert response.headers["Content-Type"] == "text/plain; charset=utf-8"
-    assert b"static txt" in response.data
-    assert response.status_code == 200
+    assert b"static txt" not in response.data
+    assert response.status_code == 404
 
 
 def test_txt_gz(foo_site_client):
@@ -509,8 +509,10 @@ def test_remainder_is_relative_to_the_handler_not_the_url_depth(remainder_site_c
 
 
 def test_remainder_ignores_empty_and_parent_segments(remainder_site_client):
+    # no page serves a URL spelled like this, and the error handler sees it without what names nothing
     response = remainder_site_client.get("/users//123/../")
-    assert response.get_json(force=True) == ["123"]
+    assert response.status_code == 404
+    assert response.get_json(force=True) == {"error_handler_saw": ["users", "123"]}
 
 
 def test_remainder_in_hooks_matches_the_page_handler(remainder_site_client):
@@ -1389,7 +1391,7 @@ def test_url_below_a_missing_directory_costs_no_more_for_being_longer(tmp_path, 
     probes.clear()
 
     # every segment is still in remainder, but no file is looked for below a directory that is not there
-    assert client.get("/missing/" + "a/" * 2000).text == "2001"
+    assert client.get("/missing" + "/a" * 2000).text == "2001"
     assert len(probes) == probes_for_a_short_url
 
 
@@ -1457,6 +1459,102 @@ def test_name_is_found_where_its_other_spelling_exists_too(tmp_path, caplog, mon
     (tmp_path / "site" / "Ab.txt").write_text("second")
 
     assert client.get("/aB.txt").status_code == 200
+
+
+SITE_WITH_ONE_SPELLING_PER_URL = {
+    "site.ex.get.py": HOME_PAGE,
+    "site/users.ex.get.py": 'def main():\n    return "users"\n',
+    "site/users/{user_id}.ex.get.py": 'def main(user_id):\n    return "user " + user_id\n',
+    "site/a/b.ex.get.py": 'def main():\n    return "b"\n',
+    "site/logo.txt": "logo",
+    "site/øl.ex.get.py": 'def main():\n    return "beer"\n',
+}
+
+
+def test_url_in_its_own_spelling_is_served(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, SITE_WITH_ONE_SPELLING_PER_URL)
+
+    assert client.get("/").text == "home"
+    assert client.get("/users").text == "users"
+    assert client.get("/users/1").text == "user 1"
+    assert client.get("/a/b").text == "b"
+    assert client.get("/logo.txt").text == "logo"
+    assert client.get("/øl").text == "beer"
+    # a server may pass the root of the site as an empty path, and the test client passes a path that it
+    # is given without a slash at the start as it is
+    assert client.get("/", environ_overrides={"PATH_INFO": ""}).text == "home"
+    assert client.get("users").text == "users"
+
+
+@pytest.mark.parametrize("path", [
+    "/users/",  # a slash at the end
+    "/a//b",  # a slash too many
+    "//users",  # the same at the start, where werkzeug has already merged them in request.path
+    "/./users",
+    "/a/./b",
+    "/a/../b",  # ".." is left out and not followed, so this would have been /a/b
+    "/users/../users",  # and this would have been the user named "users"
+    "/\\users",  # a backslash, which is a separator on windows
+    "/users\\1",
+    "/logo.txt/",
+    "/users/1/",
+])
+def test_url_in_any_other_spelling_is_not_found(tmp_path, caplog, path):
+    client = _site_of(tmp_path, caplog, SITE_WITH_ONE_SPELLING_PER_URL)
+
+    # the path is set as a server sets it, because the test client reads "//users" as the name of a host
+    response = client.get("/", environ_overrides={"PATH_INFO": path})
+
+    assert response.status_code == 404
+    assert client.post("/", environ_overrides={"PATH_INFO": path}).status_code == 501
+
+
+def test_hooks_and_error_handlers_still_answer_for_a_url_in_another_spelling(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, SITE_WITH_ONE_SPELLING_PER_URL | {
+        "site.eh.default.py": _hook("root-early", 'abort(401) if "anonymous" in request.args else None\n    return response'),
+        "site/users.eh.default.py": _hook("users-early"),
+        "site.lh.default.py": _hook("root-late"),
+        "site.404.py": 'def main():\n    return "no such page"\n',
+    })
+
+    response = client.get("/users/")
+
+    assert (response.status_code, response.text) == (404, "no such page")
+    # the hooks on the way to the page it resembles ran, and only the page did not
+    assert response.headers.getlist("Ran") == ["root-early", "users-early", "root-late"]
+    # so a hook that turns a visitor away still answers first
+    assert client.get("/users/?anonymous=1").status_code == 401
+
+
+def test_tree_handler_does_not_serve_a_url_in_another_spelling(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site.tree.get.py": PAGE_THAT_SHOWS_REMAINDER})
+
+    assert client.get("/a/b").text == "saw a/b"
+    for path in ("/a//b", "/a/b/", "/a/./b"):
+        assert client.get(path).status_code == 404, path
+
+
+REDIRECT_HOOK_FROM_THE_HOOKS_GUIDE = """
+def main(request, response, abort):
+    tidy = "/" + "/".join(part for part in request.path.split("/") if part)
+    if request.path != tidy:
+        query = request.query_string.decode()
+        abort(308, f"{tidy}?{query}" if query else tidy)
+    return response
+"""
+
+
+def test_redirect_hook_from_the_hooks_guide_sends_a_stray_slash_to_the_page(tmp_path, caplog):
+    files = SITE_WITH_ONE_SPELLING_PER_URL | {"site.eh.default.py": REDIRECT_HOOK_FROM_THE_HOOKS_GUIDE}
+    client = _site_of(tmp_path, caplog, files)
+
+    redirect = client.get("/users/")
+    assert (redirect.status_code, redirect.headers["Location"]) == (308, "/users")
+    assert client.get("/a//b/?page=2").headers["Location"] == "/a/b?page=2"
+    assert client.get("/users/", follow_redirects=True).text == "users"
+    # a URL in its own spelling is left alone, and one that the hook does not tidy is still not found
+    assert client.get("/users").text == "users"
+    assert client.get("/a/./b").status_code == 404
 
 
 @pytest.mark.parametrize(("handler_for_500", "status"), [

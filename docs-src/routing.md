@@ -105,6 +105,7 @@ Cylinder chooses the most specific file on disk:
     also serves the paths beneath it. At the same path and for the same method, `.ex.` wins over `.tree.`
 6.  A name wins over a [placeholder](#placeholders): a segment is taken as a value only when nothing in the
     directory is named for it.
+7.  A URL is served in [one spelling](#one-spelling-for-each-url) only.
 
 Given this layout:
 
@@ -162,6 +163,25 @@ response is a `501`. The `.default` hooks run for it as they do for any request.
 A site therefore needs no code to turn down a URL that nobody wrote a page for. The response is built like
 any other error: the [early hooks](hooks.md) run first, then the
 [error handler file](errors.md#error-handler-files) for `404` or `501`, then the late hooks.
+
+### One spelling for each URL
+
+A page is served at one URL, and not at the others that resemble it. Each of these is answered as a URL
+that no page serves:
+
+| Request      | Why it is not `/foo/bar` |
+| ------------ | ------------------------ |
+| `/foo/bar/`  | A slash at the end       |
+| `/foo//bar`  | A slash too many         |
+| `/foo/./bar` | A `.` or a `..` segment  |
+| `/foo\bar`   | A backslash              |
+
+So a page has one address for links, caches, and search engines, and a rule in a proxy that names `/admin`
+sees the same path that Cylinder serves. The hooks on the way to the page still run for such a request, so
+a hook that asks for a login answers before the `404` does.
+
+To send a visitor who adds a slash on to the page instead, add
+[a hook that redirects](hooks.md#example-redirecting-a-stray-slash).
 
 ## Dynamic paths
 
@@ -286,7 +306,6 @@ def main(response, remainder, abort):
 -   Hooks and error handlers receive the same `remainder` as the page handler for the request, not one
     relative to their own file.
 -   If no page handler serves the request, `remainder` holds every segment of the path.
--   Empty, `.` and `..` segments are dropped, so `/files//2024/` also gives `["2024"]`.
 -   The full path is still available as `request.path`, and the query string as `request.args`.
 
 ### Paths a handler does not serve

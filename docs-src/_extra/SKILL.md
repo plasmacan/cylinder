@@ -127,7 +127,9 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     Python files run and are never served, and every other file is served as it is, except paths with a
     segment starting with `.`. Put images, stylesheets, and scripts for the browser in it, beside the pages
     that use them. Templates, databases, and configuration go beside the directory, not in it.
-9.  **Match the case of the URL.** Matching is case-sensitive on every operating system.
+9.  **Match the case and the spelling of the URL.** Matching is case-sensitive on every operating system,
+    and a page is served at one URL only. Link to `/about`, never `/about/`: a slash at the end, a slash
+    too many, a `.` or `..` segment, or a backslash makes a URL one that no page serves.
 
 ## Matching, in brief
 
@@ -196,6 +198,7 @@ the directory that contains the webapps directory.
 | Symptom                                         | Likely cause                                                |
 | ----------------------------------------------- | ----------------------------------------------------------- |
 | `404` or `501` for every request                | Wrong working directory, wrong `site_dir`, or wrong case    |
+| `404` for a URL that ends in a slash            | A page is served without one: request `/about`              |
 | `501` for one method                            | No file for that method and no `.default` above it          |
 | `404` for a dynamic path such as `/users/123`   | No `users/{user_id}.ex.get.py`, or a file is named `123`    |
 | `404` beneath a handler after an upgrade        | It asks for `remainder` but is not named `.tree.`           |

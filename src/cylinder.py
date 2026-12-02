@@ -38,6 +38,7 @@ import werkzeug
 import werkzeug.http
 import werkzeug.local
 import werkzeug.test
+import werkzeug.wsgi
 
 __author__ = "Chris Wheeler, Nick Gray"
 __copyright__ = "Copyright 2026, The Plasma Foundation Inc."
@@ -114,13 +115,20 @@ def get_app(
                 # resolved so that a symlink, a "..", or (on windows) different letter case in the working
                 # directory or site_dir cannot fail the exact-path comparisons made when matching files
                 site_root = (pathlib.Path.cwd() / site_dir).resolve() / site_name
-                global_proxy.url_segments = get_url_segments(request.path)
+                # the path as the server passed it: in request.path, werkzeug has already merged the
+                # slashes at the start into one
+                url_path = werkzeug.wsgi.get_path_info(environ)
+                segments = global_proxy.url_segments = get_url_segments(url_path)
                 # nothing in the URL is accounted for until get_processors() matches a page handler
-                params["remainder"] = list(global_proxy.url_segments)
+                params["remainder"] = list(segments)
                 # every parameter is in params by now, so that a placeholder cannot take the name of one
-                global_proxy.search_paths = get_search_paths(site_root, global_proxy.url_segments, params)
+                global_proxy.search_paths = get_search_paths(site_root, segments, params)
 
-                early_hooks, page, late_hooks = get_processors(request.method)
+                # A URL is served in one spelling only: the one that get_url_segments() had nothing to
+                # leave out of. The slash at the start is not compared, because a server may pass the
+                # root of the site as an empty path.
+                is_canonical = url_path.removeprefix("/") == "/".join(segments)
+                early_hooks, page, late_hooks = get_processors(request.method, is_canonical)
                 for early_hook in early_hooks:
                     response = process_module(early_hook, response, params, logger, shallow_request=True)
                 if not page:
@@ -310,7 +318,7 @@ def get_code(loader, path):
     return cached[1]
 
 
-def get_processors(http_method):
+def get_processors(http_method, is_canonical):
     # HEAD is answered by the GET files unless a head-specific file exists at the same path.
     # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
     methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
@@ -327,12 +335,14 @@ def get_processors(http_method):
     # above a URL that goes below something that is not a directory, and no file is at such a URL.
     url_file = None if get_remainder(0) else global_proxy.search_paths[0]
 
-    if http_method in ("GET", "HEAD") and url_file and is_static_file(url_file):
+    # No page serves a URL in another spelling than its own, and no static file is at one. The hooks still
+    # run for it, so that one that turns a visitor away answers before the URL is said not to exist.
+    if is_canonical and http_method in ("GET", "HEAD") and url_file and is_static_file(url_file):
         processor = DirectFileServe
         page_depth = 0
     else:
-        # a method that no file can be named for is served by no page, not even by a "default" one
-        processor, page_depth = find_page([*methods, "default"] if methods else [])
+        # a method that no file can be named for is served by no page either, not even by a "default" one
+        processor, page_depth = find_page([*methods, "default"] if methods and is_canonical else [])
 
     if processor:
         global_proxy.param_dict["remainder"] = get_remainder(page_depth)
@@ -430,7 +440,12 @@ def get_remainder(depth):
 
 
 def get_url_segments(url_path_str):
-    """Return the segments of a URL path, leaving out the ones that do not name anything in the site."""
+    """Return the segments of a URL path, leaving out the ones that do not name anything in the site.
+
+    A path that anything is left out of is not served: app() compares it with the path that the segments
+    spell. Its segments are still used, to find the hooks and the error handlers on the way to the page
+    that it resembles.
+    """
     url_path_str = url_path_str.replace("\\", "/")  # path traversal protection
     # ".." is dropped as path traversal protection; "." because pathlib would discard it anyway
     return [part for part in url_path_str.split("/") if part and part != ".." and part != "."]

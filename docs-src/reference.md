@@ -45,6 +45,7 @@ the files beside it whose names start with `webapp1.`
 | A static file is served for `GET` and `HEAD` when the URL matches it exactly  | [Static files][static]       |
 | Hidden paths and filenames containing `.py` are never served                  | [What is never served][deny] |
 | Matching is case-sensitive on every operating system                          | [Routing](routing.md)        |
+| A URL is served in one spelling: no stray slash, `.`, `..`, or backslash      | [One spelling][spelling]     |
 | Every hook from the site root to the URL runs, one of each kind per path      | [Hooks][one]                 |
 | The most specific error handler for the status code runs                      | [Errors][scoped]             |
 | No page handler gives `404` for `GET` and `HEAD`, and `501` otherwise         | [Routing][nomatch]           |
@@ -53,6 +54,7 @@ the files beside it whose names start with `webapp1.`
 [match]: routing.md#how-requests-are-matched
 [dynamic]: routing.md#dynamic-paths
 [placeholder]: routing.md#placeholders
+[spelling]: routing.md#one-spelling-for-each-url
 [head]: routing.md#head-requests
 [static]: routing.md#static-files
 [deny]: routing.md#what-is-never-served

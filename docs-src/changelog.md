@@ -28,6 +28,14 @@ upgrade.
     directory changes. **If a deployment tool puts the modification times of directories back after
     changing what is in them, restart the app after deploying.** See
     [Reloading and restarts](operations.md#reloading-and-restarts).
+-   **A URL is served in one spelling only.** `/users/`, `/users//123`, `/./users`, `/x/../users`, and a
+    path with a backslash in it used to be answered as the URL they resemble. A rule in a reverse proxy, a
+    firewall, or a CDN that named `/admin` did not apply to `//admin` or `/admin/`, and Cylinder served the
+    page all the same. Such a URL is now answered like any other that no page serves: the hooks on the way
+    to it run, and then the error handler for `404`, or for `501` when the method is not `GET` or `HEAD`.
+    **If a link, a form, or a client of an API uses a URL with a slash at the end or a slash too many,
+    correct it, or add [the hook that redirects](hooks.md#example-redirecting-a-stray-slash).** See
+    [One spelling for each URL](routing.md#one-spelling-for-each-url).
 -   **The exception classes for redirects have no names of their own.** `cylinder.RedirectFound` and the
     four classes like it are gone. `cylinder.HTTPRedirect`, which every redirect is an instance of, is
     unchanged, and `e.code` says which redirect it is. Nothing in the documentation used the names, so this
