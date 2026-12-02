@@ -3,9 +3,9 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
-## Unreleased
+## 0.5.0
 
-### Changed since 0.4.1
+### Changed in 0.5.0
 
 -   **A page handler serves the paths beneath it only when it is named `.tree.`** A handler used to take on
     the paths beneath its own by asking for `remainder`, so a parameter decided routing. The filename
@@ -41,7 +41,7 @@ upgrade.
     unchanged, and `e.code` says which redirect it is. Nothing in the documentation used the names, so this
     matters only to code that caught one of them.
 
-### Fixed since 0.4.1
+### Fixed in 0.5.0
 
 -   **What a `500` handler aborts with is final, whatever it is answering for.** When an error handler
     raised an exception and the `500` handler then redirected or aborted with another status, the client
@@ -49,7 +49,7 @@ upgrade.
     from a page handler. See
     [Aborting from an error handler](errors.md#aborting-from-an-error-handler-or-from-app_map).
 
-### Added since 0.4.1
+### Added in 0.5.0
 
 -   **Placeholders put the dynamic part of a URL in a filename.** `users/{user_id}.ex.get.py` handles
     `/users/123`, and `main()` can ask for `user_id`, which is `"123"`. A placeholder stands for exactly
@@ -60,7 +60,7 @@ upgrade.
 -   **Python 3.14 and 3.15 are listed as supported.** The tests now run on Python 3.15, the newest release,
     as well as on 3.10, the oldest that Cylinder supports.
 
-### Documentation since 0.4.1
+### Documentation in 0.5.0
 
 -   [Building a JSON API](json-apis.md) uses a placeholder for `/API/users/<id>`, so its handlers no longer
     take a path apart. Its new section on [nested resources](json-apis.md#nested-resources) replaces the
