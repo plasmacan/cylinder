@@ -1,4 +1,14 @@
 name: automerge workflow
+
+# GitHub does not start a workflow on pull_request_target in a public repository unless an Actions
+# policy allows the event. This repository has one, for this file only: Settings, Actions, Policies.
+#
+# The event is pull_request_target, and not pull_request, because a pull request from Dependabot is
+# given no Actions secrets under pull_request, and the step below needs one.
+#
+# On this event a pull request from a fork starts the workflow with that secret. The file that runs is
+# the one on main, and it runs no code from the pull request. Keep it so: never check out the pull
+# request here.
 on:
   pull_request_target:
 
