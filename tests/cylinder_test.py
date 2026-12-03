@@ -1,6 +1,7 @@
 import concurrent.futures
 import functools
 import importlib.machinery
+import itertools
 import logging
 import logging.handlers
 import os
@@ -187,6 +188,14 @@ def test_log_handler_of_the_latest_get_app_takes_the_place_of_the_one_before():
     assert app.logger is logging.getLogger("cylinder")
     assert first.written == []
     assert "request completed" in latest.written[-1][1]
+
+
+def test_app_has_the_attributes_that_the_reference_lists_and_no_others(caplog):
+    app = cylinder.get_app(lambda request: ("test_sites", "minimum_site"), log_handler=caplog.handler)
+    reference = (pathlib.Path(__file__).parent.parent / "docs-src" / "reference.md").read_text(encoding="utf-8")
+
+    # anything else on the app is something that code could come to rely on, with nothing said about it
+    assert sorted(vars(app)) == sorted(re.findall(r"^\| `app\.(\w+)", reference, re.M))
 
 
 def test_line_logged_outside_a_request_has_no_request_id():
@@ -955,6 +964,21 @@ def test_log_level_is_debug_unless_another_is_asked_for(tmp_path, caplog):
     assert "request completed" in caplog.text
 
 
+def test_time_that_a_request_took_is_not_read_from_the_system_clock(tmp_path, caplog, monkeypatch):
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
+    client = _tmp_site_client(tmp_path, caplog)
+    # the system clock, set back ten seconds every time it is read, as a correction to it can set it back
+    system_clock = itertools.count(time.time(), -10)
+    monkeypatch.setattr(time, "time", lambda: next(system_clock))
+
+    assert client.get("/").text == "home"
+
+    # the time that the handler file took, and the time that the request took
+    took = [int(ms) for ms in re.findall(r"completed in (-?\d+) ms", caplog.text)]
+    assert len(took) == 2
+    assert min(took) >= 0
+
+
 def test_edited_handler_takes_effect_on_the_next_request(tmp_path, caplog):
     handler = tmp_path / "site.page.get.py"
     client = _tmp_site_client(tmp_path, caplog)
@@ -1087,6 +1111,32 @@ found = vars(sys.modules[__name__]) is globals()
 def main():
     return f"{found} {__name__}"
 """
+# Cylinder cannot call this main(), so the file calls it once itself: every line of a handler file that a
+# test writes has to run, or the suite is short of full coverage.
+PAGE_THAT_WAITS_AND_ASKS_FOR_TOO_MUCH = """\
+import the_other_request
+
+the_other_request.barrier.wait(5)
+
+
+def main(no_such_parameter):
+    return no_such_parameter
+
+
+main(None)
+"""
+
+
+def _app_whose_page_waits(tmp_path, caplog, monkeypatch, source):
+    """Return an app whose page for "/" is source, which waits for a second request to reach the same line."""
+    (tmp_path / "site.page.get.py").write_text(source)
+    monkeypatch.setitem(sys.modules, "the_other_request", SimpleNamespace(barrier=threading.Barrier(2)))
+    return cylinder.get_app(lambda request: (tmp_path, "site"), log_handler=caplog.handler)
+
+
+def _answers_to_two_requests_at_once(app):
+    with concurrent.futures.ThreadPoolExecutor(2) as threads:
+        return sorted(threads.map(lambda _: app.test_client().get("/").text, range(2)))
 
 
 def test_dataclass_in_a_handler_file_can_have_annotations_that_are_strings(tmp_path, caplog):
@@ -1104,21 +1154,37 @@ def test_handler_file_is_the_module_of_its_name_while_its_code_runs(tmp_path, ca
 
 
 def test_two_requests_run_the_code_outside_main_of_one_handler_file_at_once(tmp_path, caplog, monkeypatch):
-    (tmp_path / "site.page.get.py").write_text(PAGE_THAT_WAITS_FOR_ANOTHER_REQUEST)
-    monkeypatch.setitem(sys.modules, "the_other_request", SimpleNamespace(barrier=threading.Barrier(2)))
-    app = cylinder.get_app(lambda request: (tmp_path, "site"), log_handler=caplog.handler)
+    app = _app_whose_page_waits(tmp_path, caplog, monkeypatch, PAGE_THAT_WAITS_FOR_ANOTHER_REQUEST)
 
-    def answers_to_two_requests_at_once():
-        with concurrent.futures.ThreadPoolExecutor(2) as threads:
-            return sorted(threads.map(lambda _: app.test_client().get("/").text, range(2)))
-
-    answers = answers_to_two_requests_at_once()
+    answers = _answers_to_two_requests_at_once(app)
     # neither waited for the other, and each found its own module, under a name of its own
     assert [answer.split()[0] for answer in answers] == ["True", "True"]
     assert answers[0] != answers[1]
     # The next two get the same two names. A new name for each request would leave something behind for
     # each one, wherever a file keeps something by its name, as logging.getLogger(__name__) does.
-    assert answers_to_two_requests_at_once() == answers
+    assert _answers_to_two_requests_at_once(app) == answers
+
+
+def test_log_gives_the_path_of_a_handler_file_and_not_the_name_of_its_module(tmp_path, caplog, monkeypatch):
+    app = _app_whose_page_waits(tmp_path, caplog, monkeypatch, PAGE_THAT_WAITS_FOR_ANOTHER_REQUEST)
+    path = str(tmp_path.resolve() / "site.page.get.py")
+
+    # one of the two ran the file as a module that has a number after its name
+    assert _answers_to_two_requests_at_once(app) == [f"True {path}", f"True {path}#2"]
+    # the log says which file each was passed to, and how long the file took, by the path alone
+    assert caplog.messages.count(f"passing request to {path}") == 2
+    assert len([message for message in caplog.messages if message.startswith(f"{path} completed in ")]) == 2
+
+
+def test_unknown_parameter_error_gives_the_path_of_a_handler_file_and_not_the_name_of_its_module(
+    tmp_path, caplog, monkeypatch
+):
+    app = _app_whose_page_waits(tmp_path, caplog, monkeypatch, PAGE_THAT_WAITS_AND_ASKS_FOR_TOO_MUCH)
+    path = str(tmp_path.resolve() / "site.page.get.py")
+
+    _answers_to_two_requests_at_once(app)
+
+    assert caplog.text.count(f"main() in {path} asks for the parameter 'no_such_parameter'") == 2
 
 
 @pytest.mark.parametrize(("source", "status"), [('def main():\n    return "home"\n', 200), ("1 / 0\n", 500)])

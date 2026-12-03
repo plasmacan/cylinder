@@ -106,6 +106,13 @@ app = cylinder.get_app(app_map, request_id_header="X-Request-ID")
 Cloudflare, for example, uses `Cf-Ray`. If the header is missing from a request, Cylinder generates an ID
 for it.
 
+Cylinder uses the value of the header as it arrives, so name a header only if your proxy sets it on every
+request and replaces one that a client sent. A header that reaches the app as the client wrote it lets the
+client choose the ID that its requests are logged under: the ID of someone else's request, or any text it
+likes. Not every proxy replaces the header unless it is told to. In nginx,
+`proxy_set_header X-Request-ID $request_id;` does. With no proxy in front of the app, leave
+`request_id_header` out.
+
 ### Where logs go
 
 Two options on `get_app()` control output:

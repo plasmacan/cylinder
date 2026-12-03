@@ -3,6 +3,41 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
+## Unreleased
+
+### Changed since 0.8.0
+
+-   **An app has no `abort` and no `global_proxy` attribute.** The app that `get_app()` returns had four
+    attributes, and the [reference](reference.md#get_app-options) listed two of them: `test_client()` and
+    `logger`. Of the other two, `app.global_proxy` was there for Cylinder's own tests, which no longer read
+    it, and `app.abort` was how the app kept the `abort` that it passes to handlers. Both are gone, so the
+    app has the two attributes that the reference lists. **If your code calls `app.abort`, ask for
+    [`abort`](handlers.md#handler-parameters) as a parameter of the handler. Nothing takes the place of
+    `app.global_proxy`.**
+
+### Fixed since 0.8.0
+
+-   **The log gives the path of a handler file, without a number after it.** While two requests run the
+    top-level code of one handler file at once, the module of the second is named for the path with a
+    number after it, such as `users.page.get.py#2`. Cylinder wrote that name into its own log: in the
+    `DEBUG` lines that say which file a request was passed to and how long the file took, and in the error
+    for [a parameter that is not there](handlers.md#asking-for-something-that-is-not-there). Those now give
+    the path of the file, which is the same for every request. `__name__` in the file itself is as it was.
+-   **The time that a request took is measured on a clock that only goes forward.** Cylinder read the
+    system clock when a request arrived and again when it was answered, and logged the difference. When
+    that clock was corrected in between, as a time service corrects it, the time in the log was too long,
+    too short, or less than zero. The times in the log, for each request and for each handler file, are now
+    measured with `time.perf_counter()`.
+
+### Documentation since 0.8.0
+
+-   Operations says [which header to name](operations.md#request-ids) in `request_id_header`: one that your
+    proxy sets on every request, in place of what a client sent. Cylinder uses the value as it arrives, so
+    with any other header a client chooses the ID that its requests are logged under. The
+    [security checklist](security.md#behind-a-proxy) says so too.
+-   The contributing guide describes a third job in CI, which runs the tests on Windows and on macOS. The
+    tests for junctions and for names in another letter case ran only on the machine of whoever ran them.
+
 ## 0.8.0
 
 ### Changed in 0.8.0
