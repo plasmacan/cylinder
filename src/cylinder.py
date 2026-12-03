@@ -722,6 +722,11 @@ def static_file(request, response, abort):
     if_match = request.headers.get("If-Match")
     if if_match and not {"*", etag} & {tag.strip() for tag in if_match.split(",")}:
         abort(412)
+    # If-Unmodified-Since counts only without an If-Match, and werkzeug does nothing with it. A value that
+    # is not a date is read as None. Last-Modified is in whole seconds, as the date that a client sends is.
+    since = request.if_unmodified_since
+    if not if_match and since and response.last_modified > since:
+        abort(412)
     environ = request.environ | {"HTTP_IF_MATCH": ""}
     # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416
     response.make_conditional(environ, accept_ranges=True, complete_length=stat.st_size)

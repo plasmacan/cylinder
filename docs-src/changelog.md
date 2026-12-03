@@ -84,10 +84,12 @@ upgrade.
     directory, or one with the name of another parameter, got a plain `500`: no error handler ran and no
     late hook, so a header that a late hook at the root sets was missing from it. The `500` handler and the
     late hooks for the path of the directory, and for every path above it, now run for it.
--   **`static_file` answers `If-Match` itself.** Werkzeug sent the whole file with the `412` of a tag that
-    was not the file's, took `If-Match: *` for such a tag, and did not look at the header for a `Range`
-    that it could serve, so a download in parts went on with a file that had changed. A request whose
-    `If-Match` fails is now aborted with a `412`, before any other header is looked at.
+-   **`static_file` answers `If-Match` and `If-Unmodified-Since` itself.** Werkzeug sent the whole file
+    with the `412` of a tag that was not the file's, took `If-Match: *` for such a tag, and did not look at
+    the header for a `Range` that it could serve, so a download in parts went on with a file that had
+    changed. It did nothing with `If-Unmodified-Since`. A request whose `If-Match` fails is now aborted
+    with a `412`, before any other header is looked at, and so is one with no `If-Match` and an
+    `If-Unmodified-Since` that the file is newer than.
 -   **A `Host` header cannot send an exception to the server.** Cylinder read `request.url` for its log
     before anything could catch what that raises, and Werkzeug raises for a `Host` that it cannot make a
     URL of, such as `[::1.2.3.999]`. One header from any client was a traceback in the server, with no line

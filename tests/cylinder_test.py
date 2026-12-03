@@ -1,5 +1,7 @@
 import builtins
 import concurrent.futures
+import datetime
+import email.utils
 import functools
 import importlib.machinery
 import io
@@ -3062,6 +3064,58 @@ def test_static_file_whose_if_match_fails_is_a_412_and_no_part_of_the_file(
     assert (response.status_code, response.text) == (412, "not the file that you have")
     assert "ETag" not in response.headers
     assert "Content-Range" not in response.headers
+
+
+def _seconds_after_last_modified(response, seconds):
+    """Return the HTTP date that is so many seconds after the Last-Modified of a response."""
+    last_modified = email.utils.parsedate_to_datetime(response.headers["Last-Modified"])
+    return email.utils.format_datetime(last_modified + datetime.timedelta(seconds=seconds), usegmt=True)
+
+
+# the date that the file has, and a later one
+@pytest.mark.parametrize("seconds", [0, 60])
+@pytest.mark.parametrize(("range_header", "status", "body"), WHOLE_AND_PART)
+def test_static_file_is_sent_if_it_is_unmodified_since(tmp_path, caplog, seconds, range_header, status, body):
+    client = _site_of(tmp_path, caplog, FILE_AND_A_412_HANDLER)
+    since = _seconds_after_last_modified(client.get("/file.txt"), seconds)
+
+    response = client.get("/file.txt", headers={"If-Unmodified-Since": since, **range_header})
+
+    assert (response.status_code, response.text) == (status, body)
+
+
+@pytest.mark.parametrize(("range_header", "status", "body"), WHOLE_AND_PART)
+def test_static_file_that_is_modified_since_is_a_412_and_no_part_of_the_file(
+    tmp_path, caplog, range_header, status, body
+):
+    client = _site_of(tmp_path, caplog, FILE_AND_A_412_HANDLER)
+    unconditional = client.get("/file.txt", headers=range_header)
+    assert (unconditional.status_code, unconditional.text) == (status, body)
+    a_second_before = _seconds_after_last_modified(unconditional, -1)
+
+    response = client.get("/file.txt", headers={"If-Unmodified-Since": a_second_before, **range_header})
+
+    assert (response.status_code, response.text) == (412, "not the file that you have")
+    assert "Last-Modified" not in response.headers
+    assert "Content-Range" not in response.headers
+
+
+def test_if_unmodified_since_counts_only_as_a_date_and_without_an_if_match(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, FILE_AND_A_412_HANDLER)
+    unconditional = client.get("/file.txt")
+    etag = unconditional.headers["ETag"]
+    a_second_before = _seconds_after_last_modified(unconditional, -1)
+    a_minute_after = _seconds_after_last_modified(unconditional, 60)
+
+    # the HTTP standard has a server pass over the header where it is not a date, and beside an If-Match
+    not_a_date = client.get("/file.txt", headers={"If-Unmodified-Since": "last tuesday"})
+    beside_one_that_holds = client.get("/file.txt", headers={"If-Unmodified-Since": a_second_before, "If-Match": etag})
+    beside_one_that_fails = client.get(
+        "/file.txt", headers={"If-Unmodified-Since": a_minute_after, "If-Match": '"another"'}
+    )
+
+    assert [not_a_date.status_code, beside_one_that_holds.status_code] == [200, 200]
+    assert beside_one_that_fails.status_code == 412
 
 
 @pytest.mark.parametrize("name", ["request", "response", "abort", "logger", "remainder", "e", "db"])
