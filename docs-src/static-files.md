@@ -81,13 +81,18 @@ browsers and download tools build from them:
 | `If-None-Match` or `If-Modified-Since` | `304 Not Modified` with no body, if the file is unchanged |
 | `Range: bytes=...`                     | `206 Partial Content` with just that part of the file     |
 | A range that cannot be served          | `416 Range Not Satisfiable`                               |
-| `If-Match` with another `ETag`         | `412 Precondition Failed`, with the file as its body      |
+| `If-Match` without the file's `ETag`   | `412 Precondition Failed`, and no part of the file        |
 
 A range cannot be served if it starts past the end of the file, if it is a last part that is longer than
 the file, if the request asks for more than one range, or if Werkzeug cannot read the header.
 
 So a browser that already has a file downloads it again only when it has changed, a video can be seeked,
 and an interrupted download can resume.
+
+`If-Match` is looked at before the other headers. So a tool that downloads a file in parts, each with the
+`ETag` of the first, gets a `412` for the next part once the file has changed, and not a part of another
+file. The `412` is an error like any other, with an [error handler file](errors.md#error-handler-files) if
+you write one. `If-Match: *` holds for any file that is there.
 
 Static files are sent with `Cache-Control: no-cache`. Despite the name, that allows caching: it tells the
 browser to check with the server before reusing its copy. The check costs one small `304` response, and it
@@ -112,7 +117,7 @@ runs. When a file is served, the hook sees one of five statuses:
 | `206`  | Part of the file is sent, for a `Range` request   |
 | `304`  | The client's copy is current, and no body is sent |
 | `416`  | The `Range` asked for cannot be served            |
-| `412`  | An `If-Match` named another `ETag`                |
+| `412`  | An `If-Match` did not name the file's `ETag`      |
 
 A hook that should apply whenever the file is the answer needs to accept `200`, `206`, and `304`. One that
 checks for `200` alone stops applying once browsers have the file and start receiving `304`.

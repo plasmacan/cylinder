@@ -103,7 +103,7 @@ def get_app(
         global_proxy.request_id = (
             request.headers.get(request_id_header) or f"req_{secrets.randbits(52):013X}"
         )
-        # no handler file can be found until app_map() has chosen a site; see get_levels()
+        # no handler file can be found until app_map() has chosen a site; see find_levels()
         global_proxy.levels = []
         params = {"request": request, "abort": abort, "logger": logger}
         request_line = (
@@ -115,7 +115,6 @@ def get_app(
         logger.debug("INCOMING_REQUEST: %s %s %s %s", *request_line)
 
         response = params["response"] = werkzeug.wrappers.Response()
-        late_hooks = []
         try:
             try:
                 site_dir, site_name, extras = unpack_app_map(
@@ -135,15 +134,13 @@ def get_app(
                 # Cylinder's own parameters are all in params by now, so that an extra cannot take the
                 # name of one. The extras follow, so that a placeholder cannot take the name of either.
                 add_extras(params, extras)
-                global_proxy.levels = get_levels(site_dir, site_name, segments, params)
+                find_levels(site_dir, site_name, segments, params)
 
                 # A URL is served in one spelling only: the one that get_url_segments() had nothing to
                 # leave out of. The slash at the start is not compared, because a server may pass the
                 # root of the site as an empty path.
                 is_canonical = url_path.removeprefix("/") == "/".join(segments)
-                early_hooks, page, late_hooks, methods = get_processors(
-                    request.method, is_canonical, params
-                )
+                early_hooks, page, methods = get_processors(request.method, is_canonical, params)
                 for early_hook in early_hooks:
                     response = process_module(early_hook, response, params, logger)
                 if not page:
@@ -152,7 +149,9 @@ def get_app(
             except Exception as error:
                 response = handle_error(error, response, params, logger)
 
-            for late_hook in late_hooks:
+            # The late hooks of every level that was found, from the URL back up. They are looked for here,
+            # so that they also run for an error that was raised before the last level was found.
+            for late_hook in find_hooks("late"):
                 try:
                     response = process_module(late_hook, response, params, logger)
                 except Exception as error:
@@ -458,7 +457,7 @@ def get_processors(http_method, is_canonical, params):
     if http_method == "DEFAULT" or not http_method.isalpha():
         methods = []
 
-    # early hooks run from the site root down to the URL, and late hooks from the URL back up
+    # early hooks run from the site root down to the URL; app() finds the late hooks, which run back up
     early_hooks = find_hooks("early")[::-1]
 
     # No page serves a URL in another spelling than its own. The hooks still run for it, so that one that
@@ -469,9 +468,7 @@ def get_processors(http_method, is_canonical, params):
     if page:
         params["remainder"] = remainder
 
-    late_hooks = find_hooks("late")
-
-    return (early_hooks, page, late_hooks, methods)
+    return (early_hooks, page, methods)
 
 
 def turn_down(abort, methods, is_canonical):
@@ -554,8 +551,8 @@ def get_url_segments(url_path_str):
     return [part for part in url_path_str.split("/") if part and part != ".." and part != "."]
 
 
-def get_levels(site_dir, site_name, segments, params):
-    """Return (path, name, listing) for the site, and for each segment of the URL found beneath it.
+def find_levels(site_dir, site_name, segments, params):
+    """Set global_proxy.levels to (path, name, listing) for the site and each URL segment found beneath it.
 
     The site comes first. The handler files of a level are named after name, their paths start with
     path, and listing is the listing of the directory they are in. Each directory is read once, here, and
@@ -574,7 +571,10 @@ def get_levels(site_dir, site_name, segments, params):
     # realpath() starts a path that is not absolute at the working directory. fspath() makes a str of a
     # name that is a path, as a name has to be to be looked up in a listing.
     site_dir, site_name = os.path.realpath(site_dir), os.fspath(site_name)
-    levels = [(f"{site_dir}{os.sep}{site_name}", site_name, load_directory(site_dir))]
+    # The levels are on global_proxy while they are found. So a placeholder that is refused below is
+    # answered by the error handler and the late hooks of the levels above it.
+    site = (f"{site_dir}{os.sep}{site_name}", site_name, load_directory(site_dir))
+    levels = global_proxy.levels = [site]
     for segment in segments:
         path, name, listing = levels[-1]
         if listing.kinds.get(name) != "dir":
@@ -589,7 +589,6 @@ def get_levels(site_dir, site_name, segments, params):
         name = placeholder or segment
         # Not os.path.join(): on windows it reads a segment such as "D:foo" as a path on another drive.
         levels.append((f"{path}{os.sep}{name}", name, listing))
-    return levels
 
 
 def find_placeholder(directory, listing, segment):
@@ -714,11 +713,18 @@ def static_file(request, response, abort):
     response.content_length = stat.st_size
     response.last_modified = stat.st_mtime
     # the header as it is sent: an ETag is written in quotes
-    response.headers["ETag"] = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+    etag = response.headers["ETag"] = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
     # a browser has to ask before it reuses its copy, so that an edited file is never shown stale
     response.cache_control.no_cache = True
+    # If-Match is answered here and kept from werkzeug, which sends the file with the 412, takes "*" for a
+    # tag that no file has, and does not look at the header for a Range that it can serve. The header
+    # lists the tags that the client has, or is "*" for any. A weak one, after W/, is never the file's.
+    if_match = request.headers.get("If-Match")
+    if if_match and not {"*", etag} & {tag.strip() for tag in if_match.split(",")}:
+        abort(412)
+    environ = request.environ | {"HTTP_IF_MATCH": ""}
     # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416
-    response.make_conditional(request, accept_ranges=True, complete_length=stat.st_size)
+    response.make_conditional(environ, accept_ranges=True, complete_length=stat.st_size)
     # The body is set after make_conditional(), which cuts a Range out of a body that is already there
     # by reading it from the start. So the file is read from the first byte that is asked for.
     start, stop = 0, stat.st_size

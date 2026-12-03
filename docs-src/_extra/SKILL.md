@@ -143,7 +143,8 @@ def main(request, response, abort, logger):
 
 1.  `app_map()` chooses the webapp and supplies the extra parameters. The hooks and the error handlers
     belong to the webapp, so none of them runs for a request that `app_map()` itself aborts or fails on, or
-    for the `500` of an extra or a placeholder that is refused.
+    for the `500` of an extra that is refused. A placeholder that is refused is a `500` before any early
+    hook runs, and the `500` handler and the late hooks above it answer it.
 2.  The early hooks run, from the root of the site down to the URL. An `abort()` in one skips the rest of
     them and the page handler.
 3.  The page handler runs. Where no page handler serves the request, Cylinder aborts here: with a `404`

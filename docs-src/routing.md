@@ -258,9 +258,9 @@ Five rules keep a placeholder predictable:
     and the log names both.
 -   **A placeholder cannot take the name of another parameter.** That covers the built-in parameters, the
     ones from `app_map()`, and a placeholder higher up the same path. A request that reaches one gets a
-    `500`. That `500`, and the one for a second placeholder, is found before the files of the request are
-    known, so it is [a plain one](errors.md#cylinder-always-answers): no hook and no error handler runs for
-    it.
+    `500`. That `500`, and the one for a second placeholder, is found on the way down the URL, before any
+    early hook has run. It is answered [as any error is](errors.md#cylinder-always-answers), by the `500`
+    handler and the late hooks for the path of the directory and for the paths above it.
 -   **The name is a Python identifier.** Braces around anything else, such as `{user-id}`, make an ordinary
     name that matches only itself.
 

@@ -12,11 +12,12 @@ How to use Cylinder is in the guide, and what it promises is in the [reference](
 `get_app()` returns the function `app()`, which a WSGI server calls for every request. It:
 
 1.  calls `app_map()`, which chooses the site
-2.  walks from the site down the URL, in `get_levels()`
-3.  finds the files of the hooks and the page for the request, in `get_processors()`, and runs none of them
+2.  walks from the site down the URL, in `find_levels()`
+3.  finds the files of the early hooks and the page for the request, in `get_processors()`, and runs none
+    of them
 4.  runs the early hooks and then the page, each through `process_module()`
 5.  turns whatever was raised into a response, in `handle_error()`
-6.  runs the late hooks
+6.  runs the late hooks of every level that the walk reached
 7.  logs the request and returns the response
 
 [The order a request runs in](reference.md#the-order-a-request-runs-in) says the same from the outside.
@@ -44,11 +45,16 @@ Four more things follow from this.
     `site_dir` as it is, so a path finds nothing. If it were joined to `site_dir` as a path, a site could
     start below the hooks at its root, or outside `site_dir`, and the directories in the path would be the
     one thing that the filesystem is asked about where everything else is looked up in a listing.
--   **A request sees one state of each directory.** `get_levels()` reads each directory on the way down
+-   **A request sees one state of each directory.** `find_levels()` reads each directory on the way down
     once, and everything that is looked up afterwards is looked up in what it read.
 
 The walk stops at the first segment of the URL that is not a directory under that exact name. So the work
 that a request causes depends on how deep the site is, and not on how long a URL a client sends.
+
+The walk puts each level where the rest of the request reads it as soon as it is found, and the late hooks
+are looked for after the page has run or failed. So an error on the way down, which a placeholder that is
+refused is, is answered by the `500` handler and the late hooks of the levels that were reached. Were the
+levels handed over only when the walk was done, that error would have no file to answer it.
 
 Two details of the walk are there because of Windows:
 
@@ -233,6 +239,13 @@ little, so Cylinder does it itself, in a way that is the same on every Werkzeug:
 3.3. The two methods that take its place are in no Werkzeug before 3.2. So the call stays until the oldest
 Werkzeug that Cylinder allows has them. Werkzeug 3.2 needs Python 3.11, which is the oldest that Cylinder
 runs on too, so no Python stands in the way of asking for it once it is out.
+
+**`If-Match` is answered by `static_file()`, and kept from `make_conditional()`.** Werkzeug sets the status
+`412` and sends the file with it, takes `*` for a tag that no file has, and does not look at the header for
+a range that it can serve. The last is the case that the header is sent for: a download in parts, which
+must not go on with a file that has changed. So `static_file()` aborts with the `412` first, and calls
+`make_conditional()` with the header left out. It reads the header itself, as a list of tags: the method of
+Werkzeug that compares them has another name on the branch for 3.2.
 
 **Cylinder allows no Werkzeug that its tests have not run on.** `pyproject.toml` asks for one older than
 3.2, which was not out when this was written. A release of Cylinder cannot be changed once it is published.

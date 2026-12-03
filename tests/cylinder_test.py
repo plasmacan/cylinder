@@ -3000,6 +3000,70 @@ def test_two_placeholders_in_one_directory_are_an_error(tmp_path, caplog):
     assert client.get("/users/me").text == "home"
 
 
+PLACEHOLDERS_THAT_ARE_REFUSED = {
+    "two in one directory": {"site/users/{a}.page.get.py": HOME_PAGE, "site/users/{b}.page.get.py": HOME_PAGE},
+    "one with the name of a parameter": {"site/users/{request}.page.get.py": HOME_PAGE},
+}
+
+
+@pytest.mark.parametrize("files", PLACEHOLDERS_THAT_ARE_REFUSED.values(), ids=PLACEHOLDERS_THAT_ARE_REFUSED)
+def test_placeholder_that_is_refused_is_answered_by_the_error_handler_and_the_late_hooks_above_it(tmp_path, caplog, files):
+    above = {
+        "site.hook.early.py": _hook("root-early"),
+        "site.hook.late.py": _hook("root-late"),
+        "site/users.hook.late.py": _hook("users-late"),
+        "site.500.py": SORRY_500_HANDLER,
+    }
+    client = _site_of(tmp_path, caplog, above | files)
+
+    response = client.get("/users/1")
+
+    # the error handler of the site answers, and not werkzeug's page
+    assert (response.status_code, response.text) == (500, "sorry")
+    # The placeholder is refused before any hook has run, so no early hook has. The late hooks of the
+    # directories above the one that it is in run on the answer, as they do for any error.
+    assert response.headers.getlist("Ran") == ["users-late", "root-late"]
+
+
+FILE_AND_A_412_HANDLER = {
+    "site.tree.get.py": FILE_SERVER,
+    "site/file.txt": "the file",
+    "site.412.py": 'def main():\n    return "not the file that you have"\n',
+}
+#: what is sent without a Range header and with one, as (headers, status, body)
+WHOLE_AND_PART = [({}, 200, "the file"), ({"Range": "bytes=4-"}, 206, "file")]
+
+
+# "*" stands for whatever file is there
+@pytest.mark.parametrize("if_match", ["{etag}", '"another", {etag}', "*"])
+@pytest.mark.parametrize(("range_header", "status", "body"), WHOLE_AND_PART)
+def test_static_file_is_sent_if_its_if_match_holds(tmp_path, caplog, if_match, range_header, status, body):
+    client = _site_of(tmp_path, caplog, FILE_AND_A_412_HANDLER)
+    etag = client.get("/file.txt").headers["ETag"]
+
+    response = client.get("/file.txt", headers={"If-Match": if_match.format(etag=etag), **range_header})
+
+    assert (response.status_code, response.text) == (status, body)
+
+
+# If-Match takes a weak tag for another one than the strong tag that a file has
+@pytest.mark.parametrize("if_match", ['"another"', "W/{etag}"])
+@pytest.mark.parametrize(("range_header", "status", "body"), WHOLE_AND_PART)
+def test_static_file_whose_if_match_fails_is_a_412_and_no_part_of_the_file(
+    tmp_path, caplog, if_match, range_header, status, body
+):
+    client = _site_of(tmp_path, caplog, FILE_AND_A_412_HANDLER)
+    unconditional = client.get("/file.txt", headers=range_header)
+    assert (unconditional.status_code, unconditional.text) == (status, body)
+
+    response = client.get("/file.txt", headers={"If-Match": if_match.format(etag=unconditional.headers["ETag"]), **range_header})
+
+    # an error like any other: its handler answers, and nothing that describes the file is on it
+    assert (response.status_code, response.text) == (412, "not the file that you have")
+    assert "ETag" not in response.headers
+    assert "Content-Range" not in response.headers
+
+
 @pytest.mark.parametrize("name", ["request", "response", "abort", "logger", "remainder", "e", "db"])
 def test_placeholder_with_the_name_of_another_parameter_is_an_error(tmp_path, caplog, name):
     placeholder = "{" + name + "}"

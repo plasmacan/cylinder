@@ -80,6 +80,14 @@ upgrade.
     logged, and what was registered with `response.call_on_close()` never ran. A redirect to the `next` of
     a login form could be made to do it by whoever wrote the link. Such a response is now a plain `500`,
     logged, with its cleanup.
+-   **A placeholder that is refused is answered by the files above it.** A second placeholder in one
+    directory, or one with the name of another parameter, got a plain `500`: no error handler ran and no
+    late hook, so a header that a late hook at the root sets was missing from it. The `500` handler and the
+    late hooks for the path of the directory, and for every path above it, now run for it.
+-   **`static_file` answers `If-Match` itself.** Werkzeug sent the whole file with the `412` of a tag that
+    was not the file's, took `If-Match: *` for such a tag, and did not look at the header for a `Range`
+    that it could serve, so a download in parts went on with a file that had changed. A request whose
+    `If-Match` fails is now aborted with a `412`, before any other header is looked at.
 -   **A `Host` header cannot send an exception to the server.** Cylinder read `request.url` for its log
     before anything could catch what that raises, and Werkzeug raises for a `Host` that it cannot make a
     URL of, such as `[::1.2.3.999]`. One header from any client was a traceback in the server, with no line

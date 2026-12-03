@@ -217,7 +217,8 @@ beyond a failing page handler:
 | The `500` handler itself raises      | A plain `500`. It runs only once                          |
 | A late hook raises                   | A `500`, as above. The late hook is not run a second time |
 | `app_map()` raises an exception      | A plain `500`                                             |
-| A placeholder or an extra is refused | A plain `500`                                             |
+| An extra is refused                  | A plain `500`                                             |
+| A placeholder is refused             | A `500` like any other. No early hook has run             |
 | The response cannot be sent          | A plain `500`, after the late hooks have run              |
 
 A `500` handler that calls `abort(500)` counts as one that raises. A file that fails outside `main()`
@@ -232,8 +233,12 @@ error that cannot be answered for another reason, such as a redirect to a locati
 
 `app_map()` runs before Cylinder knows which webapp the request belongs to, so no error handler file or
 hook can run for a failure there. The same goes for [what `app_map()` returns](reference.md#return-values)
-when it is refused, and for a [placeholder that is refused](routing.md#placeholders): the files of the
-request are not known yet.
+when it is refused: the files of the request are not known yet.
+
+A [placeholder that is refused](routing.md#placeholders) is found while Cylinder walks down the URL, before
+it runs any hook. The directories above the placeholder are known by then. So the `500` handler and the
+late hooks for the path of the directory that it is in, and for every path above that, run as for any
+error. With two placeholders in `users`, those are the files named `users` and the ones above them.
 
 A response that cannot be sent is found last of all. Werkzeug reads a `Location` as a URL when it writes
 the headers, and refuses one such as `//[`. The late hooks have run by then, so the plain `500` for it has
