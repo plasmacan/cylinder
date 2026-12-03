@@ -33,8 +33,8 @@ making a pull request.
 
 ## What CI does
 
-CI checks your branch and never changes it. It does not commit or push, so the head of a pull request is
-always a commit that you pushed.
+CI checks your branch and never changes your files. The one commit that it can add is a merge:
+`autoupdate.yaml` merges `main` into an open pull request when `main` moves ahead of it.
 
 On every pull request, and on every push to `main`, CI:
 
@@ -155,7 +155,8 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
 2.  In `docs-src/changelog.md`, rename the `Unreleased` section to the version number, and its headings
     from "since" the old version to "in" the new one. Headings must be unique within the page, which is why
     they carry the version.
-3.  Merge that change to `main`.
+3.  Merge that change to `main`, and wait for the testing workflow to pass there. That run is the only one
+    of the merged commit, and the only one on macOS. The release workflow runs no tests.
 4.  Publish a GitHub release whose tag is that version with a `v` before it, such as `v0.3.0`. The release
     workflow checks that the tag matches `__version__`, then uploads to Test PyPI and to PyPI.
 

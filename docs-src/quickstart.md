@@ -164,10 +164,15 @@ To use your own `404` page, add an error handler file named after the status cod
 `webapp1.404.py`:
 
 ```python
+from markupsafe import escape
+
 def main(request, response):
-    response.data = f"Nothing lives at {request.path}"
+    response.data = f"Nothing lives at {escape(request.path)}"
     return response
 ```
+
+The response of an error is HTML, and the path is text that the client chose, so the handler escapes it.
+`markupsafe` is installed with Werkzeug.
 
 The response still has the `404` status. The file only decides what it says.
 

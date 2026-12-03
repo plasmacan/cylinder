@@ -119,10 +119,15 @@ includes the `404` Cylinder raises itself for a URL that
 other:
 
 ```python
+from markupsafe import escape
+
 def main(request, response):
-    response.data = f"Nothing lives at {request.path}"
+    response.data = f"Nothing lives at {escape(request.path)}"
     return response
 ```
+
+The response of an error is HTML, and the path is text that the client chose, so the handler escapes it.
+`markupsafe` is installed with Werkzeug.
 
 The `response` it receives already has the right status code and Werkzeug's default body. The handler
 changes what it wants and returns it.
@@ -176,6 +181,10 @@ An exception that your code does not catch becomes a `500 Internal Server Error`
 traceback, and then runs the `500` error handler if there is one. If there is not, it returns Werkzeug's
 plain `500` page.
 
+An HTTP error that Werkzeug raises itself keeps its own status, and is handled as an `abort()` is, with no
+traceback. `request.form["name"]` raises a `400` when the form has no such field, and `request.get_json()`
+a `400` or a `415` for a body that is not JSON.
+
 A `500` handler chooses what the visitor is told, and has no logging to do. The traceback is in the log
 before the handler runs, whatever the handler then does:
 
@@ -199,7 +208,8 @@ failure you expect, use the most specific status that fits, such as `503`.
 ### Cylinder always answers
 
 Whatever goes wrong while handling a request, Cylinder returns a response and logs the traceback of the
-cause. An exception never reaches your WSGI server. These are the cases beyond a failing page handler:
+cause. An exception never reaches your WSGI server while Cylinder has the request. These are the cases
+beyond a failing page handler:
 
 | What fails                           | What the client gets                                      |
 | ------------------------------------ | --------------------------------------------------------- |
@@ -207,6 +217,8 @@ cause. An exception never reaches your WSGI server. These are the cases beyond a
 | The `500` handler itself raises      | A plain `500`. It runs only once                          |
 | A late hook raises                   | A `500`, as above. The late hook is not run a second time |
 | `app_map()` raises an exception      | A plain `500`                                             |
+| A placeholder or an extra is refused | A plain `500`                                             |
+| The response cannot be sent          | A plain `500`, after the late hooks have run              |
 
 A `500` handler that calls `abort(500)` counts as one that raises. A file that fails outside `main()`
 counts as one whose `main()` raises: a file with a syntax error, with an import that fails, or with no
@@ -219,7 +231,17 @@ are kept, the late hooks run on it, and whatever was registered with
 error that cannot be answered for another reason, such as a redirect to a location with a line break in it.
 
 `app_map()` runs before Cylinder knows which webapp the request belongs to, so no error handler file or
-hook can run for a failure there.
+hook can run for a failure there. The same goes for [what `app_map()` returns](reference.md#return-values)
+when it is refused, and for a [placeholder that is refused](routing.md#placeholders): the files of the
+request are not known yet.
+
+A response that cannot be sent is found last of all. Werkzeug reads a `Location` as a URL when it writes
+the headers, and refuses one such as `//[`. The late hooks have run by then, so the plain `500` for it has
+nothing of the response but its cleanup.
+
+What goes wrong after Cylinder has handed the response to the server is the server's to report: a generator
+that [streams a body](operations.md#streaming-a-response) and raises, or a function registered with
+`call_on_close()` that does.
 
 ### Aborting from an error handler or from `app_map()`
 
@@ -228,7 +250,8 @@ hook can run for a failure there.
 -   **In an error handler.** A `401` handler can send the visitor to a login page with
     `abort(302, "/login")`, and any handler can turn one status into another. Whatever an error handler
     aborts with is final: Cylinder sends Werkzeug's response for it and does not run another error handler.
-    That keeps two error handlers from passing a request back and forth.
+    That keeps two error handlers from passing a request back and forth. The one exception is `abort(500)`,
+    which counts as the handler raising: the `500` handler answers it.
 -   **In `app_map()`.** It can refuse or redirect a request before any webapp is chosen, for example
     `abort(503)` during maintenance.
 
@@ -287,9 +310,9 @@ For a request that ends in an error, Cylinder runs:
 3.  the most specific error handler for that status code, if there is one
 4.  the late hooks, from the URL back up
 
-When no page handler serves the request, there is nothing to run at step 2, and the error is the `404` or
-`405` that Cylinder raises in its place. The early hooks have already run by then. When an early hook is
-what raises the error, the early hooks below it are skipped along with the page handler.
+When no page handler serves the request, there is nothing to run at step 2, and the error is the `404`,
+`405`, or `501` that Cylinder raises in its place. The early hooks have already run by then. When an early
+hook is what raises the error, the early hooks below it are skipped along with the page handler.
 
 Given this layout:
 

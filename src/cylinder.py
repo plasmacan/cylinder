@@ -36,8 +36,10 @@ global_proxy = werkzeug_local("global_proxy")
 handler_code = {}
 # what follows the name in the filename of a page handler, a hook or an error handler
 handler_suffix = re.compile(r"\.(?:(?:page|tree)\.[^.]+|hook\.(?:early|late)|\d+)\.py$")
-# the same anywhere in a filename and in any letter case, as it is in admin.hook.early.py~, a copy of a hook
-handler_source = re.compile(handler_suffix.pattern.removesuffix("$"), re.IGNORECASE)
+# The name of a file that may hold the code of one: what says the kind of a handler file, in any letter
+# case, with a ".py" anywhere after it. So it is in admin.hook.early.py~ and admin.hook.early - Copy.py,
+# two copies of a hook.
+handler_source = re.compile(r"\.(?:(?:page|tree)\.|hook\.(?:early|late)|\d+\b).*\.py", re.IGNORECASE)
 # the filename of a page handler, as (name, kind, method): a method is put into it in lowercase letters
 page_file = re.compile(r"(.+)\.(page|tree)\.([a-z]+)\.py")
 # what is in a directory: see list_directory(), which makes one
@@ -157,12 +159,18 @@ def get_app(
                     # time. The late hooks above it still run, on that error.
                     response = handle_error(error, response, params, logger)
 
+            # What the server is given is made here, and not by calling the response, so that a response
+            # that cannot be sent fails here: werkzeug reads a Location as a URL when it writes the
+            # headers, and refuses one that is not.
+            body, status, headers = response.get_wsgi_response(environ)
+
         except Exception as error:
             # Not even handle_error() could answer, as when the headers of the response cannot be read.
             # Nothing of the response is kept but what it was told to do when it is closed.
             logger.error("".join(traceback.format_exception(error)))
             unanswered, response = response, werkzeug.exceptions.InternalServerError().get_response()
             response.call_on_close(unanswered.close)
+            body, status, headers = response.get_wsgi_response(environ)
 
         finally:
             ms = round((time.perf_counter() - start_time) * 1000)
@@ -170,7 +178,8 @@ def get_app(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
 
-        return response(environ, start_response)
+        start_response(status, headers)
+        return body
 
     app.logger = logger
     app.test_client = lambda: werkzeug.test.Client(app)
@@ -250,14 +259,16 @@ def handle_error(error, response, params, logger):
 
     Where the error cannot be answered either, as when the 500 handler raises, the answer is werkzeug's
     page for a 500. It takes the place of the response as any error does: the headers that were set are
-    kept, what was registered with call_on_close() still runs, and app() runs the late hooks on it.
+    kept, what was registered with call_on_close() still runs, and app() runs the late hooks on it. That
+    goes for what the handler that failed had set up as well: the response that is replaced is the last
+    one that a file was given, which process_module() keeps in params.
     """
     try:
         return answer_error(error, response, params, logger)
     except Exception as failure:
         logger.error("".join(traceback.format_exception(failure)))
         params["e"] = werkzeug.exceptions.InternalServerError(original_exception=failure)
-        return replace_response(response, params["e"].get_response())
+        return replace_response(params["response"], params["e"].get_response())
 
 
 def answer_error(error, response, params, logger):

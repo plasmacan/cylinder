@@ -68,8 +68,11 @@ the browser.
 **A handler file is not sent, and neither is a copy of one.** The one-line file server at the root of a
 site serves every file in the site. With every Python file let through, it sent the source of the hook at
 `/admin.hook.early.py`, and of every page. A section that is mostly files, with one page of its own, is as
-natural a layout, and its file server sent the source of that page. So a name that has the suffix of a
-handler file anywhere in it, in any letter case, is not sent: `handler_source` is the check.
+natural a layout, and its file server sent the source of that page. So a name is not sent if it has the
+part that says what a handler file is, in any letter case, with `.py` anywhere after it: `handler_source`
+is the check. It once asked for the whole suffix of a handler file, and missed the copy that a file manager
+makes of a hook, `admin.hook.early - Copy.py`. A Python file with such a part in its name that is no copy
+of a handler is not sent either, which is the safe side to be wrong on.
 
 ## A range is read from its first byte
 
@@ -160,6 +163,11 @@ database connection that way left one open for each such request.
 **`app()` still has an `except` of its own.** It is for a response that cannot be read at all, as one whose
 headers were set to a dictionary cannot. Nothing is copied from such a response, and no late hook is given
 it. What it was told to do when it is closed is still done.
+
+The same `except` is for a response that cannot be sent. What the server is given is made inside it, with
+`get_wsgi_response()`, and not by calling the response afterwards: Werkzeug reads a `Location` as a URL
+only when it writes the headers, and raises for one such as `//[`. That exception once went to the server,
+with nothing logged and nothing closed.
 
 ## A handler file as a module
 

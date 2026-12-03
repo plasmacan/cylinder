@@ -403,7 +403,23 @@ HANDLER_FILE_NAMES = [
     "admin.hook.early.py~",
     "users.page.get.py.bak",
     "users.page.get.pyc",
+    # and so has a copy that is named before the ".py", as a file manager and a hand name one
+    "admin.hook.early - Copy.py",
+    "admin.404 - Copy.py",
+    "users.page.get - Copy.py",
+    "Copy of users.page.get.py",
+    "admin.hook.late.bak.py",
+    "admin.hook.early_old.py",
+    "admin.404.old.py",
+    "docs.tree.get.old.py",
 ]
+
+
+@pytest.mark.parametrize("name", ["about.page.html", "site.tree.txt", "photo.2024.jpg", "notes.404.txt", "hook.early.md"])
+def test_file_with_a_word_of_a_handler_file_in_its_name_and_no_python_after_it_is_sent(tmp_path, caplog, name):
+    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, f"site/{name}": "hello"})
+
+    assert client.get(f"/{name}").text == "hello"
 
 
 @pytest.mark.parametrize("name", HANDLER_FILE_NAMES)
@@ -2025,6 +2041,53 @@ def test_request_whose_error_handling_fails_keeps_its_headers_its_late_hooks_and
     assert response.headers.getlist("Ran") == ["root-early", "root-late"]
     # what was registered with call_on_close() has run, and has run once
     assert closed == ["closed"]
+
+
+def test_what_a_500_handler_set_up_before_it_failed_is_kept_as_well(tmp_path, caplog):
+    handler = """\
+def main(response, closed):
+    response.headers["Ran"] = "500 handler"
+    response.call_on_close(lambda: closed.append("500 handler"))
+    1 / 0
+"""
+    closed = []
+    files = {"site.page.get.py": PAGE_THAT_FAILS, "site.500.py": handler}
+    response = _site_of(tmp_path, caplog, files, extras={"closed": closed}).get("/")
+    response.close()
+
+    assert (response.status_code, "<h1>Internal Server Error</h1>" in response.text) == (500, True)
+    assert response.headers["Ran"] == "500 handler"
+    assert closed == ["500 handler"]
+
+
+# Werkzeug reads a Location as a URL when it writes the headers of a response, which is after every hook
+# has run, and refuses one whose host it cannot read. Each of these starts with a slash, as a check on the
+# "next" of a login form asks.
+PAGES_WITH_A_RESPONSE_THAT_CANNOT_BE_SENT = {
+    "a redirect": 'def main(abort):\n    abort(302, "//[")\n',
+    "a header": 'def main(response):\n    response.headers["Location"] = "//[::bad"\n    return response\n',
+}
+
+
+@pytest.mark.parametrize("page", PAGES_WITH_A_RESPONSE_THAT_CANNOT_BE_SENT.values(), ids=PAGES_WITH_A_RESPONSE_THAT_CANNOT_BE_SENT)
+def test_response_that_cannot_be_sent_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog, page):
+    (tmp_path / "site.page.get.py").write_text(page)
+    closed = []
+
+    def app_map_func(response):
+        response.call_on_close(lambda: closed.append("closed"))
+        return tmp_path, "site"
+
+    # the exception does not reach the server, which is the test client here
+    response = cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client().get("/")
+    response.close()
+
+    assert (response.status_code, "<h1>Internal Server Error</h1>" in response.text) == (500, True)
+    assert "Location" not in response.headers
+    assert closed == ["closed"]
+    # the log has why, and the line for the request has the status that was sent
+    assert "ValueError" in caplog.text
+    assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 
 def test_request_that_nothing_can_answer_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog):

@@ -53,6 +53,7 @@ the files beside it whose names start with `webapp1.`
 | No page at a URL gives `404`; none for the method, `405` with `Allow`        | [Routing][nomatch]           |
 
 [fmt]: operations.md#where-logs-go
+[partial]: static-files.md#caching-and-partial-downloads
 [match]: routing.md#how-requests-are-matched
 [dynamic]: routing.md#dynamic-paths
 [placeholder]: routing.md#placeholders
@@ -68,7 +69,7 @@ the files beside it whose names start with `webapp1.`
 
 1.  `app_map()` chooses the webapp and supplies extra parameters.
 2.  The early hooks run, from the site root down to the URL.
-3.  The page handler runs. If no page handler serves the request, a `404` or `405` is raised here.
+3.  The page handler runs. If no page handler serves the request, a `404`, `405`, or `501` is raised here.
 4.  If anything raised an HTTP error, the matching error handler runs. An uncaught exception is a `500`,
     and its traceback is logged first.
 5.  The late hooks run, from the URL back up to the site root.
@@ -160,16 +161,17 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 
 ## Status codes Cylinder produces itself
 
-| Status | When                                                                        |
-| ------ | --------------------------------------------------------------------------- |
-| `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
-| `500`  | Two placeholders in one directory, or one with the name of a parameter      |
-| `500`  | An extra from `app_map()` with the name of a built-in parameter             |
-| `500`  | `app_map()`, a hook, or an error handler reads the body without opting in   |
-| `404`  | The URL has no page handler for any method, or `static_file` has no file    |
-| `405`  | The URL has one, but not for the method of the request                      |
-| `501`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |
-| others | Whatever a handler passes to `abort()`                                      |
+| Status                     | When                                                                        |
+| -------------------------- | --------------------------------------------------------------------------- |
+| `500`                      | An uncaught exception, an invalid return value, or an unavailable parameter |
+| `500`                      | Two placeholders in one directory, or one with the name of a parameter      |
+| `500`                      | An extra from `app_map()` with the name of a built-in parameter             |
+| `500`                      | `app_map()`, a hook, or an error handler reads the body without opting in   |
+| `404`                      | The URL has no page handler for any method, or `static_file` has no file    |
+| `405`                      | The URL has one, but not for the method of the request                      |
+| `501`                      | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |
+| `304`, `206`, `416`, `412` | `static_file`, for a [conditional or a range request][partial]              |
+| others                     | Whatever a handler passes to `abort()`                                      |
 
 Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`.
 

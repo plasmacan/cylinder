@@ -40,7 +40,9 @@ def app_map(request):
 app = cylinder.get_app(app_map, log_level=logging.INFO, request_id_header="X-Request-ID")
 ```
 
-and point the server at it, for example `gunicorn cylinder_main:app`.
+and point the server at it, for example `gunicorn cylinder_main:app`. Name a `request_id_header` only where
+[a proxy sets that header](operations.md#request-ids) on every request, as the nginx example below does,
+and leave the option out with no proxy.
 
 ## Behind a reverse proxy
 
@@ -155,6 +157,8 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host $host;
+        # the app above names this header as its request ID, so a client must not be the one to set it
+        proxy_set_header X-Request-ID $request_id;
     }
 }
 ```

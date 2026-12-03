@@ -199,8 +199,9 @@ let in.
 ### Handlers must return the same response object
 
 Cylinder creates one `response` for the request and passes that same object through hooks, page handlers,
-and error handlers. Your code must modify that object and return it, or return a `str` or `bytes` body for
-Cylinder to put on it. It must not create and return a different response object.
+and error handlers, until an error [takes its place](errors.md#what-survives-an-abort). Your code must
+modify that object and return it, or return a `str` or `bytes` body for Cylinder to put on it. It must not
+create and return a different response object.
 
 This is correct:
 

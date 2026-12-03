@@ -56,6 +56,10 @@ def test_ci_tests_the_oldest_versions_that_the_package_and_the_docs_allow():
     assert min(listed_pythons, key=lambda version: tuple(map(int, version.split(".")))) == oldest_python
     assert f'target-version = "py{oldest_python.replace(".", "")}"' in pyproject
 
+    # requirements.txt is compiled from requirements.in, and the first CI job tests with what it pins
+    requirements = (REPO / "requirements.in").read_text(encoding="utf-8").splitlines()
+    assert f"werkzeug>={oldest_werkzeug},<{first_werkzeug_not_allowed}" in requirements
+
     assert f'python-version: "{oldest_python}"' in workflow
     assert f'"werkzeug=={oldest_werkzeug}"' in workflow
     assert f"Python {oldest_python} or newer" in reference

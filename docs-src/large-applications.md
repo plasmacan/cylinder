@@ -89,10 +89,11 @@ A handler's job is to read the request, call the application's logic, and build 
 # store/account/orders/{order_id}.page.get.py
 from shop import orders
 
-def main(order_id, abort, db, render_template, g):
+def main(order_id, response, abort, db, render_template, g):
     order = orders.find(db, g.user, order_id)
     if order is None:
         abort(404)
+    response.content_type = "text/html; charset=utf-8"
     return render_template("order.html", order=order)
 ```
 
@@ -151,13 +152,13 @@ tool that share a database can live in separate directories and still share the 
 
 A few habits make a big tree easy to move around in.
 
--   **To find the code for a URL, build the path.** `/store/account/orders/1234` is handled by
-    `store/account/orders/1234.page.get.py`. Nobody names a file for one order, so look in that directory
-    for the name in braces instead: `{order_id}.page.get.py`. If neither is there, the nearest `.tree.`
-    file up the tree answers, and if there is none the URL is a `404`.
+-   **To find the code for a URL, build the path.** In the `store` webapp, `/account/orders/1234` is
+    handled by `store/account/orders/1234.page.get.py`. Nobody names a file for one order, so look in that
+    directory for the name in braces instead: `{order_id}.page.get.py`. If neither is there, the nearest
+    `.tree.` file up the tree answers, and if there is none the URL is a `404`.
 -   **To see what else runs for a URL, list the directories above it.** Files with `.hook.` in their names
-    are hooks, and files named for a status code are error handlers. Every hook applies, and the closest
-    error handler.
+    are hooks, and files named for a status code are error handlers. Every hook that is named for a part of
+    the URL applies, and the closest error handler.
 -   **To see what a handler depends on, read its signature.**
 -   **To find every page that uses something, search for the parameter name.** Handlers ask for
     dependencies by name, so `db` or `render_template` is a reliable search term.
@@ -178,8 +179,8 @@ shows how to set it up.
     request.
 -   **Test each section through the [test client](testing.md).** It exercises the real routing, hooks, and
     error handlers, so a test can assert that every page under `/account` redirects without a login.
--   **Test the hooks you rely on.** When a section gains its own hook, a test that it still rejects an
-    anonymous request guards against the root hook no longer applying there.
+-   **Test the hooks you rely on.** A hook applies by its name and its place, so a test that a section
+    still rejects an anonymous request guards against a hook that was renamed or moved off the path.
 
 ## Limits to know about
 

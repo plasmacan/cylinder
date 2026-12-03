@@ -103,7 +103,10 @@ That includes the `404` or `405` for a request that no page handler serves: the 
 Cylinder turns the request down.
 
 Prefer a late hook at the root for headers that must not be missing or changed. It runs last on every
-response, after every other hook, and it gets the final say over anything they or a handler set.
+response that the webapp answers, after every other hook, and it gets the final say over anything they or a
+handler set. No hook runs for a [plain `500`](errors.md#cylinder-always-answers) that is answered before
+the files of the request are known, as for a failure in `app_map()`, so a header that must be on that too
+is set in your proxy.
 
 The reverse also applies: a header set before an abort stays on the error response. Do not set
 `Cache-Control: public` or a similar success-only header before the last point where a handler might abort,

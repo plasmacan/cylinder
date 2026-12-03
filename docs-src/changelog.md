@@ -71,8 +71,20 @@ upgrade.
     nothing of the response before it. The headers that hooks had set were gone, no late hook ran, and what
     was registered with `response.call_on_close()` never ran, so a site that closes its database connection
     that way left one open for each such request. The same happened for a redirect to a location with a
-    line break in it. The `500` now takes the place of the response as any error does: see
+    line break in it. The `500` now takes the place of the response as any error does, and what the `500`
+    handler itself had set or registered before it failed is kept as well: see
     [Cylinder always answers](errors.md#cylinder-always-answers).
+-   **A response that cannot be sent is answered by Cylinder.** Werkzeug reads a `Location` as a URL when
+    it writes the headers of a response, and raises for one that it cannot read, such as `//[`. That was
+    after Cylinder had finished with the request, so the exception went to the WSGI server: nothing was
+    logged, and what was registered with `response.call_on_close()` never ran. A redirect to the `next` of
+    a login form could be made to do it by whoever wrote the link. Such a response is now a plain `500`,
+    logged, with its cleanup.
+-   **A copy of a hook or of an error handler is not sent.** `static_file` held back a file whose name had
+    the whole suffix of a handler file in it, as `admin.hook.early.py~` has. A copy that is named before
+    the `.py` did not: a file server sent the source of `admin.hook.early - Copy.py`, which is what Windows
+    names a copy, and of `admin.404.old.py`. A name is now held back if it has the part that says what a
+    handler file is, with `.py` anywhere after it.
 -   **An error is not saved as the download that it took the place of.** A `Content-Disposition` header
     that was set before a request was aborted stayed on the error response, and on a redirect and on the
     `500` for an uncaught exception. So where a late hook refused a download, a browser saved the error

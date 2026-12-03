@@ -142,7 +142,8 @@ def main(request, response, abort, logger):
 ## The order of a request
 
 1.  `app_map()` chooses the webapp and supplies the extra parameters. The hooks and the error handlers
-    belong to the webapp, so none of them runs for a request that `app_map()` itself aborts or fails on.
+    belong to the webapp, so none of them runs for a request that `app_map()` itself aborts or fails on, or
+    for the `500` of an extra or a placeholder that is refused.
 2.  The early hooks run, from the root of the site down to the URL. An `abort()` in one skips the rest of
     them and the page handler.
 3.  The page handler runs. Where no page handler serves the request, Cylinder aborts here: with a `404`
@@ -252,8 +253,8 @@ braces must be a Python identifier, and must not be the name of another paramete
 
 **Render a template.** In `cylinder_main.py`, make a `jinja2.Environment` once, with a `FileSystemLoader`
 on the absolute path of the `templates` directory and `autoescape=jinja2.select_autoescape()`, and pass a
-function `render_template(name, **context)` through `app_map()`. A handler asks for `render_template`, sets
-the content type, and puts what it renders in the body.
+function `render_template(template_name, **context)` through `app_map()`. A handler asks for
+`render_template`, sets the content type, and puts what it renders in the body.
 
 **Protect a section.** Add `<section>.hook.early.py` beside the directory of the section, and abort in it.
 It covers `/<section>` and everything beneath it, including pages added later, so no page checks for
@@ -317,8 +318,8 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 -   **Find the handler of a URL by building its path, and not by searching.** Then check with a directory
     listing: `/store/account/orders/12` is `store/account/orders/12.page.get.py`, or the placeholder in
     that directory, or the nearest `.tree.` file upward.
--   **Find what else runs for a URL by listing the directories above it.** Every file with `.hook.` in its
-    name applies, and of the files named for a status, the closest one does.
+-   **Find what else runs for a URL by listing the directories above it.** Every `.hook.` file that is
+    named for a part of the URL applies, and of the files named for a status, the closest one does.
 -   **Read only the handler and what its signature names.** Every dependency is a parameter, and the extras
     come from `app_map()` in `cylinder_main.py`. Put logic in ordinary packages, and keep handlers thin.
 

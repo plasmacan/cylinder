@@ -11,4 +11,4 @@ pytest-cov
 pip-tools
 twine
 pyyaml
-werkzeug
+werkzeug>=3.1.7,<3.2

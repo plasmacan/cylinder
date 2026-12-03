@@ -80,7 +80,11 @@ browsers and download tools build from them:
 | -------------------------------------- | --------------------------------------------------------- |
 | `If-None-Match` or `If-Modified-Since` | `304 Not Modified` with no body, if the file is unchanged |
 | `Range: bytes=...`                     | `206 Partial Content` with just that part of the file     |
-| A range that starts past the end       | `416 Range Not Satisfiable`                               |
+| A range that cannot be served          | `416 Range Not Satisfiable`                               |
+| `If-Match` with another `ETag`         | `412 Precondition Failed`, with the file as its body      |
+
+A range cannot be served if it starts past the end of the file, if the request asks for more than one
+range, or if Werkzeug cannot read the header.
 
 So a browser that already has a file downloads it again only when it has changed, a video can be seeked,
 and an interrupted download can resume.
@@ -100,20 +104,21 @@ that a changed file has a new URL.
 
 A [late hook](hooks.md) runs on every response under its directory, on errors and redirects as well as on
 files. Cylinder chooses the answer to a static file request when it serves the file, before the late hook
-runs. When a file is served, the hook sees one of four statuses:
+runs. When a file is served, the hook sees one of five statuses:
 
 | Status | When                                              |
 | ------ | ------------------------------------------------- |
 | `200`  | The whole file is sent                            |
 | `206`  | Part of the file is sent, for a `Range` request   |
 | `304`  | The client's copy is current, and no body is sent |
-| `416`  | The `Range` asked for starts past the end         |
+| `416`  | The `Range` asked for cannot be served            |
+| `412`  | An `If-Match` named another `ETag`                |
 
 A hook that should apply whenever the file is the answer needs to accept `200`, `206`, and `304`. One that
 checks for `200` alone stops applying once browsers have the file and start receiving `304`.
 
 Because the choice is already made, a late hook can change the headers of a `304`, but changing the `ETag`
-or `Last-Modified` there does not change which of the four was chosen.
+or `Last-Modified` there does not change which of the five was chosen.
 
 ## Pre-compressed assets
 
@@ -175,8 +180,9 @@ them:
 
 -   **Handler files.** A file with the name of a page handler, a hook, or an error handler, such as
     `users.page.get.py`, `admin.hook.early.py`, or `webapp1.404.py`. It is code that runs in the site, and
-    its source is never sent. The name counts in any letter case and anywhere in a filename, so a leftover
-    copy such as `admin.hook.early.py~` or `users.page.get.py.bak` is covered too.
+    its source is never sent. The name counts in any letter case, and so does any name that has the part
+    which says what the file is, with `.py` anywhere after it. So a leftover copy such as
+    `admin.hook.early.py~`, `users.page.get.py.bak`, or `admin.hook.early - Copy.py` is covered too.
 -   **Hidden files.** Any path with a segment that starts with a dot, such as `/.env` or `/.git/config`.
 -   **Links.** A symbolic link, or a junction on Windows, and everything reached through one. A link is
     passed over as code too: a handler or a hook that is a link does not run.
