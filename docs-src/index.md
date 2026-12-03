@@ -193,6 +193,7 @@ wait, and a process for each core.
 -   [Reference](reference.md): every filename pattern, parameter, and option on one page
 -   [Security](security.md): what to check before putting an app on the internet
 -   [Changelog](changelog.md): what changed in each release
+-   [Design notes](design.md): why the framework itself is written the way it is
 -   [Contributing](general/contributing.md): how to work on Cylinder itself
 
 ## Using Cylinder with an AI coding assistant

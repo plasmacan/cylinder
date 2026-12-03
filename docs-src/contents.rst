@@ -28,6 +28,7 @@ Table Of Contents
 
     reference
     security
+    design
     changelog
     changelog-older
     ai-assistants

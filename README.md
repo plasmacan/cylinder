@@ -181,7 +181,8 @@ The documentation also has a [quickstart](https://plasmacan.github.io/cylinder/q
 
 Bug reports and pull requests are welcome. The
 [contributing guide](https://plasmacan.github.io/cylinder/general/contributing/) explains how to set up the
-tools and what CI checks.
+tools and what CI checks, and the [design notes](https://plasmacan.github.io/cylinder/design/) say why the
+code is written the way it is.
 
 ## License
 

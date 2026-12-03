@@ -40,6 +40,10 @@ upgrade.
     [security checklist](security.md#behind-a-proxy) says so too.
 -   The contributing guide describes a third job in CI, which runs the tests on Windows and on macOS. The
     tests for junctions and for names in another letter case ran only on the machine of whoever ran them.
+-   [Design notes](design.md) is a new page for someone who reads or changes the framework itself. It says
+    why the code is written the way it is, with what was measured and what was considered and not done: why
+    a name is looked up in a listing, what is kept between requests, and why a handler file is run for
+    every request. The longer of those reasons were comments in the code, and the code is shorter for it.
 
 ## 0.8.0
 

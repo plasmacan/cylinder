@@ -1,19 +1,9 @@
 """
-Cylinder is a small, opinionated WSGI web framework built on top of werkzeug.
+Cylinder is a small WSGI web framework built on werkzeug, in which the filesystem is the routing table: a
+URL is handled by the file whose path matches it.
 
-It is designed for developers who want web applications to stay simple,
-readable, and predictable. By keeping routing visible in the filesystem and avoiding unnecessary
-abstractions, Cylinder makes applications easier to reason about and easier to troubleshoot.
-
-Key features include:
-
-- File-based routing that reflects the URL structure on disk
-- Minimal configuration and explicit application wiring
-- Support for hooks, custom error handlers, and method-based routing via filenames
-
-Cylinder aims to provide just enough structure to guide development without
-hiding how the application works.
-
+This file is the whole framework. Its comments say what the code does. Where the reason for it is longer
+than a comment should be, it is in the design notes: https://plasmacan.github.io/cylinder/design/
 """
 
 import importlib.util
@@ -43,13 +33,11 @@ __version__ = "v0.8.0"
 
 werkzeug_local = werkzeug.local.Local()
 global_proxy = werkzeug_local("global_proxy")
-# what the modules of each handler file used so far are made from, as {path: (version, spec, code)}; see
-# get_code()
+# the compiled code of each handler file used so far, as {path: (version, spec, code)}; see get_code()
 handler_code = {}
 # what follows the name in the filename of a page handler, a hook or an error handler
 handler_suffix = re.compile(r"\.(?:(?:page|tree)\.[^.]+|hook\.(?:early|late)|\d+)\.py$")
-# the filename of a hook as one was named when hooks were named for a method, as (name, early or late);
-# see list_directory()
+# the filename of a hook from before 0.7.0, when one was named for a method, as (name, early or late)
 old_hook_file = re.compile(r"(.+)\.(early|late)\.[a-z]+\.py")
 # the filename of a page handler, as (name, kind, method): a method is put into it in lowercase letters
 page_file = re.compile(r"(.+)\.(page|tree)\.([a-z]+)\.py")
@@ -88,10 +76,9 @@ def get_app(
 
     def app(environ, start_response):
         request = werkzeug.wrappers.Request(environ, shallow=True)
+        # perf_counter() only goes forward, where the system clock can be set while a request runs
+        start_time = time.perf_counter()
         werkzeug_local.global_proxy = SimpleNamespace()
-        # Not time.time(): that is the system clock, which can be set while a request runs. This clock
-        # only goes forward.
-        global_proxy.start_time = time.perf_counter()
         # Random, not taken from the clock: requests in other threads and worker processes can start in
         # the same instant, and each needs an ID of its own.
         global_proxy.request_id = (
@@ -99,7 +86,7 @@ def get_app(
         )
         # no handler file can be found until app_map() has chosen a site; see get_levels()
         global_proxy.levels = []
-        params = global_proxy.param_dict = {"request": request, "abort": abort, "logger": logger}
+        params = {"request": request, "abort": abort, "logger": logger}
         request_line = (
             request.remote_addr,
             request.method,
@@ -131,7 +118,9 @@ def get_app(
                 # leave out of. The slash at the start is not compared, because a server may pass the
                 # root of the site as an empty path.
                 is_canonical = url_path.removeprefix("/") == "/".join(segments)
-                early_hooks, page, late_hooks, methods = get_processors(request.method, is_canonical)
+                early_hooks, page, late_hooks, methods = get_processors(
+                    request.method, is_canonical, params
+                )
                 for early_hook in early_hooks:
                     response = process_module(early_hook, response, params, logger)
                 if not page:
@@ -154,7 +143,7 @@ def get_app(
             response = werkzeug.exceptions.InternalServerError().get_response()
 
         finally:
-            ms = round((time.perf_counter() - global_proxy.start_time) * 1000)
+            ms = round((time.perf_counter() - start_time) * 1000)
             logger.info(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
@@ -172,9 +161,8 @@ def get_app(
 def configure_logging(log_level, log_handler):
     """Return the logger that every app logs through, set up to write to log_handler.
 
-    A record is written by the thread that logs it, before the call that logs it returns: handing each
-    record to a thread of its own cost more than writing it. For a handler that is slow, the standard
-    library has QueueHandler, which does hand its records to another thread.
+    A record is written by the thread that logs it, before the call that logs it returns. For a handler
+    that is slow, the standard library has QueueHandler, which hands its records to another thread.
     """
     log_handler.setFormatter(log_formatter)
     logger = logging.getLogger("cylinder")
@@ -244,11 +232,9 @@ def process_module(module, response, params, logger, shallow_request=True):
 
     Only a page handler is given a request whose body it can read. In a hook or an error handler the
     request is shallow, and reading the body raises an error unless the code sets request.shallow to
-    False first. So nothing is done with the body of a request before the early hooks have let it in, or
-    after something has turned it away, unless the code that does it says so. That holds for every
-    request, so that a late hook which reads the body fails the first time it runs, and not the first
-    time a visitor is turned away. It is set again for each module: what one of them allows itself does
-    not carry over to the next.
+    False first. So nothing is done with the body of a request that has not been let in, unless the code
+    that does it says so. It is set again for each module: what one of them allows itself does not carry
+    over to the next.
     """
     params["response"] = response
     if not module:
@@ -319,11 +305,8 @@ def get_module(path):
     looks there for the module of the class: dataclasses does, to read an annotation that is a string.
     The name is taken out again when the code has run, which leaves nothing of a request behind.
 
-    The name is the path of the file. Each request makes a module of its own from a file, so while
-    another request is running the same file, the name is the path with a number after it. No request
-    waits for a name: a file that is slow to run would hold up the others. And a name is not made new
-    for each request, because some things are kept under the name of a module for as long as the
-    process runs, as the logger that logging.getLogger(__name__) makes is.
+    The name is the path of the file, with a number after it while another request is running the same
+    file. No request waits for another, and no name is used once and left behind.
     """
     if not path:
         return None
@@ -345,12 +328,9 @@ def get_module(path):
 def get_code(path):
     """Return (spec, code) for a handler file: what a module of it is made from, and its compiled code.
 
-    Both are made only when the file has changed, and every request for the file uses the same two.
-    Compiling is most of the cost of loading a file, and the code is still run for every request, so a
-    handler file keeps no state between requests. The code is compiled from the source and not taken
-    from python's bytecode cache: that cache compares modification times in whole seconds, so it misses
-    an edit that keeps the file's length and is made within a second of the last one. The code of a file
-    that was saved a moment ago is not kept either, for the same reason: see is_settled().
+    Both are made only when the file has changed, and every request for the file uses the same two. The
+    code is still run for every request, so a handler file keeps no state between requests. It is
+    compiled from the source, and not taken from python's bytecode cache, which misses some edits.
     """
     stat = os.stat(path)
     version = (stat.st_mtime_ns, stat.st_size)
@@ -373,7 +353,7 @@ def is_settled(mtime_ns):
     return time.time_ns() - mtime_ns > 2 * 10**9
 
 
-def get_processors(http_method, is_canonical):
+def get_processors(http_method, is_canonical, params):
     # HEAD is answered by the GET files unless a head-specific file exists at the same path.
     # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
     methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
@@ -392,7 +372,7 @@ def get_processors(http_method, is_canonical):
     page, remainder = find_page([*methods, "default"] if methods and is_canonical else [])
 
     if page:
-        global_proxy.param_dict["remainder"] = remainder
+        params["remainder"] = remainder
 
     late_hooks = find_hooks("late")
 
@@ -417,9 +397,8 @@ def turn_down(abort, methods, is_canonical):
 def allowed_methods():
     """Return the methods that the URL has a page for, as an Allow header lists them.
 
-    They are the methods that find_page() could find a file for: those of the "page" and "tree" files at
-    the path of the URL, and of the "tree" files above it. None of the files is a "default" one, which
-    would have served the request.
+    They are the methods of the files that find_page() looks for. None of those is a "default" file,
+    which would have served the request.
     """
     methods = set()
     for depth, (_, name, listing) in enumerate(global_proxy.levels):
@@ -485,17 +464,15 @@ def get_levels(site_dir, site_name, segments, params):
 
     The site comes first. The handler files of a level are named after name, their paths start with
     path, and listing is the listing of the directory they are in. Each directory is read once, here, and
-    whatever is looked up later is looked up in these listings. So a request sees one state of every
-    directory, and the filesystem is never asked about a name. A listing has each name once, in the
-    spelling it has on disk, and has no links in it: a file that could also be opened in another letter
-    case, by a short name or through a link is found by one URL only.
+    whatever is looked up later is looked up in these listings: the filesystem is never asked about a
+    name. A listing has each name once, in the spelling it has on disk, and has no links in it. So a file
+    that could also be opened in another letter case, by a short name or through a link is found by one
+    URL only.
 
-    The file for a path is in the directory above it, so nothing can match below a directory that does
-    not exist under that exact name, and the levels stop there. The work done for a request then depends
-    on how deep the site is, and not on how long a URL the client sends.
-
-    Where a placeholder stands for a segment, name is the placeholder, and the segment is added to params
-    as the value of the parameter the placeholder names.
+    The levels stop at the first segment that is not a directory under that exact name, so the work done
+    for a request depends on how deep the site is, and not on how long a URL the client sends. Where a
+    placeholder stands for a segment, name is the placeholder, and the segment is added to params as the
+    value of the parameter that the placeholder names.
     """
     levels = [get_site_level(site_dir, site_name)]
     for segment in segments:
@@ -574,9 +551,8 @@ def list_directory(directory):
     that are placeholders. pages is {name: {(kind, method)}} for the page handlers among the files, where
     users.page.get.py is ("page", "get") for "users".
 
-    A hook was named for a method once, as admin.early.default.py. A file that still has such a name is
-    an error, and not a file that is passed over: a hook that was not renamed would no longer run, and
-    what it checks would go unchecked with nothing to show for it.
+    A file that still has the name of a hook from before 0.7.0, as admin.early.default.py has, is an
+    error and is not passed over: the hook would no longer run, with nothing to show for it.
     """
     kinds, names, pages = {}, set(), {}
     with os.scandir(directory) as entries:
@@ -672,16 +648,13 @@ def static_file(request, response, abort):
     mimetype, content_encoding = mimetypes.guess_type(path, strict=False)
     response.mimetype = mimetype or "application/octet-stream"
     # A compressed file is described as what is inside it, with its compression as the encoding, so
-    # that a page can use a pre-compressed asset such as script.js.br directly. The cost is that a
-    # browser also decompresses a download such as backup.tar.gz in transit; the docs show how a
-    # handler that calls this one opts a directory out.
+    # that a page can use a pre-compressed asset such as script.js.br directly.
     if content_encoding:
         response.content_encoding = content_encoding
     response.content_length = stat.st_size
     response.last_modified = stat.st_mtime
     response.set_etag(f"{stat.st_mtime_ns:x}-{stat.st_size:x}")
-    # A browser must check with the server before reusing its copy, so that an edited file is never
-    # shown stale. The check is cheap: an unchanged file is answered with a 304 and no body.
+    # a browser has to ask before it reuses its copy, so that an edited file is never shown stale
     response.cache_control.no_cache = True
     response.response = read_file_in_chunks(path)
     # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416

@@ -262,6 +262,8 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
 -   Every filename, parameter, and option in tables:
     <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>
 -   A pre-deployment checklist: <https://plasmacan.github.io/cylinder/_sources/security.md.txt>
+-   Why Cylinder itself is written the way it is, for work on the framework and not on an app:
+    <https://plasmacan.github.io/cylinder/_sources/design.md.txt>
 -   What changed between versions: <https://plasmacan.github.io/cylinder/_sources/changelog.md.txt>
 -   What changed before 0.5.0: <https://plasmacan.github.io/cylinder/_sources/changelog-older.md.txt>
 

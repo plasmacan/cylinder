@@ -129,6 +129,9 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
 -   **Keep the framework as small as the documentation says.** The README and the home page say that
     Cylinder is less than 400 lines of code. A test counts the lines of `src/cylinder.py`, leaving out
     blank lines, comments, and docstrings, and fails when the count reaches the number those pages give.
+-   **Keep the comments short too.** A comment in `src/cylinder.py` says what the code does, and gives a
+    reason that fits in a line or two. A longer reason goes into the [design notes](../design.md): what was
+    measured, and what was considered and not done. Read that page before you change the file.
 -   **Run the examples.** Code in the documentation should be code that was run.
 
 ## Releasing
