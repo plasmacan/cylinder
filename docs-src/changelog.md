@@ -7,6 +7,21 @@ upgrade.
 
 ### Changed since 0.8.0
 
+-   **Cylinder is installed with a Werkzeug older than 3.2.** The package asked for 3.1.7 or newer, with no
+    upper bound, so an installed copy would have taken any later Werkzeug as it came, the one that takes
+    away what `static_file` calls among them. It now allows the releases that its tests have run on. The
+    [design notes](design.md#what-is-not-asked-of-werkzeug) say why, and when the bound is raised.
+-   **A log handler keeps a formatter of its own.** `get_app()` gave its format to every handler that it
+    was passed, so a handler that came with a formatter lost it, and the format could be changed only by
+    replacing `cylinder.log_formatter`. A handler that has a formatter now keeps it, and that is how the
+    format is changed: see [Where logs go](operations.md#where-logs-go). A handler that has none is given
+    Cylinder's format, as before. The handler of pytest's `caplog` has one, so `caplog.text` is in pytest's
+    format where it was in Cylinder's.
+-   **An extra parameter cannot have the name of one that Cylinder passes itself.** Where `app_map()`
+    returned an extra named `logger` or `abort`, it took the place of Cylinder's own for every handler. One
+    named `e`, `remainder`, or `response` was dropped without a word, and one named `request` made every
+    request a `500`. Each is now a `500` whose log names the extra, as
+    [a placeholder](routing.md#placeholders) with such a name already was.
 -   **`site_name` is the name of one webapp, and not a path.** The second value that `app_map()` returns
     was joined to the first as a path, so it could be `"group/site"`, an absolute path, or empty. A path
     could start a site below the hooks at its root, an absolute one served a directory outside `site_dir`,
@@ -36,10 +51,19 @@ upgrade.
     app has the two attributes that the reference lists.
 -   **The module says its version, and nothing else about itself.** `cylinder.__author__`, `__credits__`,
     `__email__`, `__status__`, `__license__`, and `__copyright__` are gone. The package metadata has the
-    authors and the license, and two of the six disagreed with it. `cylinder.__version__` is as it was.
+    authors and the license, and two of the six disagreed with it.
+-   **`cylinder.__version__` is the number alone.** It was `"v0.8.0"`, where the package metadata, and so
+    `pip`, said `0.8.0`. It is now `"0.8.0"`. The tag of a release keeps its `v`.
 
 ### Fixed since 0.8.0
 
+-   **A request whose error handling fails keeps its headers, its late hooks, and its cleanup.** Where the
+    `500` handler raised, called `abort(500)`, or could not be run, Cylinder sent a new `500` that had
+    nothing of the response before it. The headers that hooks had set were gone, no late hook ran, and what
+    was registered with `response.call_on_close()` never ran, so a site that closes its database connection
+    that way left one open for each such request. The same happened for a redirect to a location with a
+    line break in it. The `500` now takes the place of the response as any error does: see
+    [Cylinder always answers](errors.md#cylinder-always-answers).
 -   **An error is not saved as the download that it took the place of.** A `Content-Disposition` header
     that was set before a request was aborted stayed on the error response, and on a redirect and on the
     `500` for an uncaught exception. So where a late hook refused a download, a browser saved the error

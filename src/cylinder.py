@@ -27,7 +27,7 @@ import werkzeug.test
 import werkzeug.wrappers
 
 # Copyright 2026, The Plasma Foundation Inc. Licensed under the Apache License 2.0.
-__version__ = "v0.8.0"
+__version__ = "0.8.0"
 
 
 werkzeug_local = werkzeug.local.Local()
@@ -71,9 +71,9 @@ headers_left_behind = frozenset(
     "repr-digest digest x-accel-redirect x-sendfile".split()
 )
 
+# The format of a log handler that has no formatter of its own: see configure_logging().
 log_formatter = logging.Formatter(
-    "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n",
-    "%Y-%m-%d %H:%M:%S%z",
+    "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n"
 )
 
 
@@ -116,8 +116,7 @@ def get_app(
         try:
             try:
                 app_map_response = run_func_with_dict(params, app_map, "app_map()")
-                site_dir, site_name, appended_args = (*app_map_response, None)[:3]
-                params.update(appended_args or {})
+                site_dir, site_name, extras = (*app_map_response, None)[:3]
                 # there is no exception yet; set here so that handlers can always ask for "e"
                 params["e"] = None
 
@@ -129,7 +128,9 @@ def get_app(
                 segments = global_proxy.segments = get_url_segments(url_path)
                 # nothing in the URL is accounted for until get_processors() matches a page handler
                 params["remainder"] = list(segments)
-                # every parameter is in params by now, so that a placeholder cannot take the name of one
+                # Cylinder's own parameters are all in params by now, so that an extra cannot take the
+                # name of one. The extras follow, so that a placeholder cannot take the name of either.
+                add_extras(params, extras or {})
                 global_proxy.levels = get_levels(site_dir, site_name, segments, params)
 
                 # A URL is served in one spelling only: the one that get_url_segments() had nothing to
@@ -156,9 +157,11 @@ def get_app(
                     response = handle_error(error, response, params, logger)
 
         except Exception as error:
-            # the error handling itself failed, for example in a 500 handler that raises
+            # Not even handle_error() could answer, as when the headers of the response cannot be read.
+            # Nothing of the response is kept but what it was told to do when it is closed.
             logger.error("".join(traceback.format_exception(error)))
-            response = werkzeug.exceptions.InternalServerError().get_response()
+            unanswered, response = response, werkzeug.exceptions.InternalServerError().get_response()
+            response.call_on_close(unanswered.close)
 
         finally:
             ms = round((time.perf_counter() - start_time) * 1000)
@@ -176,13 +179,30 @@ def get_app(
     return app
 
 
+def add_extras(params, extras):
+    """Add the extra parameters that app_map() returned to the ones that Cylinder passes itself.
+
+    An extra with the name of one of those is an error, as a placeholder with it is. It took the place of
+    the logger or of abort() for every handler, or was dropped without a word.
+    """
+    for name in extras:
+        if name in params:
+            raise ValueError(
+                f"app_map() returns an extra parameter named {name!r}, which has the name of another "
+                "parameter: one that Cylinder passes itself"
+            )
+    params.update(extras)
+
+
 def configure_logging(log_level, log_handler):
     """Return the logger that every app logs through, set up to write to log_handler.
 
-    A record is written by the thread that logs it, before the call that logs it returns. For a handler
-    that is slow, the standard library has QueueHandler, which hands its records to another thread.
+    A handler that has a formatter keeps it, and one that has none is given log_formatter. A record is
+    written by the thread that logs it, before the call that logs it returns. For a handler that is slow,
+    the standard library has QueueHandler, which hands its records to another thread.
     """
-    log_handler.setFormatter(log_formatter)
+    if log_handler.formatter is None:
+        log_handler.setFormatter(log_formatter)
     logger = logging.getLogger("cylinder")
     logger.propagate = False
     logger.setLevel(log_level)
@@ -205,7 +225,22 @@ def add_request_fields(record):
 
 
 def handle_error(error, response, params, logger):
-    """Return the response for an exception raised by app_map(), a hook or a handler."""
+    """Return the response for an exception raised by app_map(), a hook or a handler.
+
+    Where the error cannot be answered either, as when the 500 handler raises, the answer is werkzeug's
+    page for a 500. It takes the place of the response as any error does: the headers that were set are
+    kept, what was registered with call_on_close() still runs, and app() runs the late hooks on it.
+    """
+    try:
+        return answer_error(error, response, params, logger)
+    except Exception as failure:
+        logger.error("".join(traceback.format_exception(failure)))
+        params["e"] = werkzeug.exceptions.InternalServerError(original_exception=failure)
+        return replace_response(response, params["e"].get_response())
+
+
+def answer_error(error, response, params, logger):
+    """Return the response for an exception, from the error handler file for its status if there is one."""
     if not isinstance(error, werkzeug.exceptions.HTTPException):
         original, error = error, werkzeug.exceptions.InternalServerError(original_exception=error)
         error.__cause__ = original  # so that a logged traceback shows what was actually raised
@@ -225,7 +260,7 @@ def handle_error(error, response, params, logger):
     except werkzeug.exceptions.InternalServerError as handler_error:
         if is_server_error:
             # The handler that failed is the 500 handler. It is not asked to answer for its own failure,
-            # so that whatever it does, such as raising an alert, happens once. app() sends a plain 500.
+            # so that whatever it does, such as raising an alert, happens once. handle_error() answers.
             raise
         # an exception in any other error handler is a 500 error, and is handled like any other one
         return handle_error(handler_error, response, params, logger)

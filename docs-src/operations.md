@@ -123,19 +123,24 @@ Two options on `get_app()` control output:
 -   `log_handler` sets the destination. It defaults to a `StreamHandler` writing to standard error. Pass
     any `logging.Handler`: a file handler, an SMTP handler, or `logging.NullHandler()` to silence logging.
 
-To change the format, replace `cylinder.log_formatter` before calling `get_app()`. This is the default:
+To change the format, give the handler a formatter of its own before you pass it. A handler that has one
+keeps it, and one that has none is given Cylinder's. This handler has the format that Cylinder gives:
 
 ```python
 import cylinder
 import logging
+import sys
 
-cylinder.log_formatter = logging.Formatter(
-    "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n",
-    "%Y-%m-%d %H:%M:%S%z",
-)
+log_handler = logging.StreamHandler(sys.stderr)
+log_handler.setFormatter(logging.Formatter(
+    "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n"
+))
+app = cylinder.get_app(app_map, log_handler=log_handler)
 ```
 
-`request_id` and `timestamp` are fields that Cylinder adds to each record.
+`request_id` and `timestamp` are fields that Cylinder adds to each record, so any formatter can use them.
+`timestamp` is the time of the record with its microseconds and its offset from UTC, such as
+`2026-01-31T14:33:05.983273-05:00`.
 
 Logging is set up once for the whole process. Every app logs through the same logger, named `cylinder`, so
 if `get_app()` is called more than once, the `log_level` and `log_handler` of the latest call apply to all
@@ -172,8 +177,8 @@ log_handler = logging.handlers.QueueHandler(log_queue)
 app = cylinder.get_app(app_map, log_handler=log_handler)
 ```
 
-Cylinder gives the `QueueHandler` its format. Each line is put together on the thread that logged it, with
-its request ID, and the slow handler only has to send it.
+Cylinder gives the `QueueHandler` its format, or leaves it the formatter that you gave it. Each line is put
+together on the thread that logged it, with its request ID, and the slow handler only has to send it.
 
 ## Streaming
 

@@ -17,7 +17,7 @@ author = "Chris Wheeler"
 framework_source = (pathlib.Path(__file__).parent.parent / "src" / "cylinder.py").read_text(
     encoding="utf-8"
 )
-release = re.search(r'^__version__ = "v(.+)"$', framework_source, re.MULTILINE)[1]
+release = re.search(r'^__version__ = "(.+)"$', framework_source, re.MULTILINE)[1]
 
 
 # -- General configuration ---------------------------------------------------

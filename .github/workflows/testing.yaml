@@ -160,7 +160,8 @@ jobs:
       - name: Install dependencies
         # requirements.txt is not used here. It is compiled on Linux, so it has no pin for a package
         # that only another system needs, as pytest needs colorama on Windows. Only what the tests
-        # need is installed.
+        # need is installed. Werkzeug is the newest there is, and not the newest that pyproject.toml
+        # allows: a release that the tests fail on is found here, before the bound there is raised.
         run: |
           python -m pip install --upgrade pip
           pip install pytest pytest-cov werkzeug

@@ -146,6 +146,21 @@ count on it.
 **A file is read when it runs, and the listing was read before.** One that is removed in between, while the
 files before it run, is a `500`, as a file that fails is.
 
+## An error that cannot be answered
+
+`handle_error()` always returns a response. Where the `500` handler fails too, or the response for an error
+cannot be made, it answers with Werkzeug's page for a `500`, which takes the place of the response as any
+error does.
+
+It once raised there, and `app()` sent a new response that had nothing of the old one. Three things were
+lost with the old response, and each was seen in a test: the headers that were set on it, the late hooks,
+which were skipped, and what was registered with `call_on_close()`, which never ran. A site that closes its
+database connection that way left one open for each such request.
+
+**`app()` still has an `except` of its own.** It is for a response that cannot be read at all, as one whose
+headers were set to a dictionary cannot. Nothing is copied from such a response, and no late hook is given
+it. What it was told to do when it is closed is still done.
+
 ## A handler file as a module
 
 While the top-level code of a handler file runs, its module is in `sys.modules` under its `__name__`. Code
@@ -210,11 +225,22 @@ little, so Cylinder does it itself, in a way that is the same on every Werkzeug:
 3.3. The two methods that take its place are in no Werkzeug before 3.2, and 3.2 needs Python 3.11. So the
 call stays until the oldest Werkzeug that Cylinder allows has them.
 
+**Cylinder allows no Werkzeug that its tests have not run on.** `pyproject.toml` asks for one older than
+3.2, which was not out when this was written. A release of Cylinder cannot be changed once it is published.
+With no upper bound, every installed copy would take the next Werkzeug as it came, and on the one that
+takes `make_conditional()` away, `static_file()` would answer a `500` for every file. The bound is raised
+in a release of Cylinder, once the tests pass on the new Werkzeug: the
+[contributing guide](general/contributing.md#what-ci-does) says how a new one is noticed.
+
 ## Logging
 
 -   **A record is written by the thread that logs it.** Handing each record to a thread of its own was
     tried, and cost more than writing it. [A slow log handler](operations.md#a-slow-log-handler) shows what
     to do for a handler that waits.
+-   **A log handler keeps a formatter of its own.** Cylinder once gave its format to every handler, and the
+    format was changed by replacing `cylinder.log_formatter`. That was a second place to set what a handler
+    already has a place for, and it took the format away from a handler that came with one, the handler of
+    pytest's `caplog` among them. A handler that has none is given Cylinder's.
 -   **A request ID is random.** It is not taken from the clock, because requests in other threads and
     worker processes can start in the same instant, and each needs an ID of its own.
 -   **Times are measured with `time.perf_counter()`.** The system clock can be set while a request runs.

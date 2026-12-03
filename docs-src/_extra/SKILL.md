@@ -77,7 +77,8 @@ if __name__ == "__main__":
 -   The third value is optional. Each key of it is a parameter that any handler, hook, or error handler can
     ask for by name. It is how a handler gets what the application creates: configuration, a template
     renderer, a database session factory, a lock. An object made inside `app_map()` is new for each
-    request.
+    request. A key cannot be the name of a parameter in the table under [Handlers](#handlers), such as
+    `request` or `logger`.
 -   An object that is made once and passed to every request is shared by requests that run at the same time
     on threads, so guard one that is not thread-safe with a lock.
 -   `app` is at module level so that a server can import it, as in `gunicorn cylinder_main:app`.
@@ -331,7 +332,7 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 | `404` for an image, stylesheet, or script       | No handler serves files there; see rule 8                   |
 | `405` for one method                            | No file for that method; `Allow` lists the ones with a file |
 | `500` with "more than one placeholder"          | Two different `{names}` in one directory                    |
-| `500` with "has the name of another parameter"  | A placeholder named like a built-in or `app_map()` extra    |
+| `500` with "has the name of another parameter"  | A placeholder or an `app_map()` extra with a name in use    |
 | `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
 | `500` with "shallow=True"                       | The body was read outside a page handler; see rule 5        |
