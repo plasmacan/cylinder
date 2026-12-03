@@ -71,6 +71,21 @@ site serves every file in the site. With every Python file let through, it sent 
 natural a layout, and its file server sent the source of that page. So a name that has the suffix of a
 handler file anywhere in it, in any letter case, is not sent: `handler_source` is the check.
 
+## A range is read from its first byte
+
+`static_file()` reads the part of a file that it sends, and no other part. The file is opened when its
+first byte is asked for, so it is not opened for a `HEAD` request, a `304`, or a `416`.
+
+Werkzeug cuts a range out of a body by reading the body from its start, unless the body can be told where
+to start. The file was read that way: where it was measured, a request for the last 864 bytes of a file of
+64 megabytes read all of it. So `make_conditional()` is called first, and the body is set afterwards, from
+the range that it settled on.
+
+**The file is not handed to Werkzeug open.** That is one line in place of the function that reads the file,
+and Werkzeug then goes to the first byte of a range by itself. The file would be opened for every request,
+the ones that are sent none of it among them, and would stay open until something closed the response. A
+WSGI server closes it. Werkzeug's test client does not, and 34 tests left a file open.
+
 ## What is kept between requests
 
 Two things are, and both are speed-ups that change nothing a client can see:
