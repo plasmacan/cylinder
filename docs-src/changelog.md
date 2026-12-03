@@ -57,7 +57,8 @@ upgrade.
 -   The title of every page said that the documentation was for version 0.4. It now gives the version in
     the code.
 -   The contributing guide gives the Python that its tools need, 3.12, and the command that enters a
-    virtual environment outside Windows.
+    virtual environment outside Windows. It also says that the workflow which turns on auto-merge is
+    started only because an Actions policy in the settings of the repository allows its event.
 -   The releases before 0.5.0 have moved to [a page of their own](changelog-older.md), because this page
     had reached the length that every page is kept under.
 

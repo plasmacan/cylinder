@@ -84,6 +84,19 @@ is given a personal access token.
 `automerge.yaml` uses that token too, and gives it to no action. It turns on auto-merge by calling `gh`
 itself, so that no code from outside this repository is handed the token there.
 
+That workflow runs on `pull_request_target`, because a pull request from Dependabot is given no Actions
+secrets under `pull_request`. GitHub does not start a workflow on `pull_request_target` in a public
+repository unless an Actions policy allows the event. The repository has one, named "Allow
+pull_request_target for the auto-merge workflow", under Settings, Actions, Policies. It allows the event
+for `automerge.yaml` and for no other file. Two things follow:
+
+-   **`automerge.yaml` never runs code from a pull request.** On this event a pull request from a fork
+    starts the workflow with the token. The file that runs is the one on `main`, and it does not check out
+    the pull request.
+-   **If a run of `automerge.yaml` ends in a startup failure, look at the policy first.** That is how a run
+    ends when its event is not allowed. Another workflow that needs `pull_request_target` is not covered by
+    the policy.
+
 To move to a newer release of an action, look up the commit of its tag, and change the commit and the
 comment together:
 
