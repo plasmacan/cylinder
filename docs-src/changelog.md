@@ -3,9 +3,9 @@
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
 upgrade.
 
-## Unreleased
+## 0.8.0
 
-### Changed since 0.7.0
+### Changed in 0.8.0
 
 -   **Only a page handler reads the request body without saying so.** `app_map()` and early hooks were
     already given a request whose body could not be read. Error handlers and late hooks were not, so the
@@ -35,7 +35,7 @@ upgrade.
     source under such a name, as `handler.pybak` is, move it out of the directories that are served.** See
     [What is never served](static-files.md#what-is-never-served).
 
-### Documentation since 0.7.0
+### Documentation in 0.8.0
 
 -   **The hook that [redirects a stray slash](hooks.md#example-redirecting-a-stray-slash) could send a
     visitor to another site.** The hook in the guide put `request.path` into the `Location` of its redirect
