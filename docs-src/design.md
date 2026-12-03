@@ -13,7 +13,7 @@ How to use Cylinder is in the guide, and what it promises is in the [reference](
 
 1.  calls `app_map()`, which chooses the site
 2.  walks from the site down the URL, in `get_levels()`
-3.  finds the hooks and the page for the request, in `get_processors()`
+3.  finds the files of the hooks and the page for the request, in `get_processors()`, and runs none of them
 4.  runs the early hooks and then the page, each through `process_module()`
 5.  turns whatever was raised into a response, in `handle_error()`
 6.  runs the late hooks
@@ -107,6 +107,29 @@ request and every user. Data that leaks from one request to another is too easy 
 notice, so each request gets a module of its own.
 [What belongs at the top of a handler file](handlers.md#what-belongs-at-the-top-of-a-handler-file) says
 what follows from that.
+
+## A handler file is run when its turn comes
+
+`process_module()` runs a file from its first line when the file is about to answer. Every file of a
+request was once run as it was found: the code outside `main()` of each hook, of the page, and of each late
+hook ran before the `main()` of the first early hook. Three things followed, and each was seen in a test:
+
+-   The top of a page ran for a request that an early hook then turned away.
+-   A page that failed there, as one with a syntax error does, was a `500` before any hook had run. A
+    visitor that a hook would have turned away with a `401` was told that the page was broken. No late hook
+    ran on that `500`, so a header that one sets on every response was missing from it.
+-   An error handler file that failed there got a plain `500`, where one whose `main()` raises is answered
+    by the `500` handler.
+
+Run in its turn, a file fails outside `main()` where its `main()` would have failed, and is answered in the
+same way.
+
+**The files are not all run first as a check.** That found a late hook that could not be run before the
+page had changed anything. A late hook whose `main()` raises is found no sooner, so a page could never
+count on it.
+
+**A file is read when it runs, and the listing was read before.** One that is removed in between, while the
+files before it run, is a `500`, as a file that fails is.
 
 ## A handler file as a module
 

@@ -169,7 +169,9 @@ cause. An exception never reaches your WSGI server. These are the cases beyond a
 | A late hook raises                   | A `500`, as above. The late hook is not run a second time |
 | `app_map()` raises an exception      | A plain `500`                                             |
 
-A `500` handler that calls `abort(500)` counts as one that raises.
+A `500` handler that calls `abort(500)` counts as one that raises. A file that fails outside `main()`
+counts as one whose `main()` raises: a file with a syntax error, with an import that fails, or with no
+`main()`. A file is run when its turn comes, so the files before it have run by then.
 
 `app_map()` runs before Cylinder knows which webapp the request belongs to, so no error handler file or
 hook can run for a failure there.

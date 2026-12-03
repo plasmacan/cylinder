@@ -175,6 +175,10 @@ has consequences for code outside `main()`:
     the top-level code of the same file, the name is the path with a number after it, such as
     `users.page.get.py#2`. Neither request waits for the other. For the path, use `__file__`, as Cylinder
     does in its own log lines and errors.
+-   **A file runs when its turn comes, from its first line.** The top of a page handler does not run until
+    the early hooks have let the request in, so nothing in the file runs for a request that a hook turned
+    away. An error at the top, such as a syntax error or an import that fails, is answered like
+    [one in `main()`](errors.md#cylinder-always-answers).
 
 Keep the top of a handler file to imports, constants, and helper functions. Anything that must live longer
 than one request belongs in a normal module that the handler imports, or in an object created in

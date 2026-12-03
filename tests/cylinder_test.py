@@ -1723,6 +1723,94 @@ def test_late_hooks_all_run_after_an_early_hook_aborts(tmp_path, caplog):
     assert response.headers.getlist("Ran") == ["root-early", "admin-late", "root-late"]
 
 
+def _file_that_tells(name, body="return response"):
+    """Return the source of a handler file that tells the test when its code outside main() runs, and when main() does."""
+    return (
+        "import the_test\n\n"
+        f'the_test.ran.append("top of {name}")\n\n\n'
+        "def main(request, response, abort):\n"
+        f'    the_test.ran.append("{name}")\n'
+        f"    {body}\n"
+    )
+
+
+def test_handler_file_is_run_when_its_turn_comes_and_not_for_a_request_that_was_turned_away_before_it(
+    tmp_path, caplog, monkeypatch
+):
+    ran = []
+    monkeypatch.setitem(sys.modules, "the_test", SimpleNamespace(ran=ran))
+    client = _site_of(tmp_path, caplog, {
+        "site.hook.early.py": _file_that_tells("early hook", 'abort(401) if "anonymous" in request.args else None\n    return response'),
+        "site.page.get.py": _file_that_tells("page"),
+        "site.hook.late.py": _file_that_tells("late hook"),
+    })
+
+    client.get("/")
+    # no file is run ahead of the ones before it, not even the code outside its main()
+    assert ran == ["top of early hook", "early hook", "top of page", "page", "top of late hook", "late hook"]
+
+    ran.clear()
+    assert client.get("/?anonymous=1").status_code == 401
+    # so nothing of the page runs for a request that the hook turned away
+    assert ran == ["top of early hook", "early hook", "top of late hook", "late hook"]
+
+
+def test_page_file_that_cannot_be_run_does_not_answer_a_request_that_an_early_hook_turns_away(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.hook.early.py": "def main(abort):\n    abort(401)\n",
+        "site.page.get.py": "def main(:\n",
+    })
+
+    # a visitor who is not let in is not told that the page is broken
+    assert client.get("/").status_code == 401
+    assert "SyntaxError" not in caplog.text
+
+
+FILE_THAT_FAILS_OUTSIDE_MAIN = "1 / 0\n"
+FILE_THAT_FAILS_IN_MAIN = "def main():\n    1 / 0\n"
+
+
+@pytest.mark.parametrize("source", [FILE_THAT_FAILS_OUTSIDE_MAIN, FILE_THAT_FAILS_IN_MAIN], ids=["outside", "in"])
+@pytest.mark.parametrize(("failing_file", "url", "ran"), [
+    ("site/admin.hook.early.py", "/admin", ["root-early", "admin-late", "root-late"]),
+    ("site/admin.page.get.py", "/admin", ["root-early", "admin-early", "admin-late", "root-late"]),
+    ("site/admin.hook.late.py", "/admin", ["root-early", "admin-early", "page", "root-late"]),
+    ("site.404.py", "/missing", ["root-early", "root-late"]),
+])
+def test_file_that_fails_outside_main_is_answered_like_one_whose_main_fails(
+    tmp_path, caplog, source, failing_file, url, ran
+):
+    client = _site_of(tmp_path, caplog, {
+        "site.hook.early.py": _hook("root-early"),
+        "site/admin.hook.early.py": _hook("admin-early"),
+        "site/admin.page.get.py": _hook("page", 'return "admin"'),
+        "site/admin.hook.late.py": _hook("admin-late"),
+        "site.hook.late.py": _hook("root-late"),
+        "site.500.py": SORRY_500_HANDLER,
+        failing_file: source,
+    })
+
+    response = client.get(url)
+
+    # the 500 handler answers, and the hooks run on both sides of the file as they do around a main() that fails
+    assert (response.status_code, response.text) == (500, "sorry")
+    assert response.headers.getlist("Ran") == ran
+    assert caplog.text.count("ZeroDivisionError: division by zero") == 1
+
+
+def test_500_handler_file_that_fails_outside_main_gives_a_plain_500_as_one_whose_main_fails_does(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": PAGE_THAT_FAILS,
+        "site.500.py": 'raise RuntimeError("the 500 handler is broken")\n',
+    })
+
+    response = client.get("/")
+
+    assert response.status_code == 500
+    assert "<h1>Internal Server Error</h1>" in response.text
+    assert "the 500 handler is broken" in caplog.text
+
+
 @pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "DELETE", "MOVE"])
 def test_hooks_run_for_every_method(tmp_path, caplog, method):
     # a hook is not named for a method, so no method is left out of a check that a hook makes

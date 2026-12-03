@@ -204,7 +204,7 @@ def handle_error(error, response, params, logger):
         # Logged here, and not left to the 500 handler: that handler chooses what a visitor is told, and
         # one that logs nothing, or that cannot be loaded, must not keep what went wrong out of the log.
         logger.error("".join(traceback.format_exception(error)))
-    handler = None if is_redirect else get_module(next(find_files(response.status_code), None))
+    handler = None if is_redirect else next(find_files(response.status_code), None)
     try:
         return process_module(handler, response, params, logger)
     except werkzeug.exceptions.InternalServerError as handler_error:
@@ -230,31 +230,36 @@ def exception_response(error, response):
     return replace_response(response, error.get_response())
 
 
-def process_module(module, response, params, logger, shallow_request=True):
-    """Return the response after main() of a hook, a page handler or an error handler has run on it.
+def process_module(path, response, params, logger, shallow_request=True):
+    """Return the response after a hook, a page handler or an error handler has run on it.
+
+    path is the path of its file, or None where there is no file to run. The file is run here, from its
+    first line, and not when it is found. So none of the code of a page runs for a request that an early
+    hook turns away, and a file that fails outside main() is answered as one whose main() fails.
 
     Only a page handler is given a request whose body it can read. In a hook or an error handler the
     request is shallow, and reading the body raises an error unless the code sets request.shallow to
     False first. So nothing is done with the body of a request that has not been let in, unless the code
-    that does it says so. It is set again for each module: what one of them allows itself does not carry
+    that does it says so. It is set again for each file: what one of them allows itself does not carry
     over to the next.
     """
     params["response"] = response
-    if not module:
+    if not path:
         return response
     params["request"].shallow = shallow_request
     # A file is named by its path, here and in run_func_with_dict(). The name of its module can have a
     # number after it: see get_module().
-    logger.debug("passing request to %s", module.__file__)
+    logger.debug("passing request to %s", path)
     start_time = time.perf_counter()
     try:
-        response = validate_response(response, run_func_with_dict(params, module.main, module.__file__))
+        main = get_module(path).main
+        response = validate_response(response, run_func_with_dict(params, main, path))
     except werkzeug.exceptions.HTTPException:
         raise
     except Exception as e:
         raise werkzeug.exceptions.InternalServerError(original_exception=e)
     ms = round((time.perf_counter() - start_time) * 1000)
-    logger.debug("%s completed in %s ms", module.__file__, ms)
+    logger.debug("%s completed in %s ms", path, ms)
     return response
 
 
@@ -302,7 +307,7 @@ def validate_response(response_in, response_out):
 
 
 def get_module(path):
-    """Return a new module made by running the code of a handler file, or None where there is no file.
+    """Return a new module made by running the code of a handler file.
 
     While its code runs, the module is in sys.modules under its __name__. Code that makes a class often
     looks there for the module of the class: dataclasses does, to read an annotation that is a string.
@@ -311,8 +316,6 @@ def get_module(path):
     The name is the path of the file, with a number after it while another request is running the same
     file. No request waits for another, and no name is used once and left behind.
     """
-    if not path:
-        return None
     spec, code = get_code(path)
     dynamic_module = importlib.util.module_from_spec(spec)
     name, number = path, 1
@@ -413,7 +416,7 @@ def allowed_methods():
 
 
 def find_page(methods):
-    """Return (module, remainder) for the most specific page handler that serves the URL.
+    """Return (path, remainder) for the file of the most specific page handler that serves the URL.
 
     remainder is the segments of the URL below the path of the handler. A "page" file serves its own
     path. A "tree" file serves its own path and every path below it, so it is the only kind looked for
@@ -427,18 +430,18 @@ def find_page(methods):
         kinds = ("tree",) if remainder else ("page", "tree")
         for suffix in [f"{kind}.{method}" for method in methods for kind in kinds]:
             if listing.kinds.get(f"{name}.{suffix}.py") == "file":
-                return get_module(f"{path}.{suffix}.py"), remainder
+                return f"{path}.{suffix}.py", remainder
     return None, None
 
 
 def find_hooks(when):
-    """Return the early or the late hook of every path that has one, the most specific path first.
+    """Return the file of the early or the late hook of every path that has one, the most specific first.
 
     Every hook between the site root and the URL runs, so that a hook added for one section cannot switch
     off a check made by a hook above it. A hook is not named for a method, so it runs whatever the method
     of the request is, and nothing beside it can take its place for one.
     """
-    return [get_module(path) for path in find_files(f"hook.{when}")]
+    return list(find_files(f"hook.{when}"))
 
 
 def find_files(suffix):

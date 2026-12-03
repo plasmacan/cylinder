@@ -75,6 +75,10 @@ the files beside it whose names start with `webapp1.`
 6.  The response is sent.
 7.  Functions registered with `response.call_on_close()` run.
 
+A file is run from its first line when its turn comes, and not before. So none of the code in a page
+handler's file runs for a request that an early hook turned away: see
+[What belongs at the top of a handler file](handlers.md#what-belongs-at-the-top-of-a-handler-file).
+
 ## Handler parameters
 
 A handler, hook, or error handler is a function named `main()`. It receives the parameters it names.
