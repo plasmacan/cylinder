@@ -36,7 +36,7 @@ making a pull request.
 CI checks your branch and never changes it. It does not commit or push, so the head of a pull request is
 always a commit that you pushed.
 
-On every push and pull request, CI:
+On every pull request, and on every push to `main`, CI:
 
 -   installs `requirements.txt` exactly as committed
 -   runs every pre-commit hook. Several hooks fix files in place, and a hook that changes a file counts as
@@ -59,6 +59,11 @@ tests for those can only run there: the one for junctions is skipped everywhere 
 install `requirements.txt` either, because the file is compiled on Linux and has no pin for a package that
 only another system needs. It installs what the tests need, and leaves the documentation build to the first
 job.
+
+The macOS half of that job runs on `main` only, after a merge. GitHub is short of macOS runners, and
+cancels a job that none takes within 15 minutes, which fails the run. Pull requests whose tests had all
+passed were marked as failed that way. No merge waited for the macOS half, so a pull request loses nothing
+that held it back. If a change breaks on macOS only, the run on `main` after the merge is where it shows.
 
 On a push to `main`, CI also publishes the built documentation to GitHub Pages, together with the coverage
 and code quality reports and the data behind the badges in the README. None of that generated output is
