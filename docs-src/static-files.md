@@ -83,8 +83,8 @@ browsers and download tools build from them:
 | A range that cannot be served          | `416 Range Not Satisfiable`                               |
 | `If-Match` with another `ETag`         | `412 Precondition Failed`, with the file as its body      |
 
-A range cannot be served if it starts past the end of the file, if the request asks for more than one
-range, or if Werkzeug cannot read the header.
+A range cannot be served if it starts past the end of the file, if it is a last part that is longer than
+the file, if the request asks for more than one range, or if Werkzeug cannot read the header.
 
 So a browser that already has a file downloads it again only when it has changed, a video can be seeked,
 and an interrupted download can resume.

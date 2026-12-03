@@ -15,6 +15,7 @@ import re
 import secrets
 import sys
 import time
+import urllib.parse
 from datetime import datetime
 from types import SimpleNamespace
 import traceback
@@ -108,7 +109,7 @@ def get_app(
         request_line = (
             request.remote_addr,
             request.method,
-            request.url,
+            logged_url(request),
             environ.get("SERVER_PROTOCOL", ""),
         )
         logger.debug("INCOMING_REQUEST: %s %s %s %s", *request_line)
@@ -189,6 +190,17 @@ def get_app(
     return app
 
 
+def logged_url(request):
+    """Return the URL of a request as it is logged: in ASCII, with everything else percent-encoded.
+
+    It is not request.url. That raises for a Host that werkzeug cannot make a URL of, which any client
+    can send, and it is decoded, so a client chose characters that a log file may not be able to hold.
+    """
+    where = urllib.parse.quote(request.host + request.root_path + request.path, safe="!$&'()*+,/:;=@%[]")
+    query = urllib.parse.quote(request.query_string, safe="!$&'()*+,/:;=?@%")
+    return f"{request.scheme}://{where}" + (f"?{query}" if query else "")
+
+
 def unpack_app_map(returned):
     """Return (site_dir, site_name, extras) from what app_map() returned, with {} where it gave no extras.
 
@@ -238,7 +250,10 @@ def configure_logging(log_level, log_handler):
     logger.setLevel(log_level)
     logger.handlers.clear()
     logger.addHandler(log_handler)
+    # On the logger for every handler that it writes to, and on the handler for a record that is handed to
+    # it from a logger beneath this one, which passes through no filter of this logger.
     logger.addFilter(add_request_fields)
+    log_handler.addFilter(add_request_fields)
     return logger
 
 

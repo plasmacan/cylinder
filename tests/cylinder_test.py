@@ -192,6 +192,59 @@ def test_log_handler_with_a_formatter_of_its_own_keeps_it():
     assert re.fullmatch(rf"INFO\|req_[0-9A-F]{{13}}\|{timestamp}\|.* request completed in \d+ ms", line)
 
 
+def test_record_of_a_logger_beneath_the_apps_own_is_written_with_the_request_fields():
+    def app_map_func(request, logger):
+        # each of these is handed to the handler of the app's logger, and none of them passes through it
+        logger.getChild("billing").info("from a child")
+        logging.getLogger("cylinder.reports").info("from a logger named beneath it")
+        return "test_sites", "minimum_site"
+
+    handler = _LinesAndTheirThreads()
+    cylinder.get_app(app_map_func, log_handler=handler).test_client().get("/")
+
+    lines = [line for thread, line in handler.written]
+    for message in ("from a child", "from a logger named beneath it"):
+        (line,) = [line for line in lines if message in line]
+        assert re.fullmatch(rf"INFO \S+ cylinder_test\.py:\d+ req_[0-9A-F]{{13}}\n    {message}\n", line)
+
+
+# A Host that werkzeug cannot make a URL of: request.url raises for each, and any client can send one.
+HOSTS_THAT_ARE_NOT_ONE = ["[1:2:3:4:5:6:7:8:9]", "[::1.2.3.999]", "xn--a", "xn--"]
+
+
+@pytest.mark.parametrize("host", HOSTS_THAT_ARE_NOT_ONE)
+def test_request_with_a_host_that_is_not_one_is_answered_and_logged(host):
+    def app_map_func(request):
+        return "test_sites", "minimum_site"
+
+    handler = _LinesAndTheirThreads()
+    app = cylinder.get_app(app_map_func, log_handler=handler)
+    environ = werkzeug.test.EnvironBuilder(headers={"Host": host}).get_environ()
+
+    # The app is called as a server calls it, and the exception that request.url raises does not reach
+    # the caller. Werkzeug's test client reads the URL itself before it calls the app, and raises.
+    body, status, headers = werkzeug.test.run_wsgi_app(app, environ)
+
+    assert status == "200 OK"
+    assert "| 200 OK | request completed" in handler.written[-1][1]
+
+
+def test_url_of_a_request_is_logged_in_ascii():
+    def app_map_func(request):
+        return "test_sites", "minimum_site"
+
+    handler = _LinesAndTheirThreads()
+    client = cylinder.get_app(app_map_func, log_handler=handler).test_client()
+
+    # a snowman, and U+2028, which some programs take for the end of a line
+    client.get("/%C3%A9/%E2%80%A8?q=%E2%98%83&next=/a%20b")
+
+    line = handler.written[-1][1]
+    # a log file may be in an encoding that cannot hold what a client chose, and would lose the line
+    assert line.isascii()
+    assert " GET http://localhost/%C3%A9/%E2%80%A8?q=%E2%98%83&next=/a%20b " in line
+
+
 def test_log_handler_of_the_latest_get_app_takes_the_place_of_the_one_before():
     def app_map_func(request):
         return "test_sites", "minimum_site"

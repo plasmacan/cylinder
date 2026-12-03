@@ -250,6 +250,15 @@ in a release of Cylinder, once the tests pass on the new Werkzeug: the
     format was changed by replacing `cylinder.log_formatter`. That was a second place to set what a handler
     already has a place for, and it took the format away from a handler that came with one, the handler of
     pytest's `caplog` among them. A handler that has none is given Cylinder's.
+-   **The URL of a request is logged in ASCII**, with everything else percent-encoded. `request.url` was
+    logged, which Werkzeug decodes. It raises for a `Host` that Werkzeug cannot make a URL of, such as
+    `[::1.2.3.999]`, and it was read before anything could catch that, so one header from any client sent
+    an exception to the server. A decoded URL also has whatever characters a client chose in it, and a log
+    file in an encoding that cannot hold one of them loses the line.
+-   **The request fields are added on the handler as well as on the logger.** A record from a logger
+    beneath the app's own, as `logger.getChild()` makes one, is handed to the handler without passing
+    through a filter of the app's logger. It had no `request_id` and no `timestamp`, so it could not be
+    formatted, and was lost.
 -   **A request ID is random.** It is not taken from the clock, because requests in other threads and
     worker processes can start in the same instant, and each needs an ID of its own.
 -   **Times are measured with `time.perf_counter()`.** The system clock can be set while a request runs.
