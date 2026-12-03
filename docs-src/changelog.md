@@ -14,6 +14,9 @@ upgrade.
     app has the two attributes that the reference lists. **If your code calls `app.abort`, ask for
     [`abort`](handlers.md#handler-parameters) as a parameter of the handler. Nothing takes the place of
     `app.global_proxy`.**
+-   **The module says its version, and nothing else about itself.** `cylinder.__author__`, `__credits__`,
+    `__email__`, `__status__`, `__license__`, and `__copyright__` are gone. The package metadata has the
+    authors and the license, and two of the six disagreed with it. `cylinder.__version__` is as it was.
 
 ### Fixed since 0.8.0
 

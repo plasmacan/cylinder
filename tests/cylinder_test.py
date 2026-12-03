@@ -403,6 +403,15 @@ def test_decorated_handler_receives_its_parameters(inject_site_client):
     assert response.headers["Decorated"] == "yes"
 
 
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="an older python runs an annotation where it is written")
+def test_annotation_that_cannot_be_run_does_not_stop_a_handler(tmp_path, caplog):
+    # As the annotation of a parameter cannot, when only a type checker imports its type. Reading the
+    # parameters of main() with inspect.signature() would run it.
+    (tmp_path / "site.page.get.py").write_text("def main(request: NoSuchType):\n    return request.path\n")
+
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == "/"
+
+
 def test_unknown_parameter_is_an_error_naming_the_parameter(inject_site_client):
     response = inject_site_client.get("/unknown")
     assert response.status_code == 500

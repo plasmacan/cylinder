@@ -37,13 +37,8 @@ import werkzeug.local
 import werkzeug.test
 import werkzeug.wsgi
 
-__author__ = "Chris Wheeler, Nick Gray"
-__copyright__ = "Copyright 2026, The Plasma Foundation Inc."
-__credits__ = ["Chris Wheeler", "Nick Gray"]
-__license__ = "Apache-2.0"
+# Copyright 2026, The Plasma Foundation Inc. Licensed under the Apache License 2.0.
 __version__ = "v0.8.0"
-__email__ = "Chris Wheeler <grintor@gmail.com>"
-__status__ = "Production"
 
 
 werkzeug_local = werkzeug.local.Local()
@@ -617,10 +612,11 @@ def is_windows_link(entry):
 def injected_parameters(func):
     """Return (name, default) for each parameter of func that is passed in by name: its positional ones.
 
-    The default is inspect.Parameter.empty where there is none. A plain function is asked itself, where
-    inspect.signature() reads the same from, in a tenth of the time. Anything else is left to
-    inspect.signature(): it sees through decorators that use functools.wraps, and it knows a method, a
-    partial and an object that can be called.
+    The default is inspect.Parameter.empty where there is none. A plain function is asked itself, and
+    not through inspect.signature(): since python 3.14 that also runs the annotations of the function,
+    and fails on one that names a type which only a type checker imports. It is also ten times as slow.
+    Anything else is left to inspect.signature(): it sees through decorators that use functools.wraps,
+    and it knows a method, a partial and an object that can be called.
     """
     if (
         inspect.isfunction(func)
