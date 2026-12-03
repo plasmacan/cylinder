@@ -27,7 +27,7 @@ import werkzeug.test
 import werkzeug.wrappers
 
 # Copyright 2026, The Plasma Foundation Inc. Licensed under the Apache License 2.0.
-__version__ = "v0.8.0"
+__version__ = "0.8.0"
 
 
 werkzeug_local = werkzeug.local.Local()
@@ -71,9 +71,9 @@ headers_left_behind = frozenset(
     "repr-digest digest x-accel-redirect x-sendfile".split()
 )
 
+# The format of a log handler that has no formatter of its own: see configure_logging().
 log_formatter = logging.Formatter(
-    "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n",
-    "%Y-%m-%d %H:%M:%S%z",
+    "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n"
 )
 
 
@@ -197,10 +197,12 @@ def add_extras(params, extras):
 def configure_logging(log_level, log_handler):
     """Return the logger that every app logs through, set up to write to log_handler.
 
-    A record is written by the thread that logs it, before the call that logs it returns. For a handler
-    that is slow, the standard library has QueueHandler, which hands its records to another thread.
+    A handler that has a formatter keeps it, and one that has none is given log_formatter. A record is
+    written by the thread that logs it, before the call that logs it returns. For a handler that is slow,
+    the standard library has QueueHandler, which hands its records to another thread.
     """
-    log_handler.setFormatter(log_formatter)
+    if log_handler.formatter is None:
+        log_handler.setFormatter(log_formatter)
     logger = logging.getLogger("cylinder")
     logger.propagate = False
     logger.setLevel(log_level)

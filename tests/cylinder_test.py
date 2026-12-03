@@ -176,6 +176,22 @@ def test_slow_log_handler_can_be_given_a_thread_of_its_own_as_operations_shows()
     assert re.fullmatch(r"INFO \S+ cylinder\.py:\d+ req_[0-9A-F]{13}\n    .* request completed in \d+ ms\n", line)
 
 
+def test_log_handler_with_a_formatter_of_its_own_keeps_it():
+    def app_map_func(request):
+        return "test_sites", "minimum_site"
+
+    handler = _LinesAndTheirThreads()
+    handler.setFormatter(logging.Formatter("%(levelname)s|%(request_id)s|%(timestamp)s|%(message)s"))
+    app = cylinder.get_app(app_map_func, log_handler=handler)
+
+    app.test_client().get("/")
+
+    # the format is the handler's, and the fields that Cylinder adds to a record are there for it to use
+    timestamp = r"\d{4}-\d\d-\d\dT[\d:.]+[+-]\d\d:\d\d"
+    line = handler.written[-1][1]
+    assert re.fullmatch(rf"INFO\|req_[0-9A-F]{{13}}\|{timestamp}\|.* request completed in \d+ ms", line)
+
+
 def test_log_handler_of_the_latest_get_app_takes_the_place_of_the_one_before():
     def app_map_func(request):
         return "test_sites", "minimum_site"
@@ -191,6 +207,11 @@ def test_log_handler_of_the_latest_get_app_takes_the_place_of_the_one_before():
     assert app.logger is logging.getLogger("cylinder")
     assert first.written == []
     assert "request completed" in latest.written[-1][1]
+
+
+def test_version_is_the_number_alone_as_the_package_metadata_has_it():
+    # with no "v" before it: that belongs to the tag of a release, and pip shows the number
+    assert re.fullmatch(r"\d+\.\d+\.\d+", cylinder.__version__)
 
 
 def test_app_has_the_attributes_that_the_reference_lists_and_no_others(caplog):

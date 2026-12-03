@@ -46,12 +46,14 @@ def test_ci_tests_the_oldest_versions_that_the_package_and_the_docs_allow():
     workflow = (REPO / ".github" / "workflows" / "testing.yaml").read_text(encoding="utf-8")
     reference = (REPO / "docs-src" / "reference.md").read_text(encoding="utf-8")
     oldest_python = re.search(r'requires-python = ">=([\d.]+)"', pyproject)[1]
-    oldest_werkzeug = re.search(r'"werkzeug>=([\d.]+)"', pyproject)[1]
+    # The package allows no Werkzeug that the tests have not run on: a release cannot be changed once it
+    # is published, and Werkzeug takes away what it has warned about.
+    oldest_werkzeug, first_werkzeug_not_allowed = re.search(r'"werkzeug>=([\d.]+),<([\d.]+)"', pyproject).groups()
 
     assert f'python-version: "{oldest_python}"' in workflow
     assert f'"werkzeug=={oldest_werkzeug}"' in workflow
     assert f"Python {oldest_python} or newer" in reference
-    assert f"{oldest_werkzeug} or newer" in reference
+    assert f"{oldest_werkzeug} or newer, and older than {first_werkzeug_not_allowed}" in reference
 
 
 def test_skill_file_references_every_guide_page():

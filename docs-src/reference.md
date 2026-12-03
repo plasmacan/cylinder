@@ -138,7 +138,7 @@ cylinder.get_app(
 | ------------------- | ---------------- | ----------------------------------------------------------------- |
 | `app_map`           | required         | Function that chooses the webapp for each request                 |
 | `log_level`         | `logging.DEBUG`  | [Level](operations.md#where-logs-go) of the app's logger          |
-| `log_handler`       | stream to stderr | Any `logging.Handler`                                             |
+| `log_handler`       | stream to stderr | Any `logging.Handler`, which [keeps a formatter of its own][fmt]  |
 | `request_id_header` | `None`           | [Header](operations.md#request-ids) that carries the request ID   |
 | `abort_extra`       | `None`           | [Extra status codes](errors.md#custom-status-codes) for `abort()` |
 
@@ -155,14 +155,6 @@ cylinder.get_app(
 URL, or aborts with a `404` where there is none to send. A handler file uses it as its `main()`, with the
 one line `from cylinder import static_file as main`, or calls it from a `main()` of its own. See
 [Static files](static-files.md).
-
-## Module settings
-
-Set this on the `cylinder` module before calling `get_app()`.
-
-| Setting                  | Default            | Purpose                                |
-| ------------------------ | ------------------ | -------------------------------------- |
-| `cylinder.log_formatter` | [see logging][fmt] | The `logging.Formatter` for log output |
 
 ## Status codes Cylinder produces itself
 
@@ -182,5 +174,6 @@ Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`.
 ## Requirements
 
 -   Python 3.10 or newer
--   [Werkzeug](https://werkzeug.palletsprojects.com/) 3.1.7 or newer, which is installed with Cylinder
+-   [Werkzeug](https://werkzeug.palletsprojects.com/) 3.1.7 or newer, and older than 3.2, which is
+    installed with Cylinder
 -   A WSGI server of your choice

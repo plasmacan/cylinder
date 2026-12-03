@@ -51,7 +51,8 @@ releases of some of them that do run on it have known vulnerabilities. So the jo
 tests need, and leaves the documentation build to the first job.
 
 When you raise the oldest Python or Werkzeug in `pyproject.toml`, change that job and the
-[reference](../reference.md#requirements) to match. A test checks that the three agree.
+[reference](../reference.md#requirements) to match. A test checks that the three agree. The same test
+checks that the reference names the first Werkzeug that `pyproject.toml` does not allow.
 
 A third job runs the tests on Windows and on macOS. Cylinder finds a file by its name, and those systems
 match a name in any letter case. Windows also has junctions, short names, and drive letters. Some of the
@@ -71,6 +72,10 @@ installs the newest Werkzeug each time it runs, so a call of Cylinder's that a n
 fails there first. Replace the call, and do not silence the warning. The
 [design notes](../design.md#what-is-not-asked-of-werkzeug) say which calls were replaced, and which one
 could not be yet.
+
+That job is also how a new Werkzeug is noticed. `pyproject.toml` allows none that the tests have not run
+on, and the third job installs the newest there is, whether `pyproject.toml` allows it or not. Once the
+tests pass there on a new minor release, raise the upper bound in `pyproject.toml` and in the reference.
 
 On a push to `main`, CI also publishes the built documentation to GitHub Pages, together with the coverage
 and code quality reports and the data behind the badges in the README. None of that generated output is
@@ -144,13 +149,14 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
 
 ## Releasing
 
-1.  Set `__version__` in `src/cylinder.py` to the new version, with a leading `v`, such as `v0.3.0`.
+1.  Set `__version__` in `src/cylinder.py` to the new version, such as `0.3.0`. It is the number alone, as
+    `pip` shows it.
 2.  In `docs-src/changelog.md`, rename the `Unreleased` section to the version number, and its headings
     from "since" the old version to "in" the new one. Headings must be unique within the page, which is why
     they carry the version.
 3.  Merge that change to `main`.
-4.  Publish a GitHub release whose tag is the same version, such as `v0.3.0`. The release workflow checks
-    that the tag matches `__version__`, then uploads to Test PyPI and to PyPI.
+4.  Publish a GitHub release whose tag is that version with a `v` before it, such as `v0.3.0`. The release
+    workflow checks that the tag matches `__version__`, then uploads to Test PyPI and to PyPI.
 
 A tag on its own does not publish anything; the workflow runs when a release is published. The README at
 that commit becomes the project description on PyPI and cannot be changed afterwards.

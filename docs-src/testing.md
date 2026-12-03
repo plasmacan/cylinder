@@ -95,6 +95,9 @@ can assert on them, as the first example does.
 Cylinder writes each log record as it is logged, so the lines of a request are in `caplog` as soon as the
 request returns. A test can check them on the next line.
 
+The handler keeps the formatter that pytest gave it, so `caplog.text` is in pytest's format and not in
+[Cylinder's](operations.md#where-logs-go). The message of each record is the same in both.
+
 ## Cleanup callbacks
 
 Functions registered with [`response.call_on_close()`](composition.md#cleaning-up-after-a-request) run when

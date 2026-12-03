@@ -7,6 +7,16 @@ upgrade.
 
 ### Changed since 0.8.0
 
+-   **Cylinder is installed with a Werkzeug older than 3.2.** The package asked for 3.1.7 or newer, with no
+    upper bound, so an installed copy would have taken any later Werkzeug as it came, the one that takes
+    away what `static_file` calls among them. It now allows the releases that its tests have run on. The
+    [design notes](design.md#what-is-not-asked-of-werkzeug) say why, and when the bound is raised.
+-   **A log handler keeps a formatter of its own.** `get_app()` gave its format to every handler that it
+    was passed, so a handler that came with a formatter lost it, and the format could be changed only by
+    replacing `cylinder.log_formatter`. A handler that has a formatter now keeps it, and that is how the
+    format is changed: see [Where logs go](operations.md#where-logs-go). A handler that has none is given
+    Cylinder's format, as before. The handler of pytest's `caplog` has one, so `caplog.text` is in pytest's
+    format where it was in Cylinder's.
 -   **An extra parameter cannot have the name of one that Cylinder passes itself.** Where `app_map()`
     returned an extra named `logger` or `abort`, it took the place of Cylinder's own for every handler. One
     named `e`, `remainder`, or `response` was dropped without a word, and one named `request` made every
@@ -41,7 +51,9 @@ upgrade.
     app has the two attributes that the reference lists.
 -   **The module says its version, and nothing else about itself.** `cylinder.__author__`, `__credits__`,
     `__email__`, `__status__`, `__license__`, and `__copyright__` are gone. The package metadata has the
-    authors and the license, and two of the six disagreed with it. `cylinder.__version__` is as it was.
+    authors and the license, and two of the six disagreed with it.
+-   **`cylinder.__version__` is the number alone.** It was `"v0.8.0"`, where the package metadata, and so
+    `pip`, said `0.8.0`. It is now `"0.8.0"`. The tag of a release keeps its `v`.
 
 ### Fixed since 0.8.0
 

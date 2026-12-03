@@ -12,37 +12,18 @@ code_version = src.cylinder.__version__
 
 print(f"code version is {code_version}")
 
-release_version = sys.argv[1]
+release_tag = sys.argv[1]
 
-print(f"release version is {release_version}")
+print(f"release tag is {release_tag}")
 
-if not code_version.startswith("v"):
-    print('code version must start with "v" to publish')
+# numbers and dots alone: a version with a suffix, such as 1.0.0rc1 or 1.0.0-dev, is not published
+if not re.fullmatch(r"\d+(\.\d+)*", code_version):
+    print("code version must be numbers with dots between them, such as 1.0.0, to publish")
     sys.exit(1)
 
-if not release_version.startswith("v"):
-    print('release version must start with "v" to publish')
+if release_tag != f"v{code_version}":
+    print(f'release tag must be the code version with a "v" before it, v{code_version}, to publish')
     sys.exit(2)
-
-if re.search("[a-zA-Z]", release_version.split("v")[1]):
-    print("release version must not have alpha suffix")
-    sys.exit(3)
-
-if re.search("[a-zA-Z]", code_version.split("v")[1]):
-    print("code version must not have alpha suffix")
-    sys.exit(4)
-
-if "-" in code_version:
-    print("code version must not have a dash")
-    sys.exit(5)
-
-if "-" in release_version:
-    print("release version must not have a dash")
-    sys.exit(6)
-
-if code_version != release_version:
-    print("version mismatch")
-    sys.exit(7)
 
 shutil.rmtree("dist", ignore_errors=True)
 shutil.rmtree("build", ignore_errors=True)

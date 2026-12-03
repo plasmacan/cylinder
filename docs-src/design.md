@@ -225,11 +225,22 @@ little, so Cylinder does it itself, in a way that is the same on every Werkzeug:
 3.3. The two methods that take its place are in no Werkzeug before 3.2, and 3.2 needs Python 3.11. So the
 call stays until the oldest Werkzeug that Cylinder allows has them.
 
+**Cylinder allows no Werkzeug that its tests have not run on.** `pyproject.toml` asks for one older than
+3.2, which was not out when this was written. A release of Cylinder cannot be changed once it is published.
+With no upper bound, every installed copy would take the next Werkzeug as it came, and on the one that
+takes `make_conditional()` away, `static_file()` would answer a `500` for every file. The bound is raised
+in a release of Cylinder, once the tests pass on the new Werkzeug: the
+[contributing guide](general/contributing.md#what-ci-does) says how a new one is noticed.
+
 ## Logging
 
 -   **A record is written by the thread that logs it.** Handing each record to a thread of its own was
     tried, and cost more than writing it. [A slow log handler](operations.md#a-slow-log-handler) shows what
     to do for a handler that waits.
+-   **A log handler keeps a formatter of its own.** Cylinder once gave its format to every handler, and the
+    format was changed by replacing `cylinder.log_formatter`. That was a second place to set what a handler
+    already has a place for, and it took the format away from a handler that came with one, the handler of
+    pytest's `caplog` among them. A handler that has none is given Cylinder's.
 -   **A request ID is random.** It is not taken from the clock, because requests in other threads and
     worker processes can start in the same instant, and each needs an ID of its own.
 -   **Times are measured with `time.perf_counter()`.** The system clock can be set while a request runs.
