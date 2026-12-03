@@ -21,10 +21,10 @@ import traceback
 from collections import namedtuple
 
 import werkzeug
-import werkzeug.http
+import werkzeug.exceptions
 import werkzeug.local
 import werkzeug.test
-import werkzeug.wsgi
+import werkzeug.wrappers
 
 # Copyright 2026, The Plasma Foundation Inc. Licensed under the Apache License 2.0.
 __version__ = "v0.8.0"
@@ -57,6 +57,19 @@ signature_options = (
 # On windows, the bit that is set in the tag of every reparse point that stands for another path, as a
 # symbolic link and a junction do. Microsoft calls such a tag a name surrogate.
 name_surrogate_bit = 0x20000000
+# The headers of a response that are not carried over to the response that takes its place: see
+# replace_response(). Each says something about the body, which is thrown away, or what to do with it.
+# The first ten are the ones that HTTP once called entity headers. A Location belongs to the redirect or
+# the "201 Created" that it was set for. An ETag and an Accept-Ranges belong to the body they were sent
+# with: on an error, a browser could store the error page under the ETag of the file, and later be told
+# that the page is still current. With a Content-Disposition a browser saves the error page as a file,
+# under the name of the download. A client checks the body against a digest. And the last two tell a
+# proxy to send a file in place of the body, which would be the file that was just refused.
+headers_left_behind = frozenset(
+    "allow content-encoding content-language content-length content-location content-md5 content-range "
+    "content-type expires last-modified location etag accept-ranges content-disposition content-digest "
+    "repr-digest digest x-accel-redirect x-sendfile".split()
+)
 
 log_formatter = logging.Formatter(
     "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n",
@@ -108,9 +121,11 @@ def get_app(
                 # there is no exception yet; set here so that handlers can always ask for "e"
                 params["e"] = None
 
-                # the path as the server passed it: in request.path, werkzeug has already merged the
-                # slashes at the start into one
-                url_path = werkzeug.wsgi.get_path_info(environ)
+                # The path as the server passed it: in request.path, werkzeug has already merged the
+                # slashes at the start into one. A server passes the bytes of a path as latin-1 text,
+                # and they are read as werkzeug reads them for request.path, where a byte that is not
+                # UTF-8 becomes U+FFFD.
+                url_path = environ.get("PATH_INFO", "").encode("latin1").decode(errors="replace")
                 segments = global_proxy.segments = get_url_segments(url_path)
                 # nothing in the URL is accounted for until get_processors() matches a page handler
                 params["remainder"] = list(segments)
@@ -267,26 +282,17 @@ def replace_response(old_response, new_response):
     """Return new_response, carrying over what hooks and handlers had set up on old_response.
 
     The headers and cookies set on old_response are copied, and its call_on_close() callbacks will run
-    when new_response is closed. Headers that describe old_response's body are left behind, and a header
-    that new_response sets itself, such as the Location of a redirect, is not overridden. A Location, an
-    ETag and an Accept-Ranges on old_response are left behind too.
+    when new_response is closed. The headers in headers_left_behind are not copied, and a header that
+    new_response sets itself, such as the Location of a redirect, is not overridden.
     """
     # abort(response) raises an exception whose response is the one already in use
     if new_response is old_response:
         return new_response
 
-    own_header_names = {name.lower() for name, _ in new_response.headers}
+    not_copied = headers_left_behind | {name.lower() for name, _ in new_response.headers}
     for name, value in old_response.headers:
-        is_cookie = name.lower() == "set-cookie"
-        # A Location belongs to the redirect or the "201 Created" that it was set for. An ETag and an
-        # Accept-Ranges belong to the body they were sent with: on an error, a browser could store the
-        # error page under the ETag of the file, and later be told that the page is still current.
-        is_tied_to_old_response = werkzeug.http.is_entity_header(name) or name.lower() in (
-            "location",
-            "etag",
-            "accept-ranges",
-        )
-        if is_cookie or (name.lower() not in own_header_names and not is_tied_to_old_response):
+        # every cookie is copied, beside any that new_response sets itself
+        if name.lower() == "set-cookie" or name.lower() not in not_copied:
             new_response.headers.add(name, value)
 
     new_response.call_on_close(old_response.close)
@@ -625,7 +631,8 @@ def static_file(request, response, abort):
         response.content_encoding = content_encoding
     response.content_length = stat.st_size
     response.last_modified = stat.st_mtime
-    response.set_etag(f"{stat.st_mtime_ns:x}-{stat.st_size:x}")
+    # the header as it is sent: an ETag is written in quotes
+    response.headers["ETag"] = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
     # a browser has to ask before it reuses its copy, so that an edited file is never shown stale
     response.cache_control.no_cache = True
     # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416

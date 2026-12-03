@@ -56,10 +56,13 @@ def test_ci_tests_the_oldest_versions_that_the_package_and_the_docs_allow():
 
 def test_skill_file_references_every_guide_page():
     skill = (REPO / "docs-src" / "_extra" / "SKILL.md").read_text(encoding="utf-8")
+    # The skill file is for building an app. It leaves out the pages that say why to use Cylinder, what
+    # the skill file is, how the framework itself is written, and what changed between releases.
+    not_for_building_an_app = ("index", "ai-assistants", "design", "changelog", "changelog-older")
     pages = [
         path.stem
         for path in sorted((REPO / "docs-src").glob("*.md"))
-        if path.stem not in ("index", "ai-assistants")
+        if path.stem not in not_for_building_an_app
     ]
     missing = [page for page in pages if f"_sources/{page}.md.txt" not in skill]
     assert missing == []

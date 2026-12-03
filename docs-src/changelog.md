@@ -40,6 +40,16 @@ upgrade.
 
 ### Fixed since 0.8.0
 
+-   **An error is not saved as the download that it took the place of.** A `Content-Disposition` header
+    that was set before a request was aborted stayed on the error response, and on a redirect and on the
+    `500` for an uncaught exception. So where a late hook refused a download, a browser saved the error
+    page as a file, under the name of the download. Cylinder left behind the headers on a list that it took
+    from Werkzeug, and this one was not on it. `Content-Disposition` is now left behind, and so are five
+    more that say something about a body that is gone, or what to do with it. A client checks the body
+    against `Content-Digest`, `Repr-Digest`, and `Digest`. And `X-Accel-Redirect` and `X-Sendfile` tell a
+    proxy to send a file in place of the body, so a proxy was still told to send a file that a late hook
+    had refused. [What survives an abort](errors.md#what-survives-an-abort) lists every header that is not
+    kept.
 -   **A `Range` request reads the part of a file that it is sent.** `static_file` read a file from its
     start up to the end of the range, and sent the range alone. Where it was measured, a request for the
     last 864 bytes of a file of 64 megabytes read all of it, which is what a player asks for when a visitor
@@ -77,6 +87,21 @@ upgrade.
     message now starts with the path of the handler file, or with `app_map()`, and asks the function for
     nothing.
 
+### Improved since 0.8.0
+
+-   **Cylinder does three things itself that it asked Werkzeug for.** The development branch of Werkzeug
+    3.2, as it stood in December 2026, marks `get_path_info()`, `is_entity_header()`, and
+    `Response.set_etag()` for removal in 4.0. Cylinder now reads the path of a URL from the WSGI
+    environment, keeps its own list of the
+    [headers that an error does not carry over](errors.md#what-survives-an-abort), and sets the `ETag` of a
+    static file as a header. That changes nothing that a client is sent, on any Werkzeug. With 3.2
+    something would have changed: Werkzeug's list of those headers is cut from ten to four there, and an
+    error would have carried over the `Last-Modified` of a file that a late hook refused. `static_file`
+    still calls `Response.make_conditional()`, which that branch marks too, because what takes its place is
+    in no earlier Werkzeug. Cylinder's own tests now fail on any warning, so the next call that is marked
+    is seen when its warning first appears. The [design notes](design.md#what-is-not-asked-of-werkzeug)
+    have the rest.
+
 ### Documentation since 0.8.0
 
 -   Operations says [which header to name](operations.md#request-ids) in `request_id_header`: one that your
@@ -91,6 +116,27 @@ upgrade.
     every request. The longer of those reasons were comments in the code, and the code is shorter for it.
 -   The home page no longer keeps a link target for each section that the README of v0.2.3 links to, and
     the pages no longer say what to do with a hook that still has the name it had before 0.7.0.
+-   The README and the home page say how Cylinder differs from what you might use in its place: from Flask,
+    FastAPI, and Django, where routes are registered in code, and from
+    [other file-based routers](index.md#compared-with-other-file-based-routers).
+-   [Limits](limits.md) is a new page that says what Cylinder does not do, and what to use in its place.
+    The list was in Large applications, which now points to the page, and the home page had part of it.
+-   The security checklist says that
+    [nothing in a request is checked](security.md#nothing-in-a-request-is-checked-for-you): Cylinder has no
+    schemas and no typed parameters, so a handler checks what it uses.
+-   The [skill file for AI assistants](ai-assistants.md) is rewritten around what an assistant needs to
+    build an app. It now gives the order a request runs in, the content type that a response starts with,
+    how a hook passes data to a page or answers a request itself, how to make the errors of an API JSON,
+    and what Cylinder leaves to other libraries. It no longer says that a file with the name a hook once
+    had is an error, which has not been true since such a file became a file like any other, and it no
+    longer links to the design notes and the changelogs, which no app needs.
+-   Errors and redirects says that `abort()` can be given
+    [the response itself](errors.md#ending-a-request-with-the-response-itself), which ends a request with a
+    response of your own making. Nothing said so. Hooks has
+    [an example](hooks.md#example-answering-a-preflight-request) that uses it to answer the `OPTIONS`
+    request that a browser sends before a cross-origin one.
+-   Static files says that a linter reports the [one-line file server](static-files.md#serving-files) as an
+    unused import, that `ruff check --fix` deletes it, and how to mark the line.
 
 ## 0.8.0
 

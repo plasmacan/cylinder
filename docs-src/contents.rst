@@ -28,6 +28,7 @@ Table Of Contents
 
     reference
     security
+    limits
     design
     changelog
     changelog-older
