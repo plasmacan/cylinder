@@ -116,10 +116,26 @@ Never build the webapp name or directory from a value in the request, such as th
 parameter. Those are chosen by the client, and a crafted value could point Cylinder at a directory you did
 not mean to serve.
 
+## Redirect only where you mean to
+
+`abort(302, location)` sends the visitor wherever `location` says. A location that is built from the
+request can be made to leave the site: a browser reads `//evil.example` and `/\evil.example` as another
+host, and it drops a tab or a line break from a URL before it reads it. A link to your site that sends its
+visitor on to someone else's is what a phishing message wants.
+
+-   Take a destination from the request, such as the `next` parameter that a login page returns to, only if
+    it is one you expect. Look it up in a table, or accept nothing but a path that starts with a single `/`
+    and is made of the characters your own paths use, such as letters, digits, `/`, `-`, and `_`. That
+    leaves out the backslash, the tab, and the line break, which are the ways around a check for `//`.
+-   `request.path` is the path with the client's percent-encoding undone. Before it goes into a `Location`,
+    encode it again with `urllib.parse.quote()`, as
+    [the hook that redirects a stray slash](hooks.md#example-redirecting-a-stray-slash) does.
+
 ## Do not show tracebacks to visitors
 
-Without a `500` error handler, Cylinder logs the traceback and sends Werkzeug's plain `500` page, which
-reveals nothing. If you write a `500` handler, log the traceback there and send a generic message. See
+Cylinder logs the traceback of an uncaught exception, and never sends it. Without a `500` error handler,
+the visitor gets Werkzeug's plain `500` page, which reveals nothing. If you write a `500` handler, have it
+send a generic message. The traceback is already in the log. See
 [Uncaught exceptions](errors.md#uncaught-exceptions).
 
 ## Sessions and cookies
@@ -131,7 +147,10 @@ your own:
 -   Never accept a session ID that the server did not issue. The example does this.
 -   Store session data on the server, or sign it. Do not trust data that round-trips through the browser.
 -   Cylinder has no built-in protection against cross-site request forgery. A site that uses cookies for
-    authentication and accepts form posts needs its own.
+    authentication and accepts form posts needs its own. An early hook is the place for the check. One that
+    compares a token in a form field has to
+    [opt in to reading the body](handlers.md#when-a-hook-or-an-error-handler-needs-the-body), and one that
+    compares a token in a header does not.
 
 ## Behind a proxy
 
@@ -153,6 +172,13 @@ matched the same way as the page it protects.
 ## Request size
 
 Cylinder does not limit the size of a request body. Set a limit in your proxy or WSGI server.
+
+What Cylinder does is keep everything but a page handler from
+[reading the body](handlers.md#only-a-page-handler-reads-the-request-body) unless it says so. A request
+that a hook turns away has not had its form decoded or its upload stored, by the hooks on the way in or by
+the error handler and the late hooks that answer it. Keep the reading in page handlers, behind the hooks
+that check who is asking, and read every `request.shallow = False` in a hook or an error handler as an
+exception to that.
 
 ## Reporting a vulnerability
 

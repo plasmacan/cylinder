@@ -58,6 +58,10 @@ handler_suffix = re.compile(r"\.(?:(?:page|tree)\.[^.]+|hook\.(?:early|late)|\d+
 old_hook_file = re.compile(r"(.+)\.(early|late)\.[a-z]+\.py")
 # the filename of a page handler, as (name, kind, method): a method is put into it in lowercase letters
 page_file = re.compile(r"(.+)\.(page|tree)\.([a-z]+)\.py")
+# An extension that python gives to code, anywhere in a filename: ".py", ".py" and one more letter as in
+# .pyc and .pyz, or .pyzw. No letter follows it, so it is found in handler.py~ and handler.py.bak, which
+# are copies of source, and not in summary.pypi.csv, where ".py" only begins a longer word.
+python_extension = re.compile(r"\.py(?:zw|[a-z])?(?![a-z])", re.IGNORECASE)
 # every directory read so far, as {directory: (version, kinds, names, placeholders, pages)}; see
 # load_directory()
 directory_listings = {}
@@ -133,10 +137,10 @@ def get_app(
                 is_canonical = url_path.removeprefix("/") == "/".join(segments)
                 early_hooks, page, late_hooks, methods = get_processors(request.method, is_canonical)
                 for early_hook in early_hooks:
-                    response = process_module(early_hook, response, params, logger, shallow_request=True)
+                    response = process_module(early_hook, response, params, logger)
                 if not page:
                     turn_down(app.abort, methods, is_canonical)
-                response = process_module(page, response, params, logger)
+                response = process_module(page, response, params, logger, shallow_request=False)
             except Exception as error:
                 response = handle_error(error, response, params, logger)
 
@@ -211,9 +215,11 @@ def handle_error(error, response, params, logger):
 
     is_redirect = isinstance(error, HTTPRedirect)
     is_server_error = response.status_code == 500  # noqa: PLR2004
-    handler = None if is_redirect else get_module(next(find_files(response.status_code), None))
-    if not handler and is_server_error:
+    if is_server_error:
+        # Logged here, and not left to the 500 handler: that handler chooses what a visitor is told, and
+        # one that logs nothing, or that cannot be loaded, must not keep what went wrong out of the log.
         logger.error("".join(traceback.format_exception(error)))
+    handler = None if is_redirect else get_module(next(find_files(response.status_code), None))
     try:
         return process_module(handler, response, params, logger)
     except werkzeug.exceptions.InternalServerError as handler_error:
@@ -239,7 +245,17 @@ def exception_response(error, response):
     return replace_response(response, error.get_response())
 
 
-def process_module(module, response, params, logger, shallow_request=False):
+def process_module(module, response, params, logger, shallow_request=True):
+    """Return the response after main() of a hook, a page handler or an error handler has run on it.
+
+    Only a page handler is given a request whose body it can read. In a hook or an error handler the
+    request is shallow, and reading the body raises an error unless the code sets request.shallow to
+    False first. So nothing is done with the body of a request before the early hooks have let it in, or
+    after something has turned it away, unless the code that does it says so. That holds for every
+    request, so that a late hook which reads the body fails the first time it runs, and not the first
+    time a visitor is turned away. It is set again for each module: what one of them allows itself does
+    not carry over to the next.
+    """
     params["response"] = response
     if not module:
         return response
@@ -674,8 +690,7 @@ def static_file(request, response, abort):
     # above a URL that goes below something that is not a directory, and no file is at such a URL.
     path = global_proxy.search_paths[0]
     is_hidden = any(part.startswith(".") for part in path.relative_to(global_proxy.search_paths[-1]).parts)
-    # also covers .pyc and .pyz, and leftover copies of source such as .py~ and .py.bak
-    is_python = ".py" in path.name.lower()
+    is_python = python_extension.search(path.name)
     if get_remainder(0) or is_hidden or is_python or not is_exact_file(str(path)):
         abort(404)
     stat = os.stat(path)

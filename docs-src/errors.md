@@ -99,6 +99,11 @@ def main(response, e):
     return json.dumps({"error": e.name, "detail": e.description, "status": e.code})
 ```
 
+An error handler can ask for `request` too, but it is
+[not given the body](handlers.md#only-a-page-handler-reads-the-request-body): it answers for requests that
+a hook turned away as well as for ones that failed in a page. It can use what the page handler had already
+read, and one that needs more sets `request.shallow = False` first.
+
 Error handlers are also a natural place for work that should happen whenever an error occurs: logging
 repeated `404` responses by address to spot a scanner, raising an alert on a class of failure, or giving
 every API error the same shape.
@@ -128,22 +133,23 @@ There is one file per status code. A site that wants custom pages for `404` and 
 
 ## Uncaught exceptions
 
-An exception that your code does not catch becomes a `500 Internal Server Error`. If there is a `500` error
-handler, Cylinder runs it. If there is not, Cylinder logs the traceback and returns Werkzeug's plain `500`
-page.
+An exception that your code does not catch becomes a `500 Internal Server Error`. Cylinder logs its
+traceback, and then runs the `500` error handler if there is one. If there is not, it returns Werkzeug's
+plain `500` page.
 
-In a `500` handler, `e` is a
-[Werkzeug `InternalServerError`](https://werkzeug.palletsprojects.com/en/stable/exceptions/#werkzeug.exceptions.InternalServerError)
-and `e.original_exception` is the exception that was actually raised:
+A `500` handler chooses what the visitor is told, and has no logging to do. The traceback is in the log
+before the handler runs, whatever the handler then does:
 
 ```python
-import traceback
-
-def main(response, e, logger):
-    logger.error("".join(traceback.format_exception(e.original_exception)))
+def main(response):
     response.data = "Something went wrong on our side."
     return response
 ```
+
+In a `500` handler, `e` is a
+[Werkzeug `InternalServerError`](https://werkzeug.palletsprojects.com/en/stable/exceptions/#werkzeug.exceptions.InternalServerError)
+and `e.original_exception` is the exception that was actually raised, for a handler that does more with it,
+such as sending an alert.
 
 Returning the traceback to the browser can be handy while developing. Do not do it in production, where it
 tells a stranger how your code is laid out.
@@ -153,15 +159,15 @@ failure you expect, use the most specific status that fits, such as `503`.
 
 ### Cylinder always answers
 
-Whatever goes wrong while handling a request, Cylinder returns a response and logs the cause. An exception
-never reaches your WSGI server. These are the cases beyond a failing page handler:
+Whatever goes wrong while handling a request, Cylinder returns a response and logs the traceback of the
+cause. An exception never reaches your WSGI server. These are the cases beyond a failing page handler:
 
 | What fails                           | What the client gets                                      |
 | ------------------------------------ | --------------------------------------------------------- |
 | An error handler raises an exception | A `500`, built by the `500` handler if there is one       |
-| The `500` handler itself raises      | A plain `500`. The traceback is logged. It runs only once |
+| The `500` handler itself raises      | A plain `500`. It runs only once                          |
 | A late hook raises                   | A `500`, as above. The late hook is not run a second time |
-| `app_map()` raises an exception      | A plain `500`. The traceback is logged                    |
+| `app_map()` raises an exception      | A plain `500`                                             |
 
 A `500` handler that calls `abort(500)` counts as one that raises.
 

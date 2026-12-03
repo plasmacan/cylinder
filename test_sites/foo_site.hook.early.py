@@ -19,9 +19,11 @@ def main(request, response, init, g, logger, abort):
 
     # or to perform request validation
     if request.is_json:  # mimetype is application/json
+        # a hook that reads the body says so first
+        request.shallow = False
         try:
             json.loads(request.data)
-        except Exception:
+        except ValueError:
             abort(400, "invalid json provided")
 
     return response

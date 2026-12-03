@@ -25,12 +25,12 @@ my_project
     |-- /my_webapps
         |-- webapp1.page.get.py             GET /
         |-- webapp1.404.py                  every 404 on the site
-        |-- webapp1.hook.late.py         late hook for the whole site
+        |-- webapp1.hook.late.py            late hook for the whole site
         |-- /webapp1
             |-- assets.tree.get.py          serves the files under /assets (one line; see rule 8)
             |-- /assets
                 |-- logo.png                GET /assets/logo.png
-            |-- admin.hook.early.py      early hook for /admin and below
+            |-- admin.hook.early.py         early hook for /admin and below
             |-- /foo
                 |-- bar.page.get.py         GET /foo/bar
                 |-- bar.page.post.py        POST /foo/bar
@@ -56,15 +56,18 @@ if __name__ == "__main__":
 
 ## Filenames
 
-A handler file is named `<name>.<kind>.<method>.py`.
+A page handler file is named `<name>.<kind>.<method>.py`.
 
 -   `<name>` is the last URL path segment. Files for the site root use the webapp's name and sit beside the
     webapp's directory. The file for `/foo/bar` is `bar.*` inside the `foo` directory.
 -   A `<name>` in braces, such as `{user_id}`, is a placeholder. It stands for any one segment, as a file
     or as a directory, and the segment is passed to `main()` as the parameter `user_id`.
--   `<kind>` is `page` (page handler for its own path), `tree` (page handler for its own path and every
-    path beneath it), `early` (early hook), or `late` (late hook).
+-   `<kind>` is `page` (page handler for its own path) or `tree` (page handler for its own path and every
+    path beneath it).
 -   `<method>` is the HTTP method in lowercase, or `default` for any method without its own file.
+-   `<name>.hook.early.py` is an early hook and `<name>.hook.late.py` a late hook, for the path `<name>`
+    and every path beneath it. A hook has no method in its name. The older form `<name>.early.<method>.py`
+    is an error.
 -   `<name>.<status>.py`, such as `webapp1.404.py`, is an error handler for that status code.
 -   Any other file is sent only where a page handler serves files (rule 8). Otherwise its URL is a `404`.
 
@@ -117,8 +120,12 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
     module, or create them in `cylinder_main.py` and pass them through `app_map()`. A class defined in one
     is built again on every request and cannot be pickled, so a class whose objects are stored goes in a
     normal module too.
-5.  **Do not read the request body in `app_map()` or an early hook.** The request is in Werkzeug's shallow
-    mode there. Read `request.form`, `request.data`, and `request.get_json()` in the page handler.
+5.  **Read the request body in a page handler only.** In `app_map()`, in early and late hooks, and in error
+    handlers, the request is in Werkzeug's shallow mode, and reading `request.form`, `request.data`,
+    `request.files`, or `request.get_json()` there is a `500`. A hook that has to read it, as a CSRF check
+    on a form field does, sets `request.shallow = False` first, after its checks that need no body. An
+    error handler or a late hook can use what the page handler already read, and sets the same line to read
+    anything else.
 6.  **Every hook on the path runs.** Early hooks run from the site root down to the URL, and late hooks
     from the URL back up, so a hook for a section adds to the hooks above it and never replaces them. Do
     not repeat a parent hook's check in a child hook. A hook is named `<name>.hook.early.py` or
@@ -174,11 +181,16 @@ by `app_map()`, and name it as a parameter in the handlers that need it.
 **Protect a section.** Add `<section>.hook.early.py` beside the section's directory and call `abort(401)`
 or `abort(302, "/login")` in it.
 
+**Redirect.** `abort(302, "/path")`. Never pass a value from the request as the location unchecked: a
+location that starts with `//` or `/\` leaves the site. Encode `request.path` with `urllib.parse.quote()`
+before putting it in a location.
+
 **Return JSON.** Set `response.content_type = "application/json"` and return `json.dumps(...)`. For an API,
 set the content type once in `<api>.hook.late.py`.
 
 **Customize an error page.** Add `<name>.<status>.py`. Its `response` already has the status. Use `e.code`,
-`e.name`, and `e.description`. For `500`, the original exception is `e.original_exception`.
+`e.name`, and `e.description`. For `500`, the original exception is `e.original_exception`. Cylinder has
+already logged its traceback, so a `500` handler does not log it again.
 
 **Release a resource after the request.** Call `response.call_on_close(function)`.
 
@@ -216,6 +228,7 @@ the directory that contains the webapps directory.
 | `500` with "has the name of another parameter"  | A placeholder named like a built-in or `app_map()` extra    |
 | `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
+| `500` with "shallow=True"                       | The body was read outside a page handler; see rule 5        |
 | An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
 | `500` with "is named for a method"              | A hook has its old name; name it `<name>.hook.early.py`     |
 | A file that exists is passed over               | It is a symbolic link, or below one; links are not followed |
@@ -250,5 +263,6 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
     <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>
 -   A pre-deployment checklist: <https://plasmacan.github.io/cylinder/_sources/security.md.txt>
 -   What changed between versions: <https://plasmacan.github.io/cylinder/_sources/changelog.md.txt>
+-   What changed before 0.5.0: <https://plasmacan.github.io/cylinder/_sources/changelog-older.md.txt>
 
 Links inside those pages such as `routing.md#placeholders` refer to the other pages in this list.

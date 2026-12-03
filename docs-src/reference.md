@@ -44,7 +44,7 @@ the files beside it whose names start with `webapp1.`
 | At the same path and method, `.page.` wins over `.tree.`                     | [Routing][match]             |
 | A name wins over a placeholder, and one placeholder is allowed per directory | [Placeholders][placeholder]  |
 | A file that is not Python is sent only where a page handler serves files     | [Static files][static]       |
-| Hidden paths and filenames containing `.py` are never sent                   | [What is never served][deny] |
+| Hidden paths and files with a Python extension in the name are never sent    | [What is never served][deny] |
 | Nothing is found through a symbolic link or a Windows junction               | [What is never served][deny] |
 | Matching is case-sensitive on every operating system                         | [Routing](routing.md)        |
 | A URL is served in one spelling: no stray slash, `.`, `..`, or backslash     | [One spelling][spelling]     |
@@ -69,7 +69,8 @@ the files beside it whose names start with `webapp1.`
 1.  `app_map()` chooses the webapp and supplies extra parameters.
 2.  The early hooks run, from the site root down to the URL.
 3.  The page handler runs. If no page handler serves the request, a `404` or `405` is raised here.
-4.  If anything raised an HTTP error, the matching error handler runs.
+4.  If anything raised an HTTP error, the matching error handler runs. An uncaught exception is a `500`,
+    and its traceback is logged first.
 5.  The late hooks run, from the URL back up to the site root.
 6.  The response is sent.
 7.  Functions registered with `response.call_on_close()` run.
@@ -93,6 +94,9 @@ A handler, hook, or error handler is a function named `main()`. It receives the 
 -   No parameter affects routing. `remainder` is `[]` for a `.page.` handler.
 -   Asking for a name that is not available raises `TypeError`, unless the parameter has a default value.
 -   `app_map()` can ask for `request`, `response`, `logger`, and `abort`.
+-   Only a page handler can
+    [read the request body](handlers.md#only-a-page-handler-reads-the-request-body). `app_map()`, a hook,
+    or an error handler has to set `request.shallow = False` first.
 
 See [Handlers](handlers.md#handler-parameters).
 
@@ -159,6 +163,8 @@ Set this on the `cylinder` module before calling `get_app()`.
 | ------ | --------------------------------------------------------------------------- |
 | `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
 | `500`  | Two placeholders in one directory, or one with the name of a parameter      |
+| `500`  | `app_map()`, a hook, or an error handler reads the body without opting in   |
+| `500`  | A hook file still named for a method, as hooks were before 0.7.0            |
 | `404`  | The URL has no page handler for any method, or `static_file` has no file    |
 | `405`  | The URL has one, but not for the method of the request                      |
 | `501`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |

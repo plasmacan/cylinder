@@ -225,6 +225,12 @@ def test_put(foo_site_client):
     assert response.status_code == 200
 
 
+def test_put_of_valid_json_gets_past_the_early_hook_that_checks_it(foo_site_client):
+    response = foo_site_client.put("/", data="{}", headers={"Content-Type": "application/json"})
+    assert response.status_code == 200
+    assert b"PutteD!" in response.data
+
+
 def test_broken_put(foo_site_client):
     response = foo_site_client.put(
         "/", data="{", headers={"Content-Type": "application/json"}
@@ -647,6 +653,45 @@ def test_static_refuses_hidden_and_python_derived_files(static_site_client):
         assert b"secret" not in response.data, path
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "handler.py",
+        "handler.PY",
+        "handler.pyc",
+        "handler.cpython-315.pyc.2468",
+        "plugin.pyd",
+        "stubs.pyi",
+        "handler.pyo",
+        "window.pyw",
+        "fast.pyx",
+        "archive.pyz",
+        "archive.pyzw",
+        "toolbox.pyt",
+        "handler.py~",
+        "handler.py.bak",
+        "handler.py_old",
+        "handler.py2",
+        "#handler.py#",
+    ],
+)
+def test_file_with_an_extension_that_python_gives_to_code_is_never_sent(tmp_path, caplog, name):
+    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, f"site/{name}": "secret"})
+    response = client.get(f"/{name.replace('#', '%23')}")
+    assert response.status_code == 404
+    assert b"secret" not in response.data
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["summary.pypi.csv", "happy.pyramid.png", "notes.python.txt", "guide.pytest.html", "copy.txt", "spy.txt"],
+)
+def test_file_is_sent_where_py_only_begins_a_longer_word_in_its_name(tmp_path, caplog, name):
+    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, f"site/{name}": "public"})
+    response = client.get(f"/{name}")
+    assert (response.status_code, response.text) == (200, "public")
+
+
 def test_decorated_handler_receives_its_parameters(inject_site_client):
     response = inject_site_client.get("/some/path")
     assert response.status_code == 200
@@ -993,6 +1038,29 @@ def test_500_handler_that_aborts_with_500_runs_once(caplog):
     response = _escape_site_app(caplog).test_client().get("/aborting_500")
     assert response.status_code == 500
     assert caplog.text.count("the 500 handler is running") == 1
+
+
+PAGE_THAT_FAILS = "def main():\n    return 1 / 0\n"
+SORRY_500_HANDLER = 'def main():\n    return "sorry"\n'
+
+
+@pytest.mark.parametrize("error_handlers", [{}, {"site.500.py": SORRY_500_HANDLER}])
+def test_uncaught_exception_is_logged_once_whether_or_not_a_500_handler_answers(tmp_path, caplog, error_handlers):
+    client = _site_of(tmp_path, caplog, {"site.page.get.py": PAGE_THAT_FAILS, **error_handlers})
+    response = client.get("/")
+    assert response.status_code == 500
+    assert b"division by zero" not in response.data
+    assert caplog.text.count("ZeroDivisionError: division by zero") == 1
+
+
+def test_exception_in_another_error_handler_is_logged_where_a_500_handler_answers(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.404.py": PAGE_THAT_FAILS,
+        "site.500.py": SORRY_500_HANDLER,
+    })
+    response = client.get("/missing")
+    assert (response.status_code, response.text) == (500, "sorry")
+    assert caplog.text.count("ZeroDivisionError: division by zero") == 1
 
 
 def test_exception_in_app_map_is_contained_and_logged(caplog):
@@ -2099,11 +2167,13 @@ def test_tree_handler_does_not_serve_a_url_in_another_spelling(tmp_path, caplog)
 
 
 REDIRECT_HOOK_FROM_THE_HOOKS_GUIDE = """
+from urllib.parse import quote
+
 def main(request, response, abort):
     tidy = "/" + "/".join(part for part in request.path.split("/") if part)
     if request.path != tidy:
         query = request.query_string.decode()
-        abort(308, f"{tidy}?{query}" if query else tidy)
+        abort(308, quote(tidy) + (f"?{query}" if query else ""))
     return response
 """
 
@@ -2119,6 +2189,201 @@ def test_redirect_hook_from_the_hooks_guide_sends_a_stray_slash_to_the_page(tmp_
     # a URL in its own spelling is left alone, and one that the hook does not tidy is still not found
     assert client.get("/users").text == "users"
     assert client.get("/a/./b").status_code == 404
+
+
+def test_redirect_hook_from_the_hooks_guide_never_sends_a_visitor_to_another_site(tmp_path, caplog):
+    files = SITE_WITH_ONE_SPELLING_PER_URL | {"site.hook.early.py": REDIRECT_HOOK_FROM_THE_HOOKS_GUIDE}
+    client = _site_of(tmp_path, caplog, files)
+
+    # A browser reads a Location that starts with two slashes, or with a slash and a backslash, as another
+    # site, and it drops a tab or a line break from a URL. request.path has all of them as they were
+    # before the client encoded them, so the hook has to encode the path again.
+    for path in ("/%09/evil.example/", "/%0A/evil.example/", "/%5Cevil.example/", "/%09%5Cevil.example/"):
+        assert client.get(path).headers["Location"].startswith("/%"), path
+    # a "?" and a "#" that were sent encoded stay part of the path
+    assert client.get("/a%3Fb/").headers["Location"] == "/a%3Fb"
+    assert client.get("/a%23b/?page=2").headers["Location"] == "/a%23b?page=2"
+    assert client.get("/%C3%B8l/", follow_redirects=True).text == "beer"
+
+
+PAGE_THAT_SHOWS_THE_BODY = (
+    "def main(request):\n"
+    '    return f"form {request.form.get(\'name\')}, bytes {len(request.get_data())}"\n'
+)
+
+
+def test_early_hook_that_reads_the_body_fails_and_the_log_says_why(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {"site.hook.early.py": "def main(request):\n    request.form\n"})
+
+    assert client.post("/", data={"name": "Ada"}).status_code == 500
+    assert "shallow=True" in caplog.text
+    assert "site.hook.early.py" in caplog.text
+
+
+def test_app_map_cannot_read_the_body(caplog):
+    app = cylinder.get_app(lambda request: (request.form, "site"), log_handler=caplog.handler)
+
+    assert app.test_client().post("/", data={"name": "Ada"}).status_code == 500
+    assert "shallow=True" in caplog.text
+
+
+def test_early_hook_that_opts_in_reads_the_body_and_the_next_one_is_shallow_again(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.hook.early.py": (
+            "def main(request, response):\n"
+            "    request.shallow = False\n"
+            "    request.form\n"
+            "    return response\n"
+        ),
+        "site/users.hook.early.py": (
+            "def main(request, response):\n"
+            '    response.headers["Shallow-Again"] = str(request.shallow)\n'
+            "    return response\n"
+        ),
+        "site/users.page.post.py": PAGE_THAT_SHOWS_THE_BODY,
+    })
+
+    response = client.post("/users", data={"name": "Ada"})
+    assert response.headers["Shallow-Again"] == "True"
+    # the page is given the form that the hook parsed, and parsing it used up the bytes of the body
+    assert response.text == "form Ada, bytes 0"
+
+
+def test_body_that_a_hook_parsed_as_json_is_still_there_for_the_page(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.hook.early.py": (
+            "def main(request, response):\n"
+            "    request.shallow = False\n"
+            "    request.get_json()\n"
+            "    return response\n"
+        ),
+        "site.page.post.py": 'def main(request):\n    return f"{request.get_json()} {request.get_data()}"\n',
+    })
+
+    assert client.post("/", json={"name": "Ada"}).text == """{'name': 'Ada'} b'{"name": "Ada"}'"""
+
+
+@pytest.mark.parametrize("reader", ["site.404.py", "site.hook.late.py"])
+def test_error_handler_or_late_hook_that_reads_the_body_fails_and_the_log_says_why(tmp_path, caplog, reader):
+    client = _site_of(tmp_path, caplog, {reader: "def main(request):\n    request.form\n"})
+
+    assert client.post("/", data={"name": "Ada"}).status_code == 500
+    assert "shallow=True" in caplog.text
+    assert reader in caplog.text
+
+
+def test_late_hook_that_reads_the_body_fails_on_a_request_that_a_page_served_too(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.page.post.py": HOME_PAGE,
+        "site.hook.late.py": "def main(request):\n    request.get_data()\n",
+    })
+
+    # so such a hook fails the first time it runs, and not the first time a visitor is turned away
+    assert client.post("/", data={"name": "Ada"}).status_code == 500
+    assert "shallow=True" in caplog.text
+
+
+def test_error_handler_and_late_hook_that_opt_in_read_the_body_of_a_request_that_was_turned_away(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.hook.early.py": "def main(abort):\n    abort(401)\n",
+        "site.401.py": (
+            "def main(request):\n"
+            "    request.shallow = False\n"
+            '    return "handler saw " + request.form["name"]\n'
+        ),
+        "site.hook.late.py": (
+            "def main(request, response):\n"
+            '    response.headers["Shallow-Again"] = str(request.shallow)\n'
+            "    request.shallow = False\n"
+            '    response.headers["Late-Hook-Saw"] = request.form["name"]\n'
+            "    return response\n"
+        ),
+    })
+
+    response = client.post("/", data={"name": "Ada"})
+    assert (response.status_code, response.text) == (401, "handler saw Ada")
+    assert response.headers["Shallow-Again"] == "True"
+    assert response.headers["Late-Hook-Saw"] == "Ada"
+
+
+def test_error_handler_and_late_hook_are_given_what_the_page_handler_read(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/form.page.post.py": "def main(request, abort):\n    request.form\n    abort(400)\n",
+        "site/json.page.post.py": "def main(request, abort):\n    request.get_json()\n    abort(400)\n",
+        "site/form.400.py": 'def main(request):\n    return "you sent " + request.form["name"]\n',
+        "site/json.400.py": (
+            "def main(request):\n"
+            '    return f"you sent {request.get_json()[\'name\']} in {len(request.get_data())} bytes"\n'
+        ),
+        "site.hook.late.py": (
+            "def main(request, response):\n"
+            '    response.headers["Late-Hook-Is-Shallow"] = str(request.shallow)\n'
+            '    response.headers["Late-Hook-Saw"] = (request.get_json(silent=True) or request.form)["name"]\n'
+            "    return response\n"
+        ),
+    })
+
+    form = client.post("/form", data={"name": "Ada"})
+    assert (form.status_code, form.text, form.headers["Late-Hook-Saw"]) == (400, "you sent Ada", "Ada")
+    json_response = client.post("/json", json={"name": "Ada"})
+    assert (json_response.status_code, json_response.text) == (400, "you sent Ada in 15 bytes")
+    assert (json_response.headers["Late-Hook-Saw"], json_response.headers["Late-Hook-Is-Shallow"]) == ("Ada", "True")
+
+
+CSRF_HOOK_FROM_THE_HANDLERS_GUIDE = """
+import hmac
+
+def main(request, response, abort, session):
+    if "user" not in session:
+        abort(302, "/login")
+    if request.method == "POST":
+        request.shallow = False  # this visitor is signed in, so the form may be read
+        sent = request.form.get("csrf_token", "")
+        if not hmac.compare_digest(sent.encode(), session["csrf_token"].encode()):
+            abort(403)
+    return response
+"""
+
+
+def test_csrf_hook_from_the_handlers_guide_reads_the_form_of_a_signed_in_visitor_only(tmp_path, caplog):
+    session = {}
+    client = _site_of(tmp_path, caplog, {
+        "site/account.hook.early.py": CSRF_HOOK_FROM_THE_HANDLERS_GUIDE,
+        "site/account.page.get.py": HOME_PAGE,
+        "site/account.page.post.py": 'def main(request):\n    return "saved " + request.form["name"]\n',
+    }, extras={"session": session})
+
+    assert client.post("/account", data={"name": "Ada"}).headers["Location"] == "/login"
+    session.update(user="ada", csrf_token="t0ken")
+    assert client.get("/account").text == "home"
+    assert client.post("/account", data={"name": "Ada"}).status_code == 403
+    assert client.post("/account", data={"name": "Ada", "csrf_token": "tøken"}).status_code == 403
+    # the page handler reads the form that the hook has parsed
+    assert client.post("/account", data={"name": "Ada", "csrf_token": "t0ken"}).text == "saved Ada"
+
+
+ADMIN_TOKEN_HOOK_FROM_THE_HOOKS_GUIDE = """
+import hmac
+
+def main(request, response, abort, config):
+    supplied = request.headers.get("X-Admin-Token", "")
+    if not hmac.compare_digest(supplied.encode(), config["admin_token"].encode()):
+        abort(401)
+    return response
+"""
+
+
+def test_token_hook_from_the_hooks_guide_turns_away_every_token_but_the_right_one(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/admin.hook.early.py": ADMIN_TOKEN_HOOK_FROM_THE_HOOKS_GUIDE,
+        "site/admin.page.get.py": HOME_PAGE,
+    }, extras={"config": {"admin_token": "s3cret"}})
+
+    assert client.get("/admin").status_code == 401
+    assert client.get("/admin", headers={"X-Admin-Token": "wrong"}).status_code == 401
+    # compare_digest() raises for a str that is not ASCII, which a client is free to send
+    assert client.get("/admin", headers={"X-Admin-Token": "s3crét"}).status_code == 401
+    assert client.get("/admin", headers={"X-Admin-Token": "s3cret"}).text == "home"
 
 
 @pytest.mark.parametrize(("handler_for_500", "status"), [

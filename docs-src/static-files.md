@@ -164,9 +164,11 @@ handler is named `.get`, which also covers `HEAD`.
 Beneath a handler that serves files, three kinds of file are still not content, and Cylinder never sends
 them:
 
--   **Python files.** Any file whose name contains `.py`, in any letter case. That covers `.py`, `.pyc`,
-    and `.pyz` files, as well as leftover copies of source such as `handler.py~`, `handler.py.bak`, and
-    `handler.py.orig`.
+-   **Python files.** Any file whose name has an extension that Python gives to code, in any letter case:
+    `.py`, `.py` and one more letter, such as `.pyc` and `.pyz`, or `.pyzw`. The extension can be anywhere
+    in the name, as long as no letter follows it, so leftover copies of source such as `handler.py~`,
+    `handler.py.bak`, and `handler.py.orig` are covered too. A name where `.py` only begins a longer word,
+    such as `summary.pypi.csv`, is not a Python file, and is sent.
 -   **Hidden files.** Any path with a segment that starts with a dot, such as `/.env` or `/.git/config`.
 -   **Links.** A symbolic link, or a junction on Windows, and everything reached through one. A link is
     passed over as code too: a handler or a hook that is a link does not run.
