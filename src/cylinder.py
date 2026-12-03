@@ -116,8 +116,7 @@ def get_app(
         try:
             try:
                 app_map_response = run_func_with_dict(params, app_map, "app_map()")
-                site_dir, site_name, appended_args = (*app_map_response, None)[:3]
-                params.update(appended_args or {})
+                site_dir, site_name, extras = (*app_map_response, None)[:3]
                 # there is no exception yet; set here so that handlers can always ask for "e"
                 params["e"] = None
 
@@ -129,7 +128,9 @@ def get_app(
                 segments = global_proxy.segments = get_url_segments(url_path)
                 # nothing in the URL is accounted for until get_processors() matches a page handler
                 params["remainder"] = list(segments)
-                # every parameter is in params by now, so that a placeholder cannot take the name of one
+                # Cylinder's own parameters are all in params by now, so that an extra cannot take the
+                # name of one. The extras follow, so that a placeholder cannot take the name of either.
+                add_extras(params, extras or {})
                 global_proxy.levels = get_levels(site_dir, site_name, segments, params)
 
                 # A URL is served in one spelling only: the one that get_url_segments() had nothing to
@@ -176,6 +177,21 @@ def get_app(
     logger.debug("Plasma cylinder energized. Awaiting requests.")
 
     return app
+
+
+def add_extras(params, extras):
+    """Add the extra parameters that app_map() returned to the ones that Cylinder passes itself.
+
+    An extra with the name of one of those is an error, as a placeholder with it is. It took the place of
+    the logger or of abort() for every handler, or was dropped without a word.
+    """
+    for name in extras:
+        if name in params:
+            raise ValueError(
+                f"app_map() returns an extra parameter named {name!r}, which has the name of another "
+                "parameter: one that Cylinder passes itself"
+            )
+    params.update(extras)
 
 
 def configure_logging(log_level, log_handler):

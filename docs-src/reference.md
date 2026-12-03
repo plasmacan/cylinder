@@ -170,6 +170,7 @@ Set this on the `cylinder` module before calling `get_app()`.
 | ------ | --------------------------------------------------------------------------- |
 | `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
 | `500`  | Two placeholders in one directory, or one with the name of a parameter      |
+| `500`  | An extra from `app_map()` with the name of a built-in parameter             |
 | `500`  | `app_map()`, a hook, or an error handler reads the body without opting in   |
 | `404`  | The URL has no page handler for any method, or `static_file` has no file    |
 | `405`  | The URL has one, but not for the method of the request                      |

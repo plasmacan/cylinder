@@ -2832,6 +2832,23 @@ def test_placeholder_with_the_name_of_another_parameter_is_an_error(tmp_path, ca
     assert f"{placeholder} in" in caplog.text
 
 
+@pytest.mark.parametrize("name", ["request", "response", "abort", "logger", "remainder", "e"])
+def test_extra_parameter_with_the_name_of_one_of_cylinders_own_is_an_error(tmp_path, caplog, name):
+    # the page asks for none of them: the name is refused, and not only where it is used
+    client = _site_of(tmp_path, caplog, {"site.page.get.py": HOME_PAGE}, extras={name: "from app_map", "db": "a database"})
+
+    assert client.get("/").status_code == 500
+    assert f"app_map() returns an extra parameter named {name!r}" in caplog.text
+    assert "has the name of another parameter" in caplog.text
+
+
+def test_extra_parameters_are_passed_beside_cylinders_own(tmp_path, caplog):
+    page = "def main(request, remainder, e, db, cache):\n    return f'{request.method} {remainder} {e} {db} {cache}'\n"
+    client = _site_of(tmp_path, caplog, {"site.tree.get.py": page}, extras={"db": "a database", "cache": "a cache"})
+
+    assert client.get("/a/b").text == "GET ['a', 'b'] None a database a cache"
+
+
 def test_same_placeholder_name_twice_on_one_path_is_an_error(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {"site/{item}/{item}.page.get.py": 'def main(item):\n    return item\n'})
 

@@ -7,6 +7,11 @@ upgrade.
 
 ### Changed since 0.8.0
 
+-   **An extra parameter cannot have the name of one that Cylinder passes itself.** Where `app_map()`
+    returned an extra named `logger` or `abort`, it took the place of Cylinder's own for every handler. One
+    named `e`, `remainder`, or `response` was dropped without a word, and one named `request` made every
+    request a `500`. Each is now a `500` whose log names the extra, as
+    [a placeholder](routing.md#placeholders) with such a name already was.
 -   **`site_name` is the name of one webapp, and not a path.** The second value that `app_map()` returns
     was joined to the first as a path, so it could be `"group/site"`, an absolute path, or empty. A path
     could start a site below the hooks at its root, an absolute one served a directory outside `site_dir`,
