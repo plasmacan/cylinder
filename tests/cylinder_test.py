@@ -1970,31 +1970,78 @@ def _client_for_site(caplog, site_dir, site_name):
     return cylinder.get_app(lambda request: (site_dir, site_name), log_handler=caplog.handler).test_client()
 
 
-def test_site_name_can_name_the_directories_on_the_way_to_the_site(tmp_path, caplog):
+def test_site_dir_names_the_directories_on_the_way_to_the_site_in_any_spelling(tmp_path, caplog):
     files = {"group/site.page.get.py": HOME_PAGE, "group/site.tree.get.py": FILE_SERVER, "group/site/logo.txt": "logo"}
     _site_of(tmp_path, caplog, files)
-    client = _client_for_site(caplog, tmp_path, "group/site")
 
-    assert client.get("/").text == "home"
-    assert client.get("/logo.txt").text == "logo"
-
-
-def test_site_name_with_a_step_back_in_it_finds_nothing(tmp_path, caplog):
-    files = {"site.page.get.py": HOME_PAGE, "site.tree.get.py": FILE_SERVER, "site/logo.txt": "logo"}
-    _site_of(tmp_path, caplog, files | {"group/empty.txt": ""})
-
-    # site_dir may be spelled in any way that leads to the directory, and site_name in one way only
-    assert _client_for_site(caplog, tmp_path / "group" / "..", "site").get("/logo.txt").text == "logo"
-    for url in ("/", "/logo.txt"):
-        assert _client_for_site(caplog, tmp_path / "group", "../site").get(url).status_code == 404, url
+    for site_dir in (tmp_path / "group", tmp_path / "group" / ".." / "group"):
+        client = _client_for_site(caplog, site_dir, "site")
+        assert client.get("/").text == "home", site_dir
+        assert client.get("/logo.txt").text == "logo", site_dir
 
 
-def test_site_name_that_goes_through_a_link_finds_nothing(tmp_path, caplog):
+def test_site_dir_can_be_reached_through_a_link(tmp_path, caplog):
     _site_of(tmp_path, caplog, {"real/site.page.get.py": HOME_PAGE})
     _symlink_or_skip(tmp_path / "linked", tmp_path / "real")
 
     assert _client_for_site(caplog, tmp_path / "linked", "site").get("/").text == "home"
-    assert _client_for_site(caplog, tmp_path, "linked/site").get("/").status_code == 404
+
+
+# Each of these was read as a path once, and in the site below it led to a home page.
+SITE_NAMES_THAT_ARE_NOT_ONE_NAME = [
+    "group/site",
+    "site/",
+    "./site",
+    "../webapps/site",
+    "",
+    ".",
+    pathlib.Path("site"),
+    pytest.param("group\\site", marks=pytest.mark.skipif(os.name != "nt", reason="a backslash parts a path on windows only")),
+]
+
+
+@pytest.mark.parametrize("site_name", SITE_NAMES_THAT_ARE_NOT_ONE_NAME, ids=repr)
+def test_site_name_that_is_not_the_name_of_one_webapp_is_an_error(tmp_path, caplog, site_name):
+    _site_of(tmp_path, caplog, {
+        "webapps.page.get.py": HOME_PAGE,
+        "webapps/site.page.get.py": HOME_PAGE,
+        "webapps/group/site.page.get.py": HOME_PAGE,
+    })
+
+    assert _client_for_site(caplog, tmp_path / "webapps", "site").get("/").text == "home"
+    assert _client_for_site(caplog, tmp_path / "webapps", site_name).get("/").status_code == 500
+    assert "has to be the name of one webapp" in caplog.text
+
+
+def test_site_name_that_is_an_absolute_path_is_an_error(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {"elsewhere/site.page.get.py": HOME_PAGE})
+
+    client = _client_for_site(caplog, tmp_path / "webapps", str(tmp_path / "elsewhere" / "site"))
+
+    assert client.get("/").status_code == 500
+    assert "has to be the name of one webapp" in caplog.text
+
+
+def test_site_name_that_no_directory_lists_finds_nothing(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {"webapps/site.page.get.py": HOME_PAGE, "webapps/group/site.page.get.py": HOME_PAGE})
+
+    for site_name in ("..", "missing", "group\\site" if os.name != "nt" else "site."):
+        assert _client_for_site(caplog, tmp_path / "webapps" / "group", site_name).get("/").status_code == 404, site_name
+
+
+def test_webapps_in_different_directories_differ_in_site_dir_as_the_guide_shows(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {
+        "my_webapps/customers/foo.page.get.py": 'def main():\n    return "foo"\n',
+        "my_webapps/internal/bar.page.get.py": 'def main():\n    return "bar"\n',
+    })
+    sites = {
+        "foo.com": (tmp_path / "my_webapps" / "customers", "foo"),
+        "bar.com": (tmp_path / "my_webapps" / "internal", "bar"),
+    }
+    app = cylinder.get_app(lambda request: sites.get(request.host, sites["bar.com"]), log_handler=caplog.handler)
+
+    hosts = ("foo.com", "bar.com", "other.com")
+    assert [app.test_client().get("/", base_url=f"http://{host}").text for host in hosts] == ["foo", "bar", "bar"]
 
 
 def test_site_dir_that_is_not_a_directory_finds_nothing(tmp_path, caplog):

@@ -351,3 +351,16 @@ def app_map(request):
 This plays a role similar to Apache virtual hosts or nginx server blocks, expressed in Python. Look the
 hostname up in a fixed table as shown, and do not pass a value from the request straight through as the
 webapp name.
+
+The webapp name is one name, and not a path: `"customers/foo"` is an error. Webapps that are kept in
+different directories differ in the first value:
+
+```python
+SITES = {
+    "foo.com": ("my_webapps/customers", "foo"),
+    "bar.com": ("my_webapps/internal", "bar"),
+}
+
+def app_map(request):
+    return SITES.get(request.host, SITES["bar.com"])
+```

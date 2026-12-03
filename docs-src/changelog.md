@@ -7,6 +7,16 @@ upgrade.
 
 ### Changed since 0.8.0
 
+-   **`site_name` is the name of one webapp, and not a path.** The second value that `app_map()` returns
+    was joined to the first as a path, so it could be `"group/site"`, an absolute path, or empty. The
+    documentation has only ever shown one name there, and a path did more than it seemed to. It could start
+    a site below the hooks at its root, an absolute one served a directory outside `site_dir`, and a
+    directory in it could be found in another letter case where the filesystem ignores case. The name is
+    now looked up in the listing of `site_dir`, as every other name is looked up in a listing. A
+    `site_name` that is not one name, as a `str`, is a `ValueError`: every request gets a `500`, and the
+    log says what to change. **If `app_map()` returns a name with a directory in it, move the directory
+    into the first value: `("my_webapps", "group/site")` becomes `("my_webapps/group", "site")`. No file
+    has to move.** See [Several sites from one process](routing.md#several-sites-from-one-process).
 -   **An app has no `abort` and no `global_proxy` attribute.** The app that `get_app()` returns had four
     attributes, and the [reference](reference.md#get_app-options) listed two of them: `test_client()` and
     `logger`. Of the other two, `app.global_proxy` was there for Cylinder's own tests, which no longer read

@@ -46,6 +46,7 @@ import waitress
 
 def app_map(request):
     # (directory that holds the webapps, webapp name, optional dict of extra handler parameters)
+    # the webapp name is one name and never a path: directories go into the first value
     return "my_webapps", "webapp1", {"config": config}
 
 app = cylinder.get_app(app_map)

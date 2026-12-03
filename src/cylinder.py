@@ -467,14 +467,23 @@ def get_levels(site_dir, site_name, segments, params):
     whatever is looked up later is looked up in these listings: the filesystem is never asked about a
     name. A listing has each name once, in the spelling it has on disk, and has no links in it. So a file
     that could also be opened in another letter case, by a short name or through a link is found by one
-    URL only.
+    URL only. That goes for the site too, which is looked up in the listing of site_dir. Nothing lists
+    site_dir itself, so it is resolved, and can be spelled in any way that leads to it.
 
     The levels stop at the first segment that is not a directory under that exact name, so the work done
     for a request depends on how deep the site is, and not on how long a URL the client sends. Where a
     placeholder stands for a segment, name is the placeholder, and the segment is added to params as the
     value of the parameter that the placeholder names.
     """
-    levels = [get_site_level(site_dir, site_name)]
+    if pathlib.PurePath(site_name).parts != (site_name,):
+        raise ValueError(
+            f"site_name {site_name!r} has to be the name of one webapp, as a str, and not a path. "
+            f"Put the directories on the way to the webapp into site_dir."
+        )
+    # realpath() starts a path that is not absolute at the working directory
+    site_dir = os.path.realpath(site_dir)
+    # site_name is one name, so join() cannot read it as a path of its own, as it could a segment below
+    levels = [(os.path.join(site_dir, site_name), site_name, load_directory(site_dir))]
     for segment in segments:
         path, name, listing = levels[-1]
         if listing.kinds.get(name) != "dir":
@@ -490,23 +499,6 @@ def get_levels(site_dir, site_name, segments, params):
         # Not os.path.join(): on windows it reads a segment such as "D:foo" as a path on another drive.
         levels.append((f"{path}{os.sep}{name}", name, listing))
     return levels
-
-
-def get_site_level(site_dir, site_name):
-    """Return the level of a site, which get_levels() starts from.
-
-    Every name is looked up in the listing of its directory, and nothing lists the directory that holds
-    the site, where every search starts. site_dir is resolved, so it can be spelled in any way that leads
-    to it: through a symlink, with a "..", or (on windows) in another letter case. A site_name that names
-    directories of its own has to spell them exactly. Where it does not, the site is given an empty
-    listing in place of the one of the directory that holds it, and so nothing is found.
-    """
-    # realpath() starts a path that is not absolute at the working directory
-    site_dir = pathlib.Path(os.path.realpath(site_dir))
-    path = str(site_dir / site_name)
-    holder, name = os.path.split(path)
-    is_exact = holder == str(site_dir) or os.path.realpath(holder) == holder
-    return path, name, load_directory(holder) if is_exact else nothing_listed
 
 
 def find_placeholder(directory, listing, segment):

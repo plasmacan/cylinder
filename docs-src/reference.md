@@ -112,7 +112,9 @@ See [Handlers](handlers.md#handler-parameters).
 
 -   `site_dir` is the directory that holds the webapps: an absolute path, or one relative to the working
     directory. A `str` or a `pathlib.Path`.
--   `site_name` is the name of the webapp.
+-   `site_name` is the name of the webapp: one name, as a `str`, and not a path. The directories on the way
+    to the webapp go into `site_dir`. A `site_name` that is anything else is a `ValueError`, which becomes
+    a `500`.
 -   `extras` is a dictionary of [extra parameters](composition.md#extra-parameters-on-main).
 
 ## get_app options

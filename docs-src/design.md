@@ -32,15 +32,19 @@ to the filesystem, `/ADMIN/report` could be served without the hook that was wri
 listing has each name once, in the spelling it has on disk. So a file is found by one URL only, and it does
 not matter which other spellings the filesystem would accept.
 
-Three more things follow from this.
+Four more things follow from this.
 
 -   **Nothing is found through a link.** A listing leaves links out. A symbolic link that is not followed
     is neither a file nor a directory. A junction on Windows is called a directory, so `is_windows_link()`
     looks at its tag, which comes with the listing and costs no second question to the disk.
 -   **The directory that holds a site may be spelled in any way, and nothing below it may.** Nothing lists
-    that directory, where every search starts, so `site_dir` is resolved with `os.path.realpath()`. A
-    `site_name` that names directories of its own has to spell them exactly, or the site is given an empty
-    listing and finds nothing.
+    that directory, where every search starts, so `site_dir` is resolved with `os.path.realpath()`. The
+    site is the first name that is looked up, in the listing of `site_dir`.
+-   **The name of a site is one name, and not a path.** Until 0.8.0, `site_name` was joined to `site_dir`
+    as a path. A path could start a site below the hooks at its root, and an absolute one served a
+    directory outside `site_dir`. Its directories were also the one thing that the filesystem was asked
+    about, where everything else is looked up in a listing: on Linux, on a filesystem that ignores letter
+    case, one of them was found in another case. A `site_name` that is not one name is now an error.
 -   **A request sees one state of each directory.** `get_levels()` reads each directory on the way down
     once, and everything that is looked up afterwards is looked up in what it read.
 
@@ -51,7 +55,7 @@ Two details of the walk are there because of Windows:
 
 -   A segment of a URL is added to a path as a string, and not with `os.path.join()` or the `/` of
     `pathlib`. Both read a segment such as `D:foo` as a path on another drive, and `C:foo` as plain `foo`.
-    Only `site_name` is joined with `pathlib`: it comes from `app_map()`, and not from a client.
+    Only `site_name` is joined with `os.path.join()`, after the check that it is one name.
 -   `os.path.realpath()` is called directly. `pathlib.Path.resolve()` calls it too, and was measured to
     take half as long again.
 
@@ -70,9 +74,9 @@ directories down, and a late hook, in microseconds, measured in December 2026 on
 
 |                                          | Linux | Windows |
 | ---------------------------------------- | ----- | ------- |
-| As it is                                 | 164   | 495     |
-| Handler files compiled for every request | 361   | 1113    |
-| Directories listed for every request     | 214   | 773     |
+| As it is                                 | 101   | 405     |
+| Handler files compiled for every request | 296   | 951     |
+| Directories listed for every request     | 163   | 642     |
 
 **The code is not taken from Python's own bytecode cache.** That cache compares modification times in whole
 seconds, so it misses an edit that keeps the length of a file and is made within a second of the last one.
@@ -121,8 +125,8 @@ anything else to `inspect.signature()`. There are two reasons.
     written. `inspect.signature()` runs it, and fails with a `NameError` on one that names a type which
     only a type checker imports. On Python 3.15, with `inspect.signature()` in place of the reader, a
     handler with such an annotation answered every request with a `500`.
--   **It is slower.** The request in the table above took 185 microseconds in place of 164 on Linux, and
-    544 in place of 495 on Windows.
+-   **It is slower.** The request in the table above took 134 microseconds in place of 101 on Linux, and
+    441 in place of 405 on Windows.
 
 ## Logging
 

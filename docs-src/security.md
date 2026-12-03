@@ -114,7 +114,9 @@ def app_map(request):
 
 Never build the webapp name or directory from a value in the request, such as the `Host` header or a query
 parameter. Those are chosen by the client, and a crafted value could point Cylinder at a directory you did
-not mean to serve.
+not mean to serve. Cylinder looks the webapp name up in the directory as one name, and a name with a path
+in it is an error, so a name cannot lead out of the directory. It can still name another webapp in it, and
+the directory is used as it is given.
 
 ## Redirect only where you mean to
 
