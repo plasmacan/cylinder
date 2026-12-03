@@ -5,7 +5,7 @@ header, and a custom error page. Each step adds one file.
 
 ## Install
 
-Cylinder needs Python 3.10 or newer. Install it together with a WSGI server:
+Cylinder needs Python 3.11 or newer. Install it together with a WSGI server:
 
 ```bash
 pip install cylinder waitress

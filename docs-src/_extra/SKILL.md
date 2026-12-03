@@ -20,7 +20,7 @@ framework's documentation as raw Markdown. Fetch one only when a task needs that
 
 ## Project layout
 
-Install with `pip install cylinder waitress`. Cylinder needs Python 3.10 or newer, and runs under any WSGI
+Install with `pip install cylinder waitress`. Cylinder needs Python 3.11 or newer, and runs under any WSGI
 server.
 
 ```text
@@ -334,6 +334,7 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 | `500` with "more than one placeholder"          | Two different `{names}` in one directory                    |
 | `500` with "has the name of another parameter"  | A placeholder or an `app_map()` extra with a name in use    |
 | `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |
+| `500` with "app_map() must return"              | Not `(directory, name)` or `(directory, name, extras)`      |
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
 | `500` with "shallow=True"                       | The body was read outside a page handler; see rule 5        |
 | `500` with "no exception for"                   | `abort()` was given a status that is not an error           |

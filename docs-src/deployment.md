@@ -266,9 +266,8 @@ whenever their content does, set a long `Cache-Control` in the handler that serv
 [Changing what is sent](static-files.md#changing-what-is-sent) shows. For a very busy site, serve static
 files from your proxy or a CDN.
 
-One limit to know: a range that starts deep inside a very large file is served by reading and discarding
-the bytes before it, not by seeking. That is fine for ordinary assets and slow for seeking around a
-multi-gigabyte file.
+A range is read from its first byte, wherever in the file that is, so seeking around a file of several
+gigabytes costs no more than reading its start.
 
 ## Before you go live
 

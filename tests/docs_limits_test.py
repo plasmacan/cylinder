@@ -50,6 +50,12 @@ def test_ci_tests_the_oldest_versions_that_the_package_and_the_docs_allow():
     # is published, and Werkzeug takes away what it has warned about.
     oldest_werkzeug, first_werkzeug_not_allowed = re.search(r'"werkzeug>=([\d.]+),<([\d.]+)"', pyproject).groups()
 
+    # what pyproject.toml says of the oldest Python in three places: the package needs it, the package is
+    # listed for it, and the linter reads the code as it
+    listed_pythons = re.findall(r'"Programming Language :: Python :: (\d+\.\d+)"', pyproject)
+    assert min(listed_pythons, key=lambda version: tuple(map(int, version.split(".")))) == oldest_python
+    assert f'target-version = "py{oldest_python.replace(".", "")}"' in pyproject
+
     assert f'python-version: "{oldest_python}"' in workflow
     assert f'"werkzeug=={oldest_werkzeug}"' in workflow
     assert f"Python {oldest_python} or newer" in reference

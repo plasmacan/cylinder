@@ -114,13 +114,15 @@ See [Handlers](handlers.md#handler-parameters).
 | A `str` or `bytes`          | Becomes the body of the `response`; everything else kept |
 | Anything else               | `ValueError`, which becomes a `500`                      |
 
-`app_map()` returns `(site_dir, site_name)` or `(site_dir, site_name, extras)`.
+`app_map()` returns `(site_dir, site_name)` or `(site_dir, site_name, extras)`. Anything else is a
+`ValueError`, which becomes a `500`. Its line in the log says what `app_map()` must return, and the types
+of what it returned.
 
 -   `site_dir` is the directory that holds the webapps: an absolute path, or one relative to the working
     directory. A `str` or a `pathlib.Path`.
 -   `site_name` is the name of the webapp: one name, and not a path. It is looked up in `site_dir` as it
     is, so a path finds nothing. The directories on the way to the webapp go into `site_dir`.
--   `extras` is a dictionary of [extra parameters](composition.md#extra-parameters-on-main).
+-   `extras` is a dictionary of [extra parameters](composition.md#extra-parameters-on-main), or `None`.
 
 ## get_app options
 
@@ -173,7 +175,7 @@ Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`.
 
 ## Requirements
 
--   Python 3.10 or newer
+-   Python 3.11 or newer
 -   [Werkzeug](https://werkzeug.palletsprojects.com/) 3.1.7 or newer, and older than 3.2, which is
     installed with Cylinder
 -   A WSGI server of your choice

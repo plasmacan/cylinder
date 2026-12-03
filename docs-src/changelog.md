@@ -7,6 +7,15 @@ upgrade.
 
 ### Changed since 0.8.0
 
+-   **Cylinder needs Python 3.11 or newer.** It ran on 3.10, which reached the end of its life in October
+    2026 and gets no more security fixes. The tools that build and check Cylinder had stopped installing on
+    it, and the next Werkzeug needs 3.11 as well.
+-   **What `app_map()` returns is checked.** It returns `(site_dir, site_name)` or
+    `(site_dir, site_name, extras)`, where the first two are a `str` or a path and `extras` is a dictionary
+    or `None`. A fourth value was dropped without a word. A path returned alone, or the `None` of a lookup
+    that found no webapp, failed further on, in an error that did not name `app_map()`, and a `str` of two
+    letters was taken for a `site_dir` and a `site_name`. Anything but the two forms is now a `500` whose
+    line in the log says what `app_map()` must return, and the types of what it returned.
 -   **Cylinder is installed with a Werkzeug older than 3.2.** The package asked for 3.1.7 or newer, with no
     upper bound, so an installed copy would have taken any later Werkzeug as it came, the one that takes
     away what `static_file` calls among them. It now allows the releases that its tests have run on. The

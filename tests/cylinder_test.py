@@ -2374,13 +2374,53 @@ def test_site_name_that_is_an_absolute_path_finds_nothing(tmp_path, caplog):
     assert client.get("/").status_code == 404
 
 
-def test_site_name_is_a_str_or_a_path_and_nothing_else(tmp_path, caplog):
+def test_site_name_can_be_a_path(tmp_path, caplog):
     _site_of(tmp_path, caplog, {"site/users.page.get.py": HOME_PAGE})
 
     assert _client_for_site(caplog, tmp_path, pathlib.Path("site")).get("/users").text == "home"
+
+
+# What app_map() could return that is not (site_dir, site_name) or (site_dir, site_name, extras), each as a
+# function of the directory that the site is in, with the types that the log then names.
+WRONG_RETURNS_OF_APP_MAP = {
+    "a fourth value": (lambda site_dir: (site_dir, "site", {}, "one more"), "['str', 'str', 'dict', 'str']"),
+    "one value": (lambda site_dir: (site_dir,), "['str']"),
+    "no value": (lambda site_dir: (), "[]"),
+    "the path of the site alone": (lambda site_dir: site_dir, "str"),
+    # each letter of it would be taken for a value
+    "a str of two letters": (lambda site_dir: "ab", "str"),
+    "nothing": (lambda site_dir: None, "NoneType"),
     # None is what a lookup returns that has no webapp for the request
-    assert _client_for_site(caplog, tmp_path, None).get("/users").status_code == 500
-    assert "TypeError" in caplog.text
+    "a site_name that is None": (lambda site_dir: (site_dir, None), "['str', 'NoneType']"),
+    "a site_dir that is None": (lambda site_dir: (None, "site"), "['NoneType', 'str']"),
+    "a site_dir that is bytes": (lambda site_dir: (site_dir.encode(), "site"), "['bytes', 'str']"),
+    "extras that are a list": (lambda site_dir: (site_dir, "site", ["db"]), "['str', 'str', 'list']"),
+    "extras that are a str": (lambda site_dir: (site_dir, "site", "db"), "['str', 'str', 'str']"),
+}
+
+
+@pytest.mark.parametrize("returned, got", WRONG_RETURNS_OF_APP_MAP.values(), ids=WRONG_RETURNS_OF_APP_MAP)
+def test_app_map_that_returns_anything_but_a_site_and_its_extras_is_an_error(tmp_path, caplog, returned, got):
+    _site_of(tmp_path, caplog, {"site.page.get.py": HOME_PAGE})
+    app = cylinder.get_app(lambda request: returned(str(tmp_path)), log_handler=caplog.handler)
+
+    assert app.test_client().get("/").status_code == 500
+    # the log says what app_map() must return, and the types of what it returned
+    assert "app_map() must return (site_dir, site_name) or (site_dir, site_name, extras)" in caplog.text
+    assert f"got {got}\n" in caplog.text
+
+
+@pytest.mark.parametrize("returned", [
+    lambda site_dir: [site_dir, "site"],
+    lambda site_dir: (site_dir, "site", None),
+    lambda site_dir: (site_dir, "site", {}),
+    lambda site_dir: (pathlib.Path(site_dir), pathlib.Path("site"), {"db": "a database"}),
+], ids=["a list", "extras that are None", "extras that are empty", "paths"])
+def test_app_map_returns_a_site_with_or_without_extras(tmp_path, caplog, returned):
+    _site_of(tmp_path, caplog, {"site.page.get.py": HOME_PAGE})
+    app = cylinder.get_app(lambda request: returned(str(tmp_path)), log_handler=caplog.handler)
+
+    assert app.test_client().get("/").text == "home"
 
 
 def test_webapps_in_different_directories_differ_in_site_dir_as_the_guide_shows(tmp_path, caplog):

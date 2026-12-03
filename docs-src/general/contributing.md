@@ -9,7 +9,7 @@ Minimum system requirements are:
 -   Ruby 2.7+
 -   Python 3.12+
 
-Cylinder itself runs on Python 3.10. The newer Python is for the tools in `requirements.txt`, which no
+Cylinder itself runs on Python 3.11. The newer Python is for the tools in `requirements.txt`, which no
 longer install on anything older.
 
 After installing the prerequisites, enter the repo directory and create a new python virtual environment
@@ -44,15 +44,16 @@ On every pull request, and on every push to `main`, CI:
 -   runs `pytest`, which requires 100% test coverage and fails on any warning
 -   builds this documentation from `docs-src`, treating warnings as errors
 
-A second job runs the tests on the oldest versions that `pyproject.toml` allows: Python 3.10 with Werkzeug
+A second job runs the tests on the oldest versions that `pyproject.toml` allows: Python 3.11 with Werkzeug
 3.1.7. It is there so that code which needs something newer fails in CI and not for a user. That job does
-not install `requirements.txt`. The tools pinned there have stopped supporting Python 3.10, and the last
-releases of some of them that do run on it have known vulnerabilities. So the job installs only what the
-tests need, and leaves the documentation build to the first job.
+not install `requirements.txt`: the tools pinned there need a newer Python, and the Werkzeug pinned there
+is not the oldest. So the job installs only what the tests need, and leaves the documentation build to the
+first job.
 
 When you raise the oldest Python or Werkzeug in `pyproject.toml`, change that job and the
-[reference](../reference.md#requirements) to match. A test checks that the three agree. The same test
-checks that the reference names the first Werkzeug that `pyproject.toml` does not allow.
+[reference](../reference.md#requirements) to match, and for Python the classifiers and the `target-version`
+of the linter in `pyproject.toml` too. A test checks that they all agree. The same test checks that the
+reference names the first Werkzeug that `pyproject.toml` does not allow.
 
 A third job runs the tests on Windows and on macOS. Cylinder finds a file by its name, and those systems
 match a name in any letter case. Windows also has junctions, short names, and drive letters. Some of the

@@ -166,9 +166,9 @@ it. What it was told to do when it is closed is still done.
 While the top-level code of a handler file runs, its module is in `sys.modules` under its `__name__`. Code
 that makes a class often looks there for the module of the class. `dataclasses` does, to read an annotation
 that is a string, and every annotation is one in a file that starts with
-`from __future__ import annotations`. Without the entry, such a dataclass fails on Python 3.10 to 3.13 with
-`AttributeError: 'NoneType' object has no attribute '__dict__'`, and on 3.15 it takes a `ClassVar` for a
-field without a word. The entry is taken out again when the code has run.
+`from __future__ import annotations`. Without the entry, such a dataclass fails on Python 3.13 and older
+with `AttributeError: 'NoneType' object has no attribute '__dict__'`, and on 3.15 it takes a `ClassVar` for
+a field without a word. The entry is taken out again when the code has run.
 
 Two requests can run the top-level code of one file at once, and `sys.modules` has room for one module
 under a name. The second module is named for the path with a number after it, such as
@@ -222,8 +222,9 @@ little, so Cylinder does it itself, in a way that is the same on every Werkzeug:
     `Response.set_etag()`.
 
 **`static_file()` still calls `Response.make_conditional()`**, which the same branch marks for removal in
-3.3. The two methods that take its place are in no Werkzeug before 3.2, and 3.2 needs Python 3.11. So the
-call stays until the oldest Werkzeug that Cylinder allows has them.
+3.3. The two methods that take its place are in no Werkzeug before 3.2. So the call stays until the oldest
+Werkzeug that Cylinder allows has them. Werkzeug 3.2 needs Python 3.11, which is the oldest that Cylinder
+runs on too, so no Python stands in the way of asking for it once it is out.
 
 **Cylinder allows no Werkzeug that its tests have not run on.** `pyproject.toml` asks for one older than
 3.2, which was not out when this was written. A release of Cylinder cannot be changed once it is published.

@@ -115,8 +115,9 @@ def get_app(
         late_hooks = []
         try:
             try:
-                app_map_response = run_func_with_dict(params, app_map, "app_map()")
-                site_dir, site_name, extras = (*app_map_response, None)[:3]
+                site_dir, site_name, extras = unpack_app_map(
+                    run_func_with_dict(params, app_map, "app_map()")
+                )
                 # there is no exception yet; set here so that handlers can always ask for "e"
                 params["e"] = None
 
@@ -130,7 +131,7 @@ def get_app(
                 params["remainder"] = list(segments)
                 # Cylinder's own parameters are all in params by now, so that an extra cannot take the
                 # name of one. The extras follow, so that a placeholder cannot take the name of either.
-                add_extras(params, extras or {})
+                add_extras(params, extras)
                 global_proxy.levels = get_levels(site_dir, site_name, segments, params)
 
                 # A URL is served in one spelling only: the one that get_url_segments() had nothing to
@@ -177,6 +178,26 @@ def get_app(
     logger.debug("Plasma cylinder energized. Awaiting requests.")
 
     return app
+
+
+def unpack_app_map(returned):
+    """Return (site_dir, site_name, extras) from what app_map() returned, with {} where it gave no extras.
+
+    Anything else is an error that says what app_map() must return, and the types of what it returned.
+    Left unchecked, a fourth value was dropped without a word, and a path returned alone, or the None of a
+    lookup that found no webapp, failed further on, in an error that had no word of app_map().
+    """
+    match returned:
+        case (str() | os.PathLike() as site_dir, str() | os.PathLike() as name):
+            return site_dir, name, {}
+        case (str() | os.PathLike() as site_dir, str() | os.PathLike() as name, dict() | None as extras):
+            return site_dir, name, extras or {}
+    is_sequence = isinstance(returned, (tuple, list))
+    got = [type(value).__name__ for value in returned] if is_sequence else type(returned).__name__
+    raise ValueError(
+        "app_map() must return (site_dir, site_name) or (site_dir, site_name, extras), where the first two "
+        f"are a str or a path and extras is a dict; got {got}"
+    )
 
 
 def add_extras(params, extras):
@@ -524,8 +545,8 @@ def get_levels(site_dir, site_name, segments, params):
     placeholder stands for a segment, name is the placeholder, and the segment is added to params as the
     value of the parameter that the placeholder names.
     """
-    # realpath() starts a path that is not absolute at the working directory. fspath() raises an error
-    # for a name that is not a str or a path, such as the None of a lookup that found no webapp.
+    # realpath() starts a path that is not absolute at the working directory. fspath() makes a str of a
+    # name that is a path, as a name has to be to be looked up in a listing.
     site_dir, site_name = os.path.realpath(site_dir), os.fspath(site_name)
     levels = [(f"{site_dir}{os.sep}{site_name}", site_name, load_directory(site_dir))]
     for segment in segments:
