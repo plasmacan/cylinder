@@ -2,25 +2,11 @@ import logging
 import sys
 from pathlib import Path
 
-import init
-import jinja2
 import waitress
 
-this_file_path = Path(__file__).resolve()
-this_file_directory = this_file_path.parent
+this_file_directory = Path(__file__).resolve().parent
 sys.path.insert(0, str(this_file_directory.parent))
 import src.cylinder as cylinder
-
-jinja_env = jinja2.Environment(
-    loader=jinja2.FileSystemLoader('templates'),
-    auto_reload=True,
-    autoescape=jinja2.select_autoescape(),
-)
-
-
-def render_template(template_name, **context):
-    t = jinja_env.get_template(template_name)
-    return t.render(context)
 
 
 def main():
@@ -29,11 +15,7 @@ def main():
 
 
 def app_map(request):
-    return (
-        this_file_directory,
-        "minimum_site",
-        {"init": init, "render_template": render_template},
-    )
+    return this_file_directory, "minimum_site"
 
 
 if __name__ == "__main__":
