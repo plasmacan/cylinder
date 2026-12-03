@@ -51,12 +51,10 @@ def markdown_files():
 
 
 def test_markdown_files_stay_short_enough_to_load_one_at_a_time():
-    too_long = {
-        str(path.relative_to(REPO)): len(path.read_text(encoding="utf-8").splitlines())
-        for path in markdown_files()
-        if len(path.read_text(encoding="utf-8").splitlines()) >= MAX_LINES
+    lengths = {
+        str(path.relative_to(REPO)): len(path.read_text(encoding="utf-8").splitlines()) for path in markdown_files()
     }
-    assert too_long == {}
+    assert {name: length for name, length in lengths.items() if length >= MAX_LINES} == {}
 
 
 def test_framework_is_as_small_as_the_docs_say():

@@ -12,352 +12,111 @@ import threading
 import time
 
 import pytest
+import werkzeug.exceptions
 
 from src import cylinder
-from test_sites import init as inittest
-from tests.conftest import foo_site_extras
 from types import SimpleNamespace
 
-def test_root_tripple(foo_site_client):
-    # run twice so that the init_modules cache is non-empty at least once
-    # also touch the template so that the template cache must update
-    response = foo_site_client.get("/")
-    assert b"hello, Chris" in response.data
-    assert response.headers["Early_hook"] == "good"
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 200
-
-    response = foo_site_client.get("/")
-    assert b"hello, Chris" in response.data
-    assert response.headers["Early_hook"] == "good"
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 200
-
-    pathlib.Path("test_sites/templates/hello.html").touch()
-
-    response = foo_site_client.get("/")
-    assert b"hello, Chris" in response.data
-    assert response.headers["Early_hook"] == "good"
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 200
+HOME_PAGE = 'def main():\n    return "home"\n'
+PAGE_THAT_SHOWS_REMAINDER = 'def main(remainder):\n    return "saw " + "/".join(remainder)\n'
+PAGE_THAT_FAILS = "def main():\n    return 1 / 0\n"
+SORRY_500_HANDLER = 'def main():\n    return "sorry"\n'
+# Cylinder's own page handler for files. Here the module goes by the name the tests import it under.
+FILE_SERVER = "from src.cylinder import static_file as main\n"
 
 
-def test_g(foo_site_client):
-    # confirms g can be reused from hook to hook within a single request
-    # confirms that g doesn't leak data between requests
-    response = foo_site_client.get("g_test/1")
-    assert b"early hook executed" in response.data
-    assert b"1 executed" in response.data
-    response = foo_site_client.get("g_test/2")
-    assert b"2 executed" in response.data
-    assert b"early hook executed" not in response.data
-    assert b"1 executed" not in response.data
+def _tmp_site_client(tmp_path, caplog, extras=None, **options):
+    """Return a client for the site named "site" in tmp_path, whose root handler is tmp_path/site.page.get.py.
 
+    The log of the app goes to caplog, and options are passed to get_app().
+    """
 
-def test_reserved_method(foo_site_client):
-    response = foo_site_client.open("/", method="DEFAULT")
-    assert response.status_code == 501
-
-
-def test_bad_method_case(foo_site_client):
-    response = foo_site_client.open("/", method="f12")
-    assert response.status_code == 501
-
-
-def test_bad_case(foo_site_client):
-    response = foo_site_client.get("/bad_case")
-    assert response.status_code == 404
-
-
-def test_bad_case_direct(foo_site_client):
-    response = foo_site_client.get("/bad_case.Get.py")
-    assert response.status_code == 404
-
-
-def test_exception(foo_site_client):
-    response = foo_site_client.get("/an_exception")
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 500
-    assert b"division by zero" in response.data
-
-
-def test_redirect(foo_site_client):
-    response = foo_site_client.get("/a_redirect")
-    assert response.headers["Late_hook"] == "good"
-    assert response.headers["Location"] == "http://www.google.com/"
-    assert response.status_code == 307
-
-
-def test_csv(foo_site_client):
-    response = foo_site_client.get("/static.csv")
-    assert response.headers["Early_hook"] == "good"
-    assert response.headers["Late_hook"] == "good"
-    assert response.headers["Content-Type"] in [
-        "application/vnd.ms-excel",
-        "text/csv; charset=utf-8",
-    ]
-    assert b"static csv" in response.data
-    assert response.status_code == 200
-
-
-def test_req_id(caplog):
     def app_map_func(request):
-        return "test_sites", "foo_site", foo_site_extras()
+        return tmp_path, "site", extras
 
-    foo_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler, request_id_header='X-Request-ID')
-    foo_site_client = foo_site_app.test_client()
-    response = foo_site_client.get("/", headers={"X-Request-ID": "custom_req"})
-    assert response.status_code == 200
-    assert foo_site_app.global_proxy.request_id == "custom_req"
-
-    foo_site_app = cylinder.get_app(
-        app_map_func, log_handler=caplog.handler, request_id_header=None
-    )
-    foo_site_client = foo_site_app.test_client()
-    response = foo_site_client.get("/")
-    assert re.fullmatch("req_[0-9A-F]{13}", foo_site_app.global_proxy.request_id)
-
-    foo_site_app = cylinder.get_app(
-        app_map_func, log_handler=caplog.handler, request_id_header="CF-Ray"
-    )
-    foo_site_client = foo_site_app.test_client()
-    response = foo_site_client.get("/", headers={"CF-Ray": "custom_req2"})
-    assert foo_site_app.global_proxy.request_id == "custom_req2"
+    return cylinder.get_app(app_map_func, log_handler=caplog.handler, **options).test_client()
 
 
-def test_req_id_is_unique_when_the_clock_does_not_advance(caplog, monkeypatch):
+def _site_of(tmp_path, caplog, files, extras=None):
+    """Return a client for a site made of the given files, as {path below tmp_path: source}."""
+    for name, source in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    return _tmp_site_client(tmp_path, caplog, extras)
+
+
+def _hook(name, body="return response"):
+    """Return the source of a hook that appends its name to the Ran header, then runs body."""
+    return f'def main(request, response, abort):\n    response.headers.add("Ran", "{name}")\n    {body}\n'
+
+
+def _status_and_allow(response):
+    return response.status_code, response.headers.get("Allow")
+
+
+def _logged_request_ids(caplog):
+    """Return the request ID on the line that each request so far was completed with."""
+    return [record.request_id for record in caplog.records if "request completed" in record.getMessage()]
+
+
+def test_request_id_is_read_from_the_header_that_get_app_is_told_of(tmp_path, caplog):
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
+    client = _tmp_site_client(tmp_path, caplog, request_id_header="CF-Ray")
+    caplog.clear()
+
+    client.get("/", headers={"CF-Ray": "from-the-proxy"})
+
+    # every line that the request logged has the ID, so that they can be found together
+    assert len(caplog.records) > 1
+    assert {record.request_id for record in caplog.records} == {"from-the-proxy"}
+
+
+@pytest.mark.parametrize("request_id_header", [None, "CF-Ray"])
+def test_request_id_is_made_for_a_request_that_brings_none(tmp_path, caplog, request_id_header):
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
+    client = _tmp_site_client(tmp_path, caplog, request_id_header=request_id_header)
+
+    # a header that get_app() was not told of is not read
+    client.get("/", headers={"X-Request-ID": "not-asked-for"})
+
+    (request_id,) = _logged_request_ids(caplog)
+    assert re.fullmatch("req_[0-9A-F]{13}", request_id)
+
+
+def test_request_ids_that_are_made_differ_when_the_clock_does_not_advance(tmp_path, caplog, monkeypatch):
     # two requests can read the same time: threads share the clock, and on windows it can be coarse
-    def app_map_func(request):
-        return "test_sites", "foo_site", foo_site_extras()
-
-    foo_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
-    foo_site_client = foo_site_app.test_client()
+    (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
+    client = _tmp_site_client(tmp_path, caplog)
     monkeypatch.setattr(time, "time", lambda: 1_800_000_000.0)
 
-    request_ids = set()
     for _ in range(100):
-        foo_site_client.get("/")
-        request_ids.add(foo_site_app.global_proxy.request_id)
+        client.get("/")
 
-    assert len(request_ids) == 100
+    assert len(set(_logged_request_ids(caplog))) == 100
 
 
-def test_txt(foo_site_client):
-    response = foo_site_client.get("/static.txt")
-    assert response.headers["Early_hook"] == "good"
-    assert response.headers["Late_hook"] == "good"
-    assert response.headers["Content-Type"] == "text/plain; charset=utf-8"
-    assert b"static txt" in response.data
-    assert response.status_code == 200
+def test_app_map_that_cannot_be_called_is_refused_when_the_app_is_made():
+    with pytest.raises(ValueError, match="app_map must be a function"):
+        cylinder.get_app("app_map")
 
 
-def test_path_traversal(foo_site_client):
-    # ".." is not followed, and a URL that has one is not served either, though static.txt is in the site
-    response = foo_site_client.get("/../../static.txt")
-    assert response.headers["Early_hook"] == "good"
-    assert response.headers["Late_hook"] == "good"
-    assert b"static txt" not in response.data
-    assert response.status_code == 404
+def test_what_app_map_returns_is_passed_to_every_hook_and_handler_of_the_request(tmp_path, caplog):
+    visits = []
+    visit = 'def main(response, visits):\n    visits.append("{}")\n    return response\n'
+    files = {
+        "site.hook.early.py": visit.format("early hook"),
+        "site.page.get.py": visit.format("page"),
+        "site.404.py": visit.format("error handler"),
+        "site.hook.late.py": visit.format("late hook"),
+    }
+    client = _site_of(tmp_path, caplog, files, extras={"visits": visits})
 
+    client.get("/")
+    client.get("/missing")
 
-def test_txt_gz(foo_site_client):
-    response = foo_site_client.get("/static.txt.gz")
-    assert response.headers["Early_hook"] == "good"
-    assert response.headers["Late_hook"] == "good"
-    assert response.headers["Content-Type"] == "text/plain; charset=utf-8"
-    assert response.headers["Content-Encoding"] == "gzip"
-    assert b"static.txt" in response.data
-    assert response.status_code == 200
-
-
-def test_early_hook_returns_int(foo_site_client):
-    response = foo_site_client.delete("/early_delete")
-    assert response.status_code == 500
-    assert b"must return the response passed in" in response.data
-    assert b"got int" in response.data
-
-
-def test_late_hook_returns_dict(foo_site_client):
-    response = foo_site_client.put("/faulty_late_hook")
-    assert response.status_code == 500
-    assert b"must return the response passed in" in response.data
-    assert b"got dict" in response.data
-
-
-def test_custom_raise(foo_site_client):
-    response = foo_site_client.get("/custom_raise")
-    assert response.status_code == 599
-    assert b"My custom abort exception" in response.data
-
-
-def test_custom_raise_override(foo_site_client):
-    response = foo_site_client.get("/custom_raise_override")
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 200
-    assert b"502 was changed to 200" in response.data
-
-
-def test_custom_raise_default(foo_site_client):
-    response = foo_site_client.get("/raise_default")
-    assert response.headers["Late_hook"] == "good"
-    assert b"Unauthorized" in response.data
-    assert response.status_code == 401
-
-
-def test_trailing_slash(foo_site_client):
-    response = foo_site_client.get("/test/")
-    assert response.status_code == 308
-    assert response.headers["Late_hook"] == "good"
-    assert response.headers["Location"].endswith("/test")
-
-
-def test_404(foo_site_client):
-    response = foo_site_client.get("/test")
-    assert response.status_code == 404
-    assert response.headers["Late_hook"] == "good"
-
-
-def test_put(foo_site_client):
-    response = foo_site_client.put("/", data="{}")
-    assert response.headers["Late_hook"] == "good"
-    assert response.headers["Early_hook"] == "good"
-    assert b"PutteD!" in response.data
-    assert response.status_code == 200
-
-
-def test_put_of_valid_json_gets_past_the_early_hook_that_checks_it(foo_site_client):
-    response = foo_site_client.put("/", data="{}", headers={"Content-Type": "application/json"})
-    assert response.status_code == 200
-    assert b"PutteD!" in response.data
-
-
-def test_broken_put(foo_site_client):
-    response = foo_site_client.put(
-        "/", data="{", headers={"Content-Type": "application/json"}
-    )
-    assert response.headers["Late_hook"] == "good"
-    assert b"Bad Request" in response.data
-    assert b"invalid json provided" in response.data
-    assert response.status_code == 400
-
-
-def test_broken_template(foo_site_client):
-    response = foo_site_client.get("/bad_template")
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 500
-    assert b"9usdhf9ubsd.html" in response.data
-
-
-def test_early_abort(foo_site_client):
-    response = foo_site_client.post("/early_post")
-    assert response.status_code == 405
-
-
-def test_bad_syntax(foo_site_client):
-    response = foo_site_client.get("/bad_syntax")
-    assert response.status_code == 500
-    assert b"invalid syntax" in response.data
-
-
-def test_py_bypass(foo_site_client):
-    response = foo_site_client.get("/faulty_late_hook.py")
-    assert response.status_code == 404
-
-
-def test_case_bypass(foo_site_client):
-    response = foo_site_client.get("/faulty_late_hook.PY")
-    assert response.status_code == 404
-
-
-def test_method_not_allowed(foo_site_client):
-    response = foo_site_client.patch("/")
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 405
-    assert response.headers["Allow"] == "GET, HEAD, OPTIONS, PUT"
-    assert b"Method Not Allowed" in response.data
-
-
-def test_return_other_response(foo_site_client):
-    response = foo_site_client.get("/return_other_response")
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 500
-    assert b"must return the response passed in" in response.data
-    assert b"got a different Response" in response.data
-
-
-def test_error_returns_other_response(foo_site_client):
-    response = foo_site_client.get("/error_returns_other_response")
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 500
-    assert b"must return the response passed in" in response.data
-
-
-def test_no_method_bypass(foo_site_client):
-    response = foo_site_client.open("/", method="early")
-    assert response.status_code == 405
-    # the early hook ran as a hook, before the request was turned down, and not as the page
-    assert response.headers["Early_hook"] == "good"
-
-
-def test_custom_method(foo_site_client):
-    response = foo_site_client.open("/custom_method", method="BLARG")
-    assert response.status_code == 200
-    assert b"blarg" in response.data
-    # the hooks at the site root run for a method of the site's own as for any other
-    assert response.headers["Early_hook"] == "good"
-    assert response.headers["Late_hook"] == "good"
-
-
-def test_minimum_site(minimum_site_client):
-    response = minimum_site_client.get("/")
-    assert response.status_code == 200
-    assert b"hello world" in response.data
-
-def test_default_order(minimum_site_client):
-    response = minimum_site_client.get("/default")
-    assert b"default here." in response.data
-
-def test_minimum_site_exception(caplog):
-    def app_map_func(request):
-        return "test_sites", "minimum_site", {"init": inittest}
-
-    minimum_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
-    minimum_site_client = minimum_site_app.test_client()
-
-    response = minimum_site_client.get("/except")
-
-    assert response.status_code == 500
-    assert 'division by zero' in caplog.text
-
-
-def test_minimum_site_exception_in_exception_handler(caplog):
-    def app_map_func(request):
-        return "test_sites", "minimum_site", {"init": inittest}
-
-    minimum_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
-    minimum_site_client = minimum_site_app.test_client()
-
-    response = minimum_site_client.get("/except2")
-
-    assert response.status_code == 500
-    assert 'division by zero' in caplog.text
-
-
-def test_minimum_site_logging(caplog):
-    def app_map_func(request):
-        return "test_sites", "minimum_site"
-
-    minimum_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
-    minimum_site_client = minimum_site_app.test_client()
-    response = minimum_site_client.get("/")
-
-    assert 'it worked!' in caplog.text
-
-
-def test_no_hook_fail_site(no_hook_fail_site_client):
-    response = no_hook_fail_site_client.get("/")
-    assert response.status_code == 500
-    assert b"there is an error in the application" in response.data
+    # the object itself is passed, and not a copy of it for each file
+    assert visits == ["early hook", "page", "late hook", "early hook", "error handler", "late hook"]
 
 
 class _LinesAndTheirThreads(logging.Handler):
@@ -371,7 +130,7 @@ class _LinesAndTheirThreads(logging.Handler):
         self.written.append((threading.get_ident(), self.format(record)))
 
 
-def test_log_lines_of_a_request_are_written_by_the_request(capsys):
+def test_log_lines_of_a_request_are_written_by_the_request():
     def app_map_func(request):
         return "test_sites", "minimum_site"
 
@@ -413,6 +172,23 @@ def test_slow_log_handler_can_be_given_a_thread_of_its_own_as_operations_shows()
     assert re.fullmatch(r"INFO \S+ cylinder\.py:\d+ req_[0-9A-F]{13}\n    .* request completed in \d+ ms\n", line)
 
 
+def test_log_handler_of_the_latest_get_app_takes_the_place_of_the_one_before():
+    def app_map_func(request):
+        return "test_sites", "minimum_site"
+
+    first, latest = _LinesAndTheirThreads(), _LinesAndTheirThreads()
+    cylinder.get_app(app_map_func, log_handler=first)
+    first.written.clear()  # the line that get_app() logs itself
+    app = cylinder.get_app(app_map_func, log_handler=latest)
+
+    app.test_client().get("/")
+
+    # every app logs through the one logger named "cylinder", and that logger writes to one handler
+    assert app.logger is logging.getLogger("cylinder")
+    assert first.written == []
+    assert "request completed" in latest.written[-1][1]
+
+
 def test_line_logged_outside_a_request_has_no_request_id():
     def app_map_func(request):
         return "test_sites", "minimum_site"
@@ -426,66 +202,6 @@ def test_line_logged_outside_a_request_has_no_request_id():
     thread.join()
 
     assert re.fullmatch(r"INFO \S+ threading\.py:\d+ \n    outside\n", handler.written[-1][1])
-
-
-def test_invalid_app_map(capsys):
-    try:
-        cylinder.get_app("app_map", logging.DEBUG)
-        assert False, "there should be a ValueError exception"
-    except ValueError as e:
-        assert "app_map must be a function" in str(e)
-
-
-def test_faulty_late_hook(caplog):
-    def app_map_func(request):
-        return "test_sites", "foo_site", foo_site_extras()
-
-    foo_site_app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
-    foo_site_client = foo_site_app.test_client()
-
-    response = foo_site_client.get("/faulty_late_hook")
-
-    # the late hook at the site root runs after the faulty one, on the error it caused
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 500
-    assert b"division by zero" in response.data
-
-
-def test_late_redirect(foo_site_client, no_hook_fail_site_client):
-    response = foo_site_client.get("/late_redir")
-    # the late hook at the site root runs after the one that redirects, and does not undo the redirect
-    assert response.headers["Late_hook"] == "good"
-    assert response.status_code == 301
-    assert response.headers["Location"] == "/"
-
-    response = no_hook_fail_site_client.get("/a_redirect")
-    assert response.status_code == 307
-    assert response.headers["Location"] == "http://www.google.com/"
-
-
-def test_late_redirect_no_late_hook(no_hook_fail_site_client):
-    response = no_hook_fail_site_client.get("/early_redirect")
-    assert response.status_code == 307
-    assert response.headers["Location"] == "http://www.yahoo.com/"
-
-
-def test_late_abort():
-
-    def app_map_func(request):
-        return "test_sites", "foo_site", {"init": inittest, "g": SimpleNamespace()}
-
-    foo_site_app = cylinder.get_app(app_map_func)
-    foo_site_client = foo_site_app.test_client()
-
-    response = foo_site_client.get("/late_abort")
-
-    print(foo_site_app.global_proxy.param_dict)
-
-    assert response.status_code == 401
-    assert b"not today" in response.data
-    assert foo_site_app.global_proxy.param_dict['g'].late_hook_run_count == 1, (
-        "late hook should only run once"
-    )
 
 
 def test_remainder_empty_on_exact_match(remainder_site_client):
@@ -632,27 +348,6 @@ def test_call_on_close_runs_once_when_aborting_with_the_response_itself(close_si
     assert close_site.closed == ["/abort_response"]
 
 
-def test_static_file_with_dots_in_name_is_served(static_site_client):
-    response = static_site_client.get("/sub/file.name.txt")
-    assert response.status_code == 200
-    assert response.data.strip() == b"public"
-
-
-def test_static_refuses_hidden_and_python_derived_files(static_site_client):
-    refused = [
-        "/.env",
-        "/.hidden/file.txt",
-        "/handler.py~",
-        "/handler.py.bak",
-        "/UPPER.PY.orig",
-        "/archive.pyz",
-    ]
-    for path in refused:
-        response = static_site_client.get(path)
-        assert response.status_code != 200, path
-        assert b"secret" not in response.data, path
-
-
 @pytest.mark.parametrize(
     "name",
     [
@@ -697,12 +392,6 @@ def test_decorated_handler_receives_its_parameters(inject_site_client):
     assert response.status_code == 200
     assert response.data == b"path is /some/path"
     assert response.headers["Decorated"] == "yes"
-
-
-def test_site_dir_does_not_need_to_be_normalized(unnormalized_site_dir_client):
-    response = unnormalized_site_dir_client.get("/users")
-    assert response.status_code == 200
-    assert response.get_json(force=True) == []
 
 
 def test_unknown_parameter_is_an_error_naming_the_parameter(inject_site_client):
@@ -774,6 +463,32 @@ def test_decorator_without_functools_wraps_hides_the_parameters(tmp_path, caplog
     assert _tmp_site_client(tmp_path, caplog).get("/").text == "nothing was passed in"
 
 
+def test_handler_with_a_signature_of_its_own_is_passed_what_the_signature_asks_for(tmp_path, caplog):
+    # a decorator that changes the parameters of what it wraps says so with __signature__
+    (tmp_path / "site.page.get.py").write_text(
+        "import inspect\n"
+        "\n"
+        "\n"
+        "def main(*args):\n"
+        '    return f"{len(args)} passed in, and it is a {type(args[0]).__name__}"\n'
+        "\n"
+        "\n"
+        'request = inspect.Parameter("request", inspect.Parameter.POSITIONAL_OR_KEYWORD)\n'
+        "main.__signature__ = inspect.Signature([request])\n"
+    )
+
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == "1 passed in, and it is a Request"
+
+
+def test_parameter_after_one_that_keeps_its_default_is_passed_its_own_value(tmp_path, caplog):
+    (tmp_path / "site.page.get.py").write_text(
+        'def main(greeting="hello", request=None):\n    return f"{greeting} {request.path}"\n'
+    )
+
+    # values are passed by position, so the default has to be passed too, to keep the request in its place
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == "hello /"
+
+
 class _SiteChooser:
     """Something that chooses the site for a request, to make an app_map of in more than one form."""
 
@@ -837,6 +552,20 @@ def test_error_handler_returning_str_keeps_the_status(return_site_client):
     assert response.data == b"custom not found"
 
 
+@pytest.mark.parametrize(("file", "returned", "got"), [
+    ("site.hook.early.py", "123", "got int"),
+    # what a handler returns when its last line is not "return response"
+    ("site.page.get.py", "None", "got NoneType"),
+    ("site.hook.late.py", '{"not": "a response"}', "got dict"),
+    ("site.404.py", "e.get_response()", "got a different Response"),
+])
+def test_returning_anything_else_is_an_error_and_the_log_says_what_was_returned(tmp_path, caplog, file, returned, got):
+    client = _site_of(tmp_path, caplog, {file: f"def main(e):\n    return {returned}\n"})
+
+    assert client.get("/").status_code == 500
+    assert f"must return the response passed in, or a str or bytes to use as its body; {got}" in caplog.text
+
+
 def test_headers_and_cookies_set_before_abort_are_kept(carry_site_client):
     response = carry_site_client.get("/missing")
     assert response.status_code == 404
@@ -848,7 +577,7 @@ def test_headers_and_cookies_set_before_abort_are_kept(carry_site_client):
 
 def test_headers_describing_the_discarded_body_are_not_kept(carry_site_client):
     response = carry_site_client.get("/missing")
-    assert response.headers["Content-Type"] == "text/html; charset=utf-8"
+    # the error's own type, once: the "application/json" that the page set went with its body
     assert response.headers.getlist("Content-Type") == ["text/html; charset=utf-8"]
     assert int(response.headers["Content-Length"]) == len(response.data)
     assert b"thrown away" not in response.data
@@ -895,11 +624,6 @@ def test_same_drive_letter_segment_is_not_an_alias(remainder_site_client):
     assert response.get_json(force=True) == [f"{drive}users", "123"]
 
 
-def test_static_file_is_sent_without_content_encoding(static_site_client):
-    response = static_site_client.get("/sub/file.name.txt")
-    assert "Content-Encoding" not in response.headers
-
-
 def test_precompressed_asset_is_served_as_its_inner_type_with_an_encoding(static_site_client):
     # lets a page use a compressed copy of an asset directly, as in <script src="/script.js.br">
     response = static_site_client.get("/script.js.br")
@@ -930,6 +654,7 @@ def test_handler_can_serve_a_compressed_archive_as_a_download(static_site_client
         assert response.headers["ETag"]
 
 
+# a file with more than one dot in its name, as most files that a build makes have
 STATIC_FILE = "/sub/file.name.txt"
 STATIC_FILE_BODY = b"public\n"
 
@@ -938,6 +663,8 @@ def test_static_file_has_validators_and_must_be_revalidated(static_site_client):
     response = static_site_client.get(STATIC_FILE)
     assert response.status_code == 200
     assert response.data == STATIC_FILE_BODY
+    # only a file that is stored compressed is sent with an encoding
+    assert "Content-Encoding" not in response.headers
     assert response.headers["ETag"]
     assert response.headers["Last-Modified"]
     assert response.headers["Accept-Ranges"] == "bytes"
@@ -1040,10 +767,6 @@ def test_500_handler_that_aborts_with_500_runs_once(caplog):
     assert caplog.text.count("the 500 handler is running") == 1
 
 
-PAGE_THAT_FAILS = "def main():\n    return 1 / 0\n"
-SORRY_500_HANDLER = 'def main():\n    return "sorry"\n'
-
-
 @pytest.mark.parametrize("error_handlers", [{}, {"site.500.py": SORRY_500_HANDLER}])
 def test_uncaught_exception_is_logged_once_whether_or_not_a_500_handler_answers(tmp_path, caplog, error_handlers):
     client = _site_of(tmp_path, caplog, {"site.page.get.py": PAGE_THAT_FAILS, **error_handlers})
@@ -1061,6 +784,133 @@ def test_exception_in_another_error_handler_is_logged_where_a_500_handler_answer
     response = client.get("/missing")
     assert (response.status_code, response.text) == (500, "sorry")
     assert caplog.text.count("ZeroDivisionError: division by zero") == 1
+
+
+def test_500_handler_is_passed_the_exception_that_was_raised_and_the_late_hook_runs_on_its_answer(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": PAGE_THAT_FAILS,
+        "site.500.py": 'def main(e):\n    return f"{type(e).__name__} for {e.original_exception!r}"\n',
+        "site.hook.late.py": _hook("root-late"),
+    })
+
+    response = client.get("/")
+
+    assert (response.status_code, response.headers.getlist("Ran")) == (500, ["root-late"])
+    assert response.text == "InternalServerError for ZeroDivisionError('division by zero')"
+
+
+def test_late_hook_that_fails_is_answered_by_the_500_handler(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": HOME_PAGE,
+        "site.hook.late.py": "def main():\n    1 / 0\n",
+        "site.500.py": SORRY_500_HANDLER,
+    })
+
+    response = client.get("/")
+
+    assert (response.status_code, response.text) == (500, "sorry")
+
+
+def test_abort_sends_werkzeugs_page_for_the_status_with_the_description_it_is_given(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": "def main(abort):\n    abort(401)\n",
+        "site.page.post.py": 'def main(abort):\n    abort(400, "The id parameter is required")\n',
+    })
+
+    response = client.get("/")
+    assert (response.status_code, response.mimetype) == (401, "text/html")
+    assert "<h1>Unauthorized</h1>" in response.text
+
+    response = client.post("/")
+    assert response.status_code == 400
+    assert "<p>The id parameter is required</p>" in response.text
+
+
+def test_error_handler_is_given_the_response_for_the_error_and_can_change_its_status(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": "def main(abort):\n    abort(502)\n",
+        "site.502.py": (
+            "def main(response):\n"
+            '    given = f"{response.status_code} {\'Bad Gateway\' in response.get_data(as_text=True)}"\n'
+            "    response.status_code = 200\n"
+            '    return "was given " + given\n'
+        ),
+    })
+
+    response = client.get("/")
+
+    assert (response.status_code, response.text) == (200, "was given 502 True")
+
+
+def test_error_handler_nearest_the_url_answers(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.404.py": 'def main():\n    return "the site says no"\n',
+        "site/API.404.py": 'def main():\n    return "the API says no"\n',
+        "site/API/users.page.get.py": HOME_PAGE,
+    })
+
+    assert client.get("/missing").text == "the site says no"
+    assert client.get("/API/missing").text == "the API says no"
+    assert client.get("/API/users/1").text == "the API says no"
+
+
+class InsufficientStorage(werkzeug.exceptions.HTTPException):
+    """The status that Errors adds with abort_extra, and that werkzeug has no class for."""
+
+    code = 507
+    name = "Insufficient Storage"
+    description = "The server has insufficient storage to complete the request"
+
+
+def test_status_added_with_abort_extra_is_aborted_with_and_handled_like_any_other(tmp_path, caplog):
+    (tmp_path / "site.page.get.py").write_text("def main(abort):\n    abort(507)\n")
+    # without abort_extra, abort() knows of no such status, and that is an error of its own
+    assert _tmp_site_client(tmp_path, caplog).get("/").status_code == 500
+    client = _tmp_site_client(tmp_path, caplog, abort_extra={507: InsufficientStorage})
+
+    response = client.get("/")
+    assert response.status_code == 507
+    # without a file for the status, the page is made from the name and the description of the class
+    assert "<h1>Insufficient Storage</h1>" in response.text
+    assert "<p>The server has insufficient storage to complete the request</p>" in response.text
+
+    (tmp_path / "site.507.py").write_text('def main(e):\n    return "out of room: " + e.name\n')
+    response = client.get("/")
+    assert (response.status_code, response.text) == (507, "out of room: Insufficient Storage")
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_abort_redirects_with_each_status_that_is_a_redirect(tmp_path, caplog, status):
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": f'def main(abort):\n    abort({status}, "https://example.com/elsewhere")\n',
+        # a redirect is not an error, so a file named for its status is not an error handler for it
+        f"site.{status}.py": 'def main():\n    return "an error handler ran"\n',
+        "site.hook.late.py": _hook("root-late"),
+    })
+
+    response = client.get("/")
+
+    assert (response.status_code, response.data) == (status, b"")
+    assert response.headers["Location"] == "https://example.com/elsewhere"
+    # late hooks still run on a redirect, so they can add headers to it
+    assert response.headers.getlist("Ran") == ["root-late"]
+
+
+def test_late_hook_is_passed_the_exception_that_the_response_is_for(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": HOME_PAGE,
+        "site.page.post.py": "def main(abort):\n    abort(400)\n",
+        "site.page.put.py": "def main(abort):\n    abort(409)\n",
+        # an error handler that aborts has the last word, and its exception is the one that is left
+        "site.409.py": "def main(abort):\n    abort(410)\n",
+        "site.hook.late.py": (
+            'def main(response, e):\n    response.headers["Late-Hook-Saw"] = str(e and e.code)\n    return response\n'
+        ),
+    })
+
+    saw = [client.open("/", method=method).headers["Late-Hook-Saw"] for method in ("GET", "POST", "PUT")]
+
+    assert saw == ["None", "400", "410"]
 
 
 def test_exception_in_app_map_is_contained_and_logged(caplog):
@@ -1091,29 +941,16 @@ def test_app_map_can_redirect(caplog):
     assert response.headers["Location"] == "/maintenance"
 
 
-def _tmp_site_client(tmp_path, caplog, extras=None):
-    """Return a client for a site whose root handler is tmp_path/site.page.get.py."""
-
-    def app_map_func(request):
-        return tmp_path, "site", extras
-
-    return cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client()
-
-
 def test_log_level_is_debug_unless_another_is_asked_for(tmp_path, caplog):
     (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
 
-    def client_with(**options):
-        app = cylinder.get_app(lambda request: (tmp_path, "site"), log_handler=caplog.handler, **options)
-        return app.test_client()
-
-    assert client_with().get("/").text == "home"
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == "home"
     # how the request was routed, and then the one line that every request gets
     assert "passing request to" in caplog.text
     assert "request completed" in caplog.text
 
     caplog.clear()
-    assert client_with(log_level=logging.INFO).get("/").text == "home"
+    assert _tmp_site_client(tmp_path, caplog, log_level=logging.INFO).get("/").text == "home"
     assert "passing request to" not in caplog.text
     assert "request completed" in caplog.text
 
@@ -1161,11 +998,12 @@ def test_edit_takes_effect_where_both_saves_get_the_same_modification_time(tmp_p
     assert client.get("/").text == "2"
 
 
-def test_handler_that_was_saved_a_while_ago_is_compiled_once(tmp_path, caplog, monkeypatch):
+def test_handler_that_was_saved_more_than_two_seconds_ago_is_compiled_once(tmp_path, caplog, monkeypatch):
     handler = tmp_path / "site.page.get.py"
     handler.write_text(HOME_PAGE)
-    a_minute_ago = time.time_ns() - 60 * 10**9
-    os.utime(handler, ns=(a_minute_ago, a_minute_ago))
+    # Operations says two seconds: for that long after a save, a file is compiled again for every request.
+    saved_at = time.time_ns() - 25 * 10**8  # two and a half seconds ago
+    os.utime(handler, ns=(saved_at, saved_at))
     compiled = []
     source_to_code = importlib.machinery.SourceFileLoader.source_to_code
     monkeypatch.setattr(
@@ -1196,6 +1034,7 @@ def test_handler_with_a_syntax_error_works_once_it_is_fixed(tmp_path, caplog):
 
     handler.write_text("def main(:\n")
     assert client.get("/").status_code == 500
+    assert "SyntaxError" in caplog.text
 
     handler.write_text('def main():\n    return "fixed"\n')
     assert client.get("/").text == "fixed"
@@ -1361,21 +1200,6 @@ def test_late_hook_can_cache_the_files_of_a_directory_and_nothing_else(tmp_path,
     assert all("immutable" not in r.headers.get("Cache-Control", "") for r in (missing, past_the_end, redirect))
 
 
-HOME_PAGE = 'def main():\n    return "home"\n'
-PAGE_THAT_SHOWS_REMAINDER = 'def main(remainder):\n    return "saw " + "/".join(remainder)\n'
-# Cylinder's own page handler for files. Here the module goes by the name the tests import it under.
-FILE_SERVER = "from src.cylinder import static_file as main\n"
-
-
-def _site_of(tmp_path, caplog, files, extras=None):
-    """Return a client for a site made of the given files, as {path below tmp_path: source}."""
-    for name, source in files.items():
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source)
-    return _tmp_site_client(tmp_path, caplog, extras)
-
-
 def test_page_handler_serves_only_its_own_path(tmp_path, caplog):
     (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
     client = _tmp_site_client(tmp_path, caplog)
@@ -1515,10 +1339,6 @@ def test_url_that_no_page_serves_is_answered_by_the_error_handler_and_the_late_h
     response = client.put("/")
     assert (response.status_code, response.text) == (405, "no way to PUT")
     assert response.headers["X-Late"] == "ran"
-
-
-def _status_and_allow(response):
-    return response.status_code, response.headers.get("Allow")
 
 
 def test_method_that_a_url_has_no_page_for_gets_405_and_the_methods_that_have_one(tmp_path, caplog):
@@ -1676,9 +1496,13 @@ def test_allow_lists_only_the_files_that_a_request_can_reach(tmp_path, caplog):
         "site/report.404.py": 'def main():\n    return "nothing here"\n',
     })
 
+    # a file can be named for a method that the site makes up
     assert _status_and_allow(client.get("/cache")) == (405, "PURGE")
+    assert client.open("/cache", method="PURGE").text == "home"
     response = client.post("/report")
     assert (_status_and_allow(response), response.text) == ((404, None), "nothing here")
+    # report.page.Get.py does not answer GET either, also where the filesystem would open it as report.page.get.py
+    assert client.get("/report").status_code == 404
 
 
 def test_early_hook_answers_before_a_405_says_which_methods_a_url_has(tmp_path, caplog):
@@ -1700,11 +1524,6 @@ def test_405_is_answered_by_its_error_handler_and_keeps_the_allow_header(tmp_pat
 
     assert _status_and_allow(response) == (405, "GET, HEAD")
     assert response.text == "no PUT, only ['GET', 'HEAD']"
-
-
-def _hook(name, body="return response"):
-    """Return the source of a hook that appends its name to the Ran header, then runs body."""
-    return f'def main(request, response, abort):\n    response.headers.add("Ran", "{name}")\n    {body}\n'
 
 
 def _hook_chain_site(tmp_path, caplog, files):
@@ -1732,6 +1551,24 @@ def test_early_hooks_run_from_the_root_down_and_late_hooks_back_up(tmp_path, cap
     assert response.headers.getlist("Ran") == [
         "root-early", "admin-early", "reports-early", "page", "reports-late", "admin-late", "root-late"
     ]
+
+
+def test_hook_runs_for_its_own_path_and_the_paths_below_and_for_none_beside(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/admin.hook.early.py": _hook("admin-early"),
+        "site/admin.page.get.py": HOME_PAGE,
+        "site/admin/reports.page.get.py": HOME_PAGE,
+        "site/administrator.page.get.py": HOME_PAGE,
+        "site/public/admin.page.get.py": HOME_PAGE,
+    })
+
+    def ran(url):
+        response = client.get(url)
+        return response.text, response.headers.getlist("Ran")
+
+    assert ran("/admin") == ran("/admin/reports") == ("home", ["admin-early"])
+    # a name that only starts the same way is another name, and so is the same name somewhere else
+    assert ran("/administrator") == ran("/public/admin") == ("home", [])
 
 
 def test_early_hook_above_still_applies_when_a_section_adds_its_own(tmp_path, caplog):
@@ -1838,16 +1675,17 @@ def test_hook_from_the_hooks_guide_checks_the_method_itself(tmp_path, caplog):
     assert client.delete("/API/users").status_code == 415
 
 
-def test_late_hooks_above_still_run_after_one_below_them_fails(tmp_path, caplog):
+@pytest.mark.parametrize(("ending", "status"), [("1 / 0", 500), ("abort(401)", 401), ('abort(301, "/")', 301)])
+def test_late_hooks_above_still_run_after_one_below_them_fails_aborts_or_redirects(tmp_path, caplog, ending, status):
     client = _hook_chain_site(tmp_path, caplog, {
-        "site/admin.hook.late.py": _hook("admin-late", "1 / 0"),
+        "site/admin.hook.late.py": _hook("admin-late", ending),
         "site.hook.late.py": _hook("root-late"),
     })
 
     response = client.get("/admin/reports")
 
-    assert response.status_code == 500
-    # the root hook has the last word on the error too, and the hook that failed is not run again
+    assert response.status_code == status
+    # the root hook has the last word on what the hook below ended with, and that hook is not run again
     assert response.headers.getlist("Ran") == ["page", "admin-late", "root-late"]
 
 
@@ -1860,7 +1698,8 @@ def test_method_that_cannot_name_a_file_runs_the_hooks_and_no_page(tmp_path, cap
     assert client.open("/admin/reports", method="MOVE").headers.getlist("Ran") == [
         "root-early", "page", "root-late"
     ]
-    for method in ("DEFAULT", "M-SEARCH"):
+    # "default" already names the page for every other method, and the other two are not letters only
+    for method in ("DEFAULT", "M-SEARCH", "F12"):
         response = client.open("/admin/reports", method=method)
 
         # reports.page.default.py answers for every method that could have a file of its own, and no other
@@ -2126,6 +1965,7 @@ def test_url_in_its_own_spelling_is_served(tmp_path, caplog):
     "/a/./b",
     "/a/../b",  # ".." is left out and not followed, so this would have been /a/b
     "/users/../users",  # and this would have been the user named "users"
+    "/../users",  # nothing is above the site to step back to
     "/\\users",  # a backslash, which is a separator on windows
     "/users\\1",
     "/logo.txt/",
@@ -2465,10 +2305,17 @@ def test_segment_spelled_like_a_placeholder_is_a_value_like_any_other(tmp_path, 
     assert client.get("/users/%7Bother%7D").text == "user {other}"
 
 
-def test_braces_around_something_that_is_not_an_identifier_are_an_ordinary_name(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {"site/{not-a-name}.page.get.py": HOME_PAGE})
+def test_name_with_braces_that_is_not_a_placeholder_is_an_ordinary_name(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/{not-a-name}.page.get.py": HOME_PAGE,
+        "site/{open.page.get.py": HOME_PAGE,
+        "site/close}.page.get.py": HOME_PAGE,
+    })
 
+    # what is in the braces could not be the name of a parameter
     assert client.get("/%7Bnot-a-name%7D").text == "home"
+    # and a brace at one end only does not make a placeholder
+    assert client.get("/%7Bopen").text == client.get("/close%7D").text == "home"
     assert client.get("/123").status_code == 404
 
 
@@ -2514,6 +2361,9 @@ def test_same_placeholder_name_twice_on_one_path_is_an_error(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {"site/{item}/{item}.page.get.py": 'def main(item):\n    return item\n'})
 
     assert client.get("/1/2").status_code == 500
+    # the second {item} has the name of a parameter that the first one already is
+    assert "{item} in" in caplog.text
+    assert "has the name of another parameter" in caplog.text
 
 
 JSON_API_FROM_THE_GUIDE = {
