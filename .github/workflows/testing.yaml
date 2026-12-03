@@ -5,7 +5,10 @@ name: code testing workflow
 # data) is built into the `site` directory and, on main, published to GitHub Pages.
 
 on:
+  # A branch is tested by its pull request. A push starts this workflow on main only: started by
+  # every push, it ran twice for a branch that has a pull request.
   push:
+    branches: [main]
   pull_request:
     branches: [main]
   # A merge made by auto-merge that was enabled with GITHUB_TOKEN does not raise a push event, so
@@ -134,7 +137,17 @@ jobs:
       # one system says nothing about the other, so a failure on one does not stop the other
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # macOS is tested on main only, after a merge. GitHub is short of macOS runners, and cancels
+        # a job that none takes within 15 minutes, which fails the run: pull requests whose tests had
+        # all passed were marked as failed that way. No merge waited for the macOS job.
+        os: >-
+          ${{
+            fromJSON(
+              github.ref == 'refs/heads/main'
+              && '["windows-latest", "macos-latest"]'
+              || '["windows-latest"]'
+            )
+          }}
     steps:
       - name: checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
