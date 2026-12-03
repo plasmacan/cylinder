@@ -245,7 +245,8 @@ runs on too, so no Python stands in the way of asking for it once it is out.
 a range that it can serve. The last is the case that the header is sent for: a download in parts, which
 must not go on with a file that has changed. So `static_file()` aborts with the `412` first, and calls
 `make_conditional()` with the header left out. It reads the header itself, as a list of tags: the method of
-Werkzeug that compares them has another name on the branch for 3.2.
+Werkzeug that compares them has another name on the branch for 3.2. `If-Unmodified-Since` is answered
+beside it, where the HTTP standard puts it: Werkzeug reads its date and does nothing with it.
 
 **Cylinder allows no Werkzeug that its tests have not run on.** `pyproject.toml` asks for one older than
 3.2, which was not out when this was written. A release of Cylinder cannot be changed once it is published.
