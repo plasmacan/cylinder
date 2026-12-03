@@ -49,7 +49,6 @@ shutil.rmtree("build", ignore_errors=True)
 
 subprocess.run(["python", "-m", "build"], check=True)
 subprocess.run(["twine", "check", "dist/*"], check=True)
-subprocess.run(["twine", "check", "dist/*"], check=True)
 subprocess.run(
     [
         "twine",
