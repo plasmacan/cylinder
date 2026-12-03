@@ -16,6 +16,7 @@ import time
 
 import pytest
 import werkzeug.exceptions
+import werkzeug.test
 
 from src import cylinder
 from types import SimpleNamespace
@@ -679,6 +680,81 @@ def test_headers_are_kept_through_a_failing_error_handler(carry_site_client):
     assert len(response.headers.getlist("Set-Cookie")) == 1
 
 
+PAGE_THAT_SETS_A_HEADER_AND_ABORTS = (
+    "def main(request, response, abort):\n"
+    '    response.headers[request.args["name"]] = "of-the-page"\n'
+    "    abort(403)\n"
+)
+
+
+@pytest.mark.parametrize("header", [
+    # the ten that HTTP once called entity headers
+    "Allow", "Content-Encoding", "Content-Language", "Content-Length", "Content-Location", "Content-MD5",
+    "Content-Range", "Content-Type", "Expires", "Last-Modified",
+    # and three more that belong to the response they were set on
+    "Location", "ETag", "Accept-Ranges",
+    # with this one a browser saves the error page as a file, under the name of the download
+    "Content-Disposition",
+    # a client checks the body against these, and the error has another body
+    "Content-Digest", "Repr-Digest", "Digest",
+    # these tell a proxy to send a file in place of the body, so a file that was refused would still be sent
+    "X-Accel-Redirect", "X-Sendfile",
+])
+def test_header_that_belongs_to_the_replaced_response_is_left_behind(tmp_path, caplog, header):
+    client = _site_of(tmp_path, caplog, {"site.page.get.py": PAGE_THAT_SETS_A_HEADER_AND_ABORTS})
+
+    # a header is the same header in any letter case
+    for name in (header, header.lower(), header.upper()):
+        response = client.get("/", query_string={"name": name})
+
+        assert response.status_code == 403
+        # the error has a Content-Type and a Content-Length of its own, and none of the others
+        assert "of-the-page" not in response.headers.getlist(header), name
+
+
+@pytest.mark.parametrize("header", [
+    "Content-Security-Policy", "X-Request-ID", "Cache-Control",
+    # set before an abort, these two are meant for the error
+    "WWW-Authenticate", "Retry-After",
+])
+def test_any_other_header_is_carried_over_to_the_error(tmp_path, caplog, header):
+    client = _site_of(tmp_path, caplog, {"site.page.get.py": PAGE_THAT_SETS_A_HEADER_AND_ABORTS})
+
+    assert client.get("/", query_string={"name": header}).headers.getlist(header) == ["of-the-page"]
+
+
+def test_error_for_a_download_that_a_late_hook_refuses_is_not_saved_as_the_file(tmp_path, caplog):
+    download = (
+        "def main(response):\n"
+        "    response.headers[\"Content-Disposition\"] = 'attachment; filename=\"report.pdf\"'\n"
+        '    return "the report"\n'
+    )
+    files = {"site.page.get.py": download, "site.hook.late.py": "def main(abort):\n    abort(403)\n"}
+
+    response = _site_of(tmp_path, caplog, files).get("/")
+
+    assert response.status_code == 403
+    assert "the report" not in response.text
+    assert "Content-Disposition" not in response.headers
+
+
+def test_cookie_is_kept_beside_one_that_the_replacement_sets_itself(tmp_path, caplog):
+    page = (
+        "from werkzeug.wrappers import Response\n\n"
+        "def main(response, abort):\n"
+        '    response.set_cookie("of_the_page", "1")\n'
+        '    refusal = Response("no", 403)\n'
+        '    refusal.set_cookie("of_the_refusal", "2")\n'
+        "    abort(refusal)\n"
+    )
+
+    response = _site_of(tmp_path, caplog, {"site.page.get.py": page}).get("/")
+
+    assert response.status_code == 403
+    cookies = [cookie.split("=")[0] for cookie in response.headers.getlist("Set-Cookie")]
+    assert cookies == ["of_the_refusal", "of_the_page"]
+
+
 def test_drive_letter_segment_is_an_ordinary_segment(remainder_site_client):
     # on windows, pathlib treats "D:foo" as a path on another drive when it is joined to a path
     response = remainder_site_client.get("/users/D:foo")
@@ -740,6 +816,11 @@ def test_static_file_has_validators_and_must_be_revalidated(static_site_client):
     assert response.headers["Accept-Ranges"] == "bytes"
     # without this a browser may reuse its copy without asking, and an edited file would look stale
     assert response.headers["Cache-Control"] == "no-cache"
+
+
+def test_static_file_etag_is_a_strong_validator_in_quotes(static_site_client):
+    # as an ETag is written: in double quotes, and without the W/ of a weak one
+    assert re.fullmatch(r'"[0-9a-f]+-[0-9a-f]+"', static_site_client.get(STATIC_FILE).headers["ETag"])
 
 
 def test_static_file_head_has_the_same_validators(static_site_client):
@@ -1342,13 +1423,13 @@ def test_error_after_a_static_file_drops_the_headers_that_describe_the_file(tmp_
     response = client.get("/style.css")
 
     assert response.status_code == 403
-    assert "ETag" not in response.headers
-    assert "Accept-Ranges" not in response.headers
+    for header in ("ETag", "Accept-Ranges", "Last-Modified"):
+        assert header not in response.headers, header
 
 
 def test_etag_set_before_a_redirect_is_dropped(tmp_path, caplog):
     (tmp_path / "site.page.get.py").write_text(
-        'def main(response, abort):\n    response.set_etag("of-the-page")\n    abort(302, "/login")\n'
+        'def main(response, abort):\n    response.headers["ETag"] = \'"of-the-page"\'\n    abort(302, "/login")\n'
     )
 
     response = _tmp_site_client(tmp_path, caplog).get("/")
@@ -2289,6 +2370,26 @@ def test_url_in_any_other_spelling_is_not_found(tmp_path, caplog, path):
 
     assert response.status_code == 404
     assert client.post("/", environ_overrides={"PATH_INFO": path}).status_code == 404
+
+
+def test_byte_in_a_path_that_is_not_utf8_is_read_as_the_replacement_character(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, SITE_WITH_ONE_SPELLING_PER_URL)
+
+    # a server passes the bytes of a path as latin-1 text, so this is the one byte FF, which is not UTF-8
+    response = client.get("/", environ_overrides={"PATH_INFO": "/users/\xff"})
+
+    assert (response.status_code, response.text) == (200, "user \N{REPLACEMENT CHARACTER}")
+
+
+def test_server_that_leaves_the_path_out_is_asking_for_the_root(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, SITE_WITH_ONE_SPELLING_PER_URL)
+    # a server may leave out a variable whose value would be empty, and the test client always sets this one
+    environ = werkzeug.test.create_environ()
+    del environ["PATH_INFO"]
+
+    body, status, _ = werkzeug.test.run_wsgi_app(client.application, environ, buffered=True)
+
+    assert (status, b"".join(body)) == ("200 OK", b"home")
 
 
 def test_hooks_and_error_handlers_still_answer_for_a_url_in_another_spelling(tmp_path, caplog):

@@ -187,6 +187,29 @@ whatever it is: a function, a decorated function, a method, a partial, or an obj
     3.14, and an `if` around an import would leave a line that does not run on one Python or the other. CI
     asks for every line to run on each Python that it tests with.
 
+## What is not asked of Werkzeug
+
+Werkzeug warns about a function for a release or more before it takes the function away. Its development
+branch for 3.2, as it stood in December 2026, marks three that Cylinder called for removal in 4.0. Each did
+little, so Cylinder does it itself, in a way that is the same on every Werkzeug:
+
+-   **The path of the URL is read from the WSGI environment.** It was read with `get_path_info()`. Werkzeug
+    names `request.path` in its place, where the slashes at the start are merged into one, and `//users` is
+    not the URL of `/users`. The bytes of the path are decoded as Werkzeug decodes them for `request.path`.
+-   **Cylinder has its own list of the headers that an error does not carry over**, in
+    `headers_left_behind`. Ten of them came from `is_entity_header()`, which knows four on that branch.
+    With it, an error would have carried over the `Last-Modified` of a file that a late hook refused, with
+    no line of Cylinder changed and only a warning to show for it. A header is on the list if it says
+    something about the body that is thrown away, or what to do with it. Werkzeug's ten did not cover that:
+    `Content-Disposition` was not among them, and
+    [an error was saved as the download](errors.md#what-survives-an-abort) that it took the place of.
+-   **The `ETag` of a file is set as a header**, in the quotes that it is sent in. It was set with
+    `Response.set_etag()`.
+
+**`static_file()` still calls `Response.make_conditional()`**, which the same branch marks for removal in
+3.3. The two methods that take its place are in no Werkzeug before 3.2, and 3.2 needs Python 3.11. So the
+call stays until the oldest Werkzeug that Cylinder allows has them.
+
 ## Logging
 
 -   **A record is written by the thread that logs it.** Handing each record to a thread of its own was
@@ -205,5 +228,8 @@ whatever it is: a function, a decorated function, a method, a partial, or an obj
 -   **The tests call `get_app()` and nothing else in the module.** Everything inside can be rearranged
     without touching a test, and a change that a client could see fails one.
 -   **CI runs on Linux, Windows, and macOS**, because what a name matches is decided by the filesystem.
+-   **A warning fails a test.** `pytest.ini` turns every warning into an error. So a call that Werkzeug or
+    Python has marked for removal fails a test while it still works for a user. The job for Windows and
+    macOS installs the newest Werkzeug each time it runs, and is where such a call fails first.
 
 The [contributing guide](general/contributing.md) has the rest.

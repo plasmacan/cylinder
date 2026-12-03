@@ -195,7 +195,8 @@ def main(request, response, abort):
 
 The same goes for a method that a check should let through, such as the `OPTIONS` request that a browser
 sends before a cross-origin one. The exception is a line in the hook that makes the check, as an exception
-for a path is, and not a second file.
+for a path is, and not a second file. [An example below](#example-answering-a-preflight-request) answers
+that request in the hook.
 
 Every handler file ends in three parts, and the middle one says what the file is: `reports.page.get.py` is
 a page handler, and `reports.hook.early.py` is a hook. So a filename can only be read one way, whatever a
@@ -254,6 +255,40 @@ hold characters that mean something else in a `Location`. Sent back as it is, `/
 a redirect to `//evil.example`, which a browser reads as another site, and `/a%3Fb/` becomes one to `/a?b`.
 Encoded again, each stays a path on this site. [Security](security.md#redirect-only-where-you-mean-to) has
 the general rule.
+
+## Example: answering a preflight request
+
+Before a page on another origin sends a request with an `Authorization` header, the browser asks permission
+with an `OPTIONS` request, and sends it without the header. A hook that checks the header would turn it
+away. This one answers it instead:
+
+`API.hook.early.py`:
+
+```python
+import hmac
+
+def main(request, response, abort, config):
+    response.access_control_allow_origin = config["app_origin"]
+    if request.method == "OPTIONS":
+        response.status_code = 204
+        response.access_control_allow_methods = ["GET", "POST"]
+        response.access_control_allow_headers = ["Authorization", "Content-Type"]
+        abort(response)
+    supplied = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(supplied.encode(), f"Bearer {config['api_token']}".encode()):
+        abort(401)
+    return response
+```
+
+[`abort(response)`](errors.md#ending-a-request-with-the-response-itself) ends the request with the response
+as the hook left it. No page handler runs, so the answer is the same for every URL under `/API`, and no URL
+needs a file for `OPTIONS`.
+
+-   The first line runs for every request, so the header is on the answer to the real request as well, and
+    on the `401`: [headers survive an abort](errors.md#what-survives-an-abort).
+-   A file named `API.tree.options.py` would answer the same requests, and change the answer to others. A
+    `.tree.` handler serves every path beneath it, so a URL that nobody wrote a page for would have a page
+    for one method, and a `GET` to it would get a `405` in place of a `404`.
 
 ## What hooks can and cannot do
 

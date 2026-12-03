@@ -95,6 +95,8 @@ A handler, hook, or error handler is a function named `main()`. It receives the 
 | extras      | Any key of the dictionary returned as the third value from `app_map()`               |
 
 -   Parameters are matched by name, in any order. None is required.
+-   `abort(response)`
+    [ends the request with the response](errors.md#ending-a-request-with-the-response-itself) as it is.
 -   No parameter affects routing. `remainder` is `[]` for a `.page.` handler.
 -   Asking for a name that is not available raises `TypeError`, unless the parameter has a default value.
 -   `app_map()` can ask for `request`, `response`, `logger`, and `abort`.

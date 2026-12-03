@@ -7,8 +7,7 @@ applications have been built. Cylinder keeps that model and changes what tended 
 handler is a plain function, and everything it depends on is passed in by name instead of being reached for
 as a global.
 
-This page explains why that model holds up as a codebase grows, shows how to lay out a large project, and
-is honest about the limits.
+This page explains why that model holds up as a codebase grows, and shows how to lay out a large project.
 
 ## Why it scales
 
@@ -184,18 +183,4 @@ shows how to set it up.
 
 ## Limits to know about
 
--   **Cylinder is a WSGI framework.** Handlers are synchronous, and it does not handle WebSockets itself.
-    It can [run under an ASGI server](deployment.md#running-under-an-asgi-server) beside async code that
-    does.
--   **A hook cannot opt out of the hooks above it.** Every hook on the path runs. An exception for part of
-    a section [goes in the hook that covers the section](hooks.md#every-hook-on-the-path-runs).
--   **A `.tree.` handler answers for every path beneath it.** It should
-    [turn down the ones it does not serve](routing.md#paths-a-handler-does-not-serve).
--   **A placeholder's value is not converted or checked.** It is a string, as the client sent it. A handler
-    that wants a number [checks for one](security.md#a-placeholders-value-comes-from-the-client).
--   **A directory holds one placeholder.** `{order_id}` and `{invoice_id}` cannot share a directory,
-    because nothing in a URL says which of them a value is for.
--   **Handler files run on every request.** They are checked on disk and run again each time. Keep work out
-    of the top of a handler file, as [Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file)
-    explains.
--   **Cylinder brings no ORM, forms, or admin interface.** You choose those libraries and pass them in.
+What Cylinder does not do is on one page, whatever the size of the project: [Limits](limits.md).

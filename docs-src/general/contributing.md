@@ -41,7 +41,7 @@ On every pull request, and on every push to `main`, CI:
 -   installs `requirements.txt` exactly as committed
 -   runs every pre-commit hook. Several hooks fix files in place, and a hook that changes a file counts as
     a failure, so run `pre-commit run -a` locally and commit the result
--   runs `pytest`, which requires 100% test coverage
+-   runs `pytest`, which requires 100% test coverage and fails on any warning
 -   builds this documentation from `docs-src`, treating warnings as errors
 
 A second job runs the tests on the oldest versions that `pyproject.toml` allows: Python 3.10 with Werkzeug
@@ -64,6 +64,13 @@ The macOS half of that job runs on `main` only, after a merge. GitHub is short o
 cancels a job that none takes within 15 minutes, which fails the run. Pull requests whose tests had all
 passed were marked as failed that way. No merge waited for the macOS half, so a pull request loses nothing
 that held it back. If a change breaks on macOS only, the run on `main` after the merge is where it shows.
+
+A warning fails the test that it is raised in, because `pytest.ini` turns every warning into an error.
+Werkzeug and Python warn about a call for a release or more before they take it away. The third job
+installs the newest Werkzeug each time it runs, so a call of Cylinder's that a new release warns about
+fails there first. Replace the call, and do not silence the warning. The
+[design notes](../design.md#what-is-not-asked-of-werkzeug) say which calls were replaced, and which one
+could not be yet.
 
 On a push to `main`, CI also publishes the built documentation to GitHub Pages, together with the coverage
 and code quality reports and the data behind the badges in the README. None of that generated output is

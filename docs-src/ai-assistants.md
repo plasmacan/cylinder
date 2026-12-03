@@ -39,12 +39,12 @@ with an assistant. These are the reasons:
 [Agent Skills](https://docs.claude.com/en/docs/agents-and-tools/agent-skills/overview) format. It has two
 parts:
 
--   **The essentials.** The project layout, the filename rules, the handler parameters, the rules that
-    commonly trip people up, and a table of symptoms and causes for debugging. This is enough for most
-    tasks.
--   **References.** A table of links to the pages of this documentation as raw Markdown. The assistant
-    fetches a page only when a task needs that level of detail, so it does not load the whole documentation
-    up front.
+-   **The essentials.** The project layout, the filename rules, the handler parameters, the order a request
+    runs in, the rules that commonly trip people up, what Cylinder leaves to other libraries, how to do the
+    common tasks, and a table of symptoms and causes for debugging. This is enough for most tasks.
+-   **References.** A list of links to the pages that someone building an app reads, as raw Markdown. The
+    assistant fetches a page only when a task needs that level of detail, so it does not load the whole
+    documentation up front.
 
 The references are the same files this site is built from, so they are always as current as the site. Every
 page is kept under 500 lines so that loading one is cheap.
@@ -84,6 +84,7 @@ trailing slash, and put `_sources/` before the page name and `.md.txt` after it:
 | [Deployment][d]  | <https://plasmacan.github.io/cylinder/_sources/deployment.md.txt>         |
 | [Reference][f]   | <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>          |
 | [Security][s]    | <https://plasmacan.github.io/cylinder/_sources/security.md.txt>           |
+| [Limits][m]      | <https://plasmacan.github.io/cylinder/_sources/limits.md.txt>             |
 | [Changelog][l]   | <https://plasmacan.github.io/cylinder/_sources/changelog.md.txt>          |
 | [Older][n]       | <https://plasmacan.github.io/cylinder/_sources/changelog-older.md.txt>    |
 
@@ -100,5 +101,6 @@ trailing slash, and put `_sources/` before the page name and `.md.txt` after it:
 [d]: deployment.md
 [f]: reference.md
 [s]: security.md
+[m]: limits.md
 [l]: changelog.md
 [n]: changelog-older.md

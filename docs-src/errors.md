@@ -50,15 +50,54 @@ kept:
 | The body, and the status code                                 | Replaced by the error's   |
 | `Content-Type`, `Content-Length`, and similar body headers    | Replaced by the error's   |
 | A header the error sets itself, such as `Location` or `Allow` | The error's value is used |
-| A `Location`, `ETag`, or `Accept-Ranges` header               | Dropped                   |
+| Any other header that says something about the body           | Dropped                   |
 
 The same applies to redirects and to uncaught exceptions. So a security header set in an early hook is
 still present on a `404`, and a session cookie set before a redirect to a login page still reaches the
 browser.
 
+These are the headers that are not kept. Each says something about the body that was thrown away, or what
+to do with it:
+
+-   `Content-Type`, `Content-Length`, `Content-Encoding`, `Content-Language`, `Content-Location`,
+    `Content-Range`, `Content-MD5`, `Allow`, `Expires`, and `Last-Modified`
+-   `ETag` and `Accept-Ranges`, so that a browser does not store the error page as a copy of a file
+-   `Location`, which belongs to the redirect or the `201 Created` that it was set for
+-   `Content-Disposition`, so that a browser does not save the error page as a download, under the name of
+    the file
+-   `Content-Digest`, `Repr-Digest`, and `Digest`, which a client checks the body against
+-   `X-Accel-Redirect` and `X-Sendfile`, which tell a proxy to send a file in place of the body. On an
+    error, that would be the file that was just refused.
+
+Every other header is kept. A header that is set in an [error handler file](#error-handler-files) is set on
+the error itself, so all of these can be set there.
+
 One consequence to keep in mind: a header that only makes sense for a successful response, such as
 `Cache-Control: public`, is kept too if it was set before the abort. Set headers like that after the last
 point where the handler might abort.
+
+### Ending a request with the response itself
+
+`abort()` can be given the `response` in place of a status. It stops the request as any abort does, and the
+response is sent as it is. Nothing takes its place, so its status, its headers, and its body are what was
+set on it:
+
+```python
+def main(response, abort):
+    response.status_code = 409
+    response.data = "That name is taken"
+    abort(response)
+```
+
+Use it where code has to answer a request and cannot do so by returning. An early hook returns to let the
+request go on, so a hook that [answers a request itself](hooks.md#example-answering-a-preflight-request)
+ends it this way. It is also the way to stop with a status that is not an error. `abort(204)` cannot do
+that: Werkzeug has an exception for each error status and for no other, so that call is a `500`.
+
+Everything else is as it is for any abort. The early hooks below and the page handler do not run, the
+[error handler file](#error-handler-files) for the status of the response runs if there is one, and the
+late hooks run. The exception that they are given as `e` has no status of its own, so `e.code` is `None`:
+read the status from `response.status_code`.
 
 ## Error handler files
 

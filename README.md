@@ -18,22 +18,33 @@ read it in one sitting.
 
 ## Why Cylinder
 
--   **Your project tree is your site map.** Anyone can see which URLs exist, and where their code lives, by
-    looking at the directory listing.
--   **No magic.** Handlers are plain functions that receive Werkzeug's own `request` and `response`
-    objects. There is no application context, no global state, and nothing to subclass.
+Flask and FastAPI attach a URL to a function with a decorator, and Django lists its URLs in code. Either
+way, you find the code behind a URL by searching for it. Cylinder has nothing to register: the directory
+tree is the list of routes.
+
+-   **You open the code for a URL without searching.** The handler for `/store/orders` is
+    `store/orders.page.get.py`, in a project with ten pages or ten thousand. A directory listing shows
+    every URL that exists.
+-   **It grows by adding files.** "Small" describes the framework, not what you can build with it. Adding a
+    page is adding a file, and there is no route table or registration module that every feature edits and
+    every merge collides in. See
+    [Large applications](https://plasmacan.github.io/cylinder/large-applications/).
+-   **A handler's signature says what it uses.** A handler is a plain function. It is passed Werkzeug's own
+    `request` and `response`, and anything else it names. There is no application context, no global
+    `request` to import, and nothing to subclass.
 -   **No restart while you work.** Handler files are loaded when a request arrives, so an edit takes effect
-    on the next request. For the modules they import,
+    on the next request, with no file watcher or development mode. For the modules they import,
     [a reloading server](https://plasmacan.github.io/cylinder/operations/#restarting-automatically-during-development)
     restarts the app for you.
--   **Structure without a full stack.** Cylinder gives a team one obvious place for each page, hook, and
-    error handler, and leaves templates, databases, and sessions to the libraries you already use.
--   **It grows by adding files.** "Small" describes the framework, not what you can build with it. The code
-    for any URL is at a path you can work out, a change touches one small file, and nothing central grows.
-    See [Large applications](https://plasmacan.github.io/cylinder/large-applications/).
+-   **Structure without a full stack.** A microframework leaves each team to invent its own layout, and a
+    full stack framework brings layers that you may not want. Cylinder gives a team one obvious place for
+    each page, hook, and error handler, and leaves templates, databases, and sessions to the libraries you
+    already use.
 -   **It suits AI coding assistants.** The same properties mean an assistant can find the right file
     without searching and change it with very little context. See
     [AI assistants](https://plasmacan.github.io/cylinder/ai-assistants/).
+
+Cylinder is not the only file-based router. How it compares with the others is further down this page.
 
 ## Install
 
@@ -142,6 +153,37 @@ def app_map(request):
     return "my_webapps", "webapp1", {"config": config, "render_template": render_template}
 ```
 
+## Compared with other file-based routers
+
+File-based routing is best known from JavaScript, in Next.js, SvelteKit, and Nuxt, and from PHP before
+them. For Python it mostly comes as a plugin that adds a directory of routes to Flask, FastAPI, or Django.
+Cylinder is a framework that is built on the idea, and it differs in these ways:
+
+-   **There is no build step.** No route manifest is compiled and no code is generated. Cylinder reads the
+    directory when a request arrives, so a file that you add is a URL on the next request.
+-   **A file is named for the path and the method that it serves.** `payments.page.post.py` is the code for
+    a `POST` to `/payments`, where Next.js has a `page.tsx` in every directory and SvelteKit a
+    `+page.svelte`. A listing shows which methods a URL answers, and any other method gets a `405` with no
+    code.
+-   **Shared logic is layered, and a page cannot skip it.** A
+    [hook](https://plasmacan.github.io/cylinder/hooks/) covers everything beneath it, and
+    [every hook](https://plasmacan.github.io/cylinder/hooks/#every-hook-on-the-path-runs) between the site
+    root and the URL runs. A login check at `/admin` cannot be switched off by a file deeper in the tree.
+    Many routers have one middleware file for the whole application, and it has to match paths itself.
+-   **An error page is a file in the tree too.** `webapp1.404.py` builds every `404` on the site, a file
+    deeper in the tree
+    [takes over for one section](https://plasmacan.github.io/cylinder/errors/#different-error-pages-for-different-sections),
+    and any error status can have one.
+-   **Static files follow the same rules as pages.** A file is sent only where a handler sends it, where
+    PHP made every file under the web root public. The hooks above a file run before it is sent, so the
+    login check that covers the pages of a section covers its downloads too.
+-   **A file answers to one URL.** Cylinder looks each name up in a listing of its directory, and never
+    asks the filesystem for it. So where the filesystem ignores letter case, as on Windows and macOS,
+    `/ADMIN/report` does not reach a page past the hook that was written for `/admin`. Nothing is found
+    through a symbolic link either.
+-   **A handler file keeps nothing between requests.** It is run again for each request, so a variable at
+    the top of one is never shared between two visitors.
+
 ## More in the documentation
 
 The [full documentation](https://plasmacan.github.io/cylinder/) covers each of these with examples:
@@ -174,7 +216,8 @@ The documentation also has a [quickstart](https://plasmacan.github.io/cylinder/q
 [large applications](https://plasmacan.github.io/cylinder/large-applications/), a
 [deployment guide](https://plasmacan.github.io/cylinder/deployment/), a
 [reference](https://plasmacan.github.io/cylinder/reference/), a
-[security checklist](https://plasmacan.github.io/cylinder/security/), and a
+[security checklist](https://plasmacan.github.io/cylinder/security/), a page on
+[what Cylinder does not do](https://plasmacan.github.io/cylinder/limits/), and a
 [skill file for AI coding assistants](https://plasmacan.github.io/cylinder/ai-assistants/).
 
 ## Contributing

@@ -31,14 +31,18 @@ New here? Start with the [Quickstart](quickstart.md). It takes about five minute
 
 ## Why Cylinder
 
-Most Python web frameworks ask you to choose. Microframeworks stay out of your way and leave every team to
-invent its own project layout. Full stack frameworks give you a layout, along with layers and conventions
-you may not want. Cylinder sits between them.
+Flask and FastAPI attach a URL to a function with a decorator, and Django lists its URLs in code. Either
+way, you find the code behind a URL by searching for it. Cylinder has nothing to register: the directory
+tree is the list of routes.
+
+Most Python web frameworks also ask you to choose. Microframeworks stay out of your way and leave every
+team to invent its own project layout. Full stack frameworks give you a layout, along with layers and
+conventions you may not want. Cylinder sits between them.
 
 -   **Your project tree is your site map.** Anyone can see which URLs exist, and where their code lives,
-    from a directory listing. A new teammate can find any page without asking.
+    from a directory listing. A new teammate can find any page without asking, and without searching.
 -   **No magic.** A handler is a plain function that receives Werkzeug's own `request` and `response`.
-    There is no application context, no thread-local globals, and nothing to subclass. What a handler
+    There is no application context, no global `request` to import, and nothing to subclass. What a handler
     depends on is written in its signature.
 -   **No restart while you work.** Handler files are loaded when a request arrives, so an edit takes effect
     on the next request, with no file watcher or development mode. For the modules they import,
@@ -71,21 +75,50 @@ each page a separate, small problem:
 -   **Routing cost does not grow with the site.** Matching a request depends on how deep the URL is, not on
     how many pages exist.
 
-[Large applications](large-applications.md) shows how to lay out a big project and where the limits are.
+[Large applications](large-applications.md) shows how to lay out a big project.
 
 These properties help people, and they help AI coding assistants even more, because an assistant works with
 limited context. See [AI assistants](ai-assistants.md).
+
+## Compared with other file-based routers
+
+File-based routing is best known from JavaScript, in Next.js, SvelteKit, and Nuxt, and from PHP before
+them. For Python it mostly comes as a plugin that adds a directory of routes to Flask, FastAPI, or Django.
+Cylinder is a framework that is built on the idea, and it differs in these ways:
+
+-   **There is no build step.** No route manifest is compiled and no code is generated. Cylinder reads the
+    directory when a request arrives, so a file that you add is a URL on the next request.
+-   **A file is named for the path and the method that it serves.** `payments.page.post.py` is the code for
+    a `POST` to `/payments`, where Next.js has a `page.tsx` in every directory and SvelteKit a
+    `+page.svelte`. A listing shows [which methods](routing.md#http-method-routing) a URL answers, and any
+    other method gets a [`405`](routing.md#when-nothing-matches) with no code. See
+    [Why there are no index files](routing.md#why-there-are-no-index-files).
+-   **Shared logic is layered, and a page cannot skip it.** A [hook](hooks.md) covers everything beneath
+    it, and [every hook](hooks.md#every-hook-on-the-path-runs) between the site root and the URL runs. A
+    login check at `/admin` cannot be switched off by a file deeper in the tree. Many routers have one
+    middleware file for the whole application, and it has to match paths itself.
+-   **An error page is a file in the tree too.** `webapp1.404.py` builds every `404` on the site, a file
+    deeper in the tree
+    [takes over for one section](errors.md#different-error-pages-for-different-sections), and any error
+    status can have one.
+-   **Static files follow the same rules as pages.** A file is sent
+    [only where a handler sends it](security.md#a-file-is-public-only-where-a-handler-serves-it), where PHP
+    made every file under the web root public. The hooks above a file run before it is sent, so the login
+    check that covers the pages of a section covers its downloads too.
+-   **A file answers to one URL.** Cylinder
+    [looks each name up in a listing](design.md#a-name-is-looked-up-in-a-listing) of its directory, and
+    never asks the filesystem for it. So where the filesystem ignores letter case, as on Windows and macOS,
+    `/ADMIN/report` does not reach a page past the hook that was written for `/admin`. Nothing is found
+    through a symbolic link either.
+-   **A handler file keeps nothing between requests.** It is
+    [run again for each request](handlers.md#what-belongs-at-the-top-of-a-handler-file), so a variable at
+    the top of one is never shared between two visitors.
 
 ## When Cylinder is a good fit
 
 Cylinder suits anything that answers HTTP requests with pages or data: server-rendered sites, internal
 tools, JSON APIs, and large applications made of all three. One process can serve several sites, each in
 its own directory.
-
-It is a WSGI framework, so its handlers are synchronous and it does not handle WebSockets itself. It can
-[run under an ASGI server](deployment.md#running-under-an-asgi-server), mounted beside async code that
-does. If you want async handlers throughout, or an ORM, an admin interface, and form handling built in, a
-different framework will serve you better.
 
 ## A tour of the documentation
 

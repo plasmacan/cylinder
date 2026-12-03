@@ -50,6 +50,18 @@ Where the shape of a URL is known, use a [placeholder](routing.md#placeholders) 
 segment and no more, so there is nothing to reject. See
 [Paths a handler does not serve](routing.md#paths-a-handler-does-not-serve).
 
+## Nothing in a request is checked for you
+
+Cylinder passes a handler Werkzeug's `request` as it is. It has no schemas and no typed parameters, so it
+checks and converts nothing: a query parameter, a form field, a header, a cookie, and a JSON body are what
+the client sent.
+
+-   Check each value in the handler that uses it: that it is there, that it is of the type you expect, and
+    that it is in range. Turn down a request that fails with `abort(400)`, as
+    [the handler that creates a user](json-apis.md#creating) does for its JSON body.
+-   For a large API, a validation library does the same work. It is a library like any other: import it
+    where it is used, or pass it in through [`app_map()`](composition.md#extra-parameters-on-main).
+
 ## A placeholder's value comes from the client
 
 The value a placeholder passes in, such as `user_id`, is one segment of the URL, decoded and otherwise
