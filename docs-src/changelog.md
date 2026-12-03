@@ -8,22 +8,20 @@ upgrade.
 ### Changed since 0.8.0
 
 -   **`site_name` is the name of one webapp, and not a path.** The second value that `app_map()` returns
-    was joined to the first as a path, so it could be `"group/site"`, an absolute path, or empty. The
-    documentation has only ever shown one name there, and a path did more than it seemed to. It could start
-    a site below the hooks at its root, an absolute one served a directory outside `site_dir`, and a
-    directory in it could be found in another letter case where the filesystem ignores case. The name is
-    now looked up in the listing of `site_dir`, as every other name is looked up in a listing. A
-    `site_name` that is not one name, as a `str`, is a `ValueError`: every request gets a `500`, and the
-    log says what to change. **If `app_map()` returns a name with a directory in it, move the directory
-    into the first value: `("my_webapps", "group/site")` becomes `("my_webapps/group", "site")`. No file
-    has to move.** See [Several sites from one process](routing.md#several-sites-from-one-process).
+    was joined to the first as a path, so it could be `"group/site"`, an absolute path, or empty. A path
+    could start a site below the hooks at its root, an absolute one served a directory outside `site_dir`,
+    and a directory in it could be found in another letter case where the filesystem ignores case. The name
+    is now looked up as it is in the listing of `site_dir`, as every other name is looked up in a listing,
+    so a path finds nothing. Webapps in different directories differ in `site_dir`: see
+    [Several sites from one process](routing.md#several-sites-from-one-process).
+-   **A file with the name that a hook once had is a file like any other.** A file such as
+    `admin.early.default.py` was an error, and every request that looked in its directory got a `500`. That
+    check is gone, with the rest of what was there only for someone who comes from an older release.
 -   **An app has no `abort` and no `global_proxy` attribute.** The app that `get_app()` returns had four
     attributes, and the [reference](reference.md#get_app-options) listed two of them: `test_client()` and
     `logger`. Of the other two, `app.global_proxy` was there for Cylinder's own tests, which no longer read
     it, and `app.abort` was how the app kept the `abort` that it passes to handlers. Both are gone, so the
-    app has the two attributes that the reference lists. **If your code calls `app.abort`, ask for
-    [`abort`](handlers.md#handler-parameters) as a parameter of the handler. Nothing takes the place of
-    `app.global_proxy`.**
+    app has the two attributes that the reference lists.
 -   **The module says its version, and nothing else about itself.** `cylinder.__author__`, `__credits__`,
     `__email__`, `__status__`, `__license__`, and `__copyright__` are gone. The package metadata has the
     authors and the license, and two of the six disagreed with it. `cylinder.__version__` is as it was.
@@ -54,6 +52,8 @@ upgrade.
     why the code is written the way it is, with what was measured and what was considered and not done: why
     a name is looked up in a listing, what is kept between requests, and why a handler file is run for
     every request. The longer of those reasons were comments in the code, and the code is shorter for it.
+-   The home page no longer keeps a link target for each section that the README of v0.2.3 links to, and
+    the pages no longer say what to do with a hook that still has the name it had before 0.7.0.
 
 ## 0.8.0
 

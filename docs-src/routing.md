@@ -352,7 +352,7 @@ This plays a role similar to Apache virtual hosts or nginx server blocks, expres
 hostname up in a fixed table as shown, and do not pass a value from the request straight through as the
 webapp name.
 
-The webapp name is one name, and not a path: `"customers/foo"` is an error. Webapps that are kept in
+The webapp name is one name, and not a path: `"customers/foo"` finds nothing. Webapps that are kept in
 different directories differ in the first value:
 
 ```python

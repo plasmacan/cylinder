@@ -112,9 +112,8 @@ See [Handlers](handlers.md#handler-parameters).
 
 -   `site_dir` is the directory that holds the webapps: an absolute path, or one relative to the working
     directory. A `str` or a `pathlib.Path`.
--   `site_name` is the name of the webapp: one name, as a `str`, and not a path. The directories on the way
-    to the webapp go into `site_dir`. A `site_name` that is anything else is a `ValueError`, which becomes
-    a `500`.
+-   `site_name` is the name of the webapp: one name, and not a path. It is looked up in `site_dir` as it
+    is, so a path finds nothing. The directories on the way to the webapp go into `site_dir`.
 -   `extras` is a dictionary of [extra parameters](composition.md#extra-parameters-on-main).
 
 ## get_app options
@@ -166,7 +165,6 @@ Set this on the `cylinder` module before calling `get_app()`.
 | `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
 | `500`  | Two placeholders in one directory, or one with the name of a parameter      |
 | `500`  | `app_map()`, a hook, or an error handler reads the body without opting in   |
-| `500`  | A hook file still named for a method, as hooks were before 0.7.0            |
 | `404`  | The URL has no page handler for any method, or `static_file` has no file    |
 | `405`  | The URL has one, but not for the method of the request                      |
 | `501`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |

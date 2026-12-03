@@ -1688,20 +1688,6 @@ def test_hooks_run_for_every_method(tmp_path, caplog, method):
     ]
 
 
-@pytest.mark.parametrize("old_name", ["admin.early.default.py", "admin.early.get.py", "admin.late.post.py"])
-def test_hook_that_is_still_named_for_a_method_is_an_error(tmp_path, caplog, old_name):
-    # A hook was named for a method once. One that kept that name would no longer run, and whatever it
-    # checks would be left unchecked without a word. So the request is turned down, and the log says why.
-    client = _hook_chain_site(tmp_path, caplog, {f"site/{old_name}": _hook("old")})
-
-    response = client.get("/admin/reports")
-
-    assert response.status_code == 500
-    assert response.headers.getlist("Ran") == []
-    assert old_name in caplog.text
-    assert f"admin.hook.{old_name.split('.')[1]}.py" in caplog.text
-
-
 @pytest.mark.parametrize("method", ["HOOK", "EARLY", "LATE"])
 def test_method_named_like_a_word_in_a_hook_filename_does_not_make_a_page_of_a_hook(tmp_path, caplog, method):
     client = _site_of(tmp_path, caplog, {
@@ -1987,21 +1973,13 @@ def test_site_dir_can_be_reached_through_a_link(tmp_path, caplog):
     assert _client_for_site(caplog, tmp_path / "linked", "site").get("/").text == "home"
 
 
-# Each of these was read as a path once, and in the site below it led to a home page.
-SITE_NAMES_THAT_ARE_NOT_ONE_NAME = [
-    "group/site",
-    "site/",
-    "./site",
-    "../webapps/site",
-    "",
-    ".",
-    pathlib.Path("site"),
-    pytest.param("group\\site", marks=pytest.mark.skipif(os.name != "nt", reason="a backslash parts a path on windows only")),
-]
+# A webapp is looked up by its name in the listing of site_dir. Most of these are paths that lead to a
+# home page in the site below, and none is the name of anything that webapps lists.
+SITE_NAMES_THAT_NAME_NOTHING = ["group/site", "group\\site", "site/", "./site", "../webapps/site", "", ".", "..", "site."]
 
 
-@pytest.mark.parametrize("site_name", SITE_NAMES_THAT_ARE_NOT_ONE_NAME, ids=repr)
-def test_site_name_that_is_not_the_name_of_one_webapp_is_an_error(tmp_path, caplog, site_name):
+@pytest.mark.parametrize("site_name", SITE_NAMES_THAT_NAME_NOTHING, ids=repr)
+def test_site_name_that_is_not_the_name_of_a_webapp_in_site_dir_finds_nothing(tmp_path, caplog, site_name):
     _site_of(tmp_path, caplog, {
         "webapps.page.get.py": HOME_PAGE,
         "webapps/site.page.get.py": HOME_PAGE,
@@ -2009,24 +1987,24 @@ def test_site_name_that_is_not_the_name_of_one_webapp_is_an_error(tmp_path, capl
     })
 
     assert _client_for_site(caplog, tmp_path / "webapps", "site").get("/").text == "home"
-    assert _client_for_site(caplog, tmp_path / "webapps", site_name).get("/").status_code == 500
-    assert "has to be the name of one webapp" in caplog.text
+    assert _client_for_site(caplog, tmp_path / "webapps", site_name).get("/").status_code == 404
 
 
-def test_site_name_that_is_an_absolute_path_is_an_error(tmp_path, caplog):
-    _site_of(tmp_path, caplog, {"elsewhere/site.page.get.py": HOME_PAGE})
+def test_site_name_that_is_an_absolute_path_finds_nothing(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {"webapps/site.page.get.py": HOME_PAGE, "elsewhere/site.page.get.py": HOME_PAGE})
 
     client = _client_for_site(caplog, tmp_path / "webapps", str(tmp_path / "elsewhere" / "site"))
 
-    assert client.get("/").status_code == 500
-    assert "has to be the name of one webapp" in caplog.text
+    assert client.get("/").status_code == 404
 
 
-def test_site_name_that_no_directory_lists_finds_nothing(tmp_path, caplog):
-    _site_of(tmp_path, caplog, {"webapps/site.page.get.py": HOME_PAGE, "webapps/group/site.page.get.py": HOME_PAGE})
+def test_site_name_is_a_str_or_a_path_and_nothing_else(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {"site/users.page.get.py": HOME_PAGE})
 
-    for site_name in ("..", "missing", "group\\site" if os.name != "nt" else "site."):
-        assert _client_for_site(caplog, tmp_path / "webapps" / "group", site_name).get("/").status_code == 404, site_name
+    assert _client_for_site(caplog, tmp_path, pathlib.Path("site")).get("/users").text == "home"
+    # None is what a lookup returns that has no webapp for the request
+    assert _client_for_site(caplog, tmp_path, None).get("/users").status_code == 500
+    assert "TypeError" in caplog.text
 
 
 def test_webapps_in_different_directories_differ_in_site_dir_as_the_guide_shows(tmp_path, caplog):

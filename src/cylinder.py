@@ -11,7 +11,6 @@ import inspect
 import logging
 import mimetypes
 import os
-import pathlib
 import re
 import secrets
 import sys
@@ -37,8 +36,6 @@ global_proxy = werkzeug_local("global_proxy")
 handler_code = {}
 # what follows the name in the filename of a page handler, a hook or an error handler
 handler_suffix = re.compile(r"\.(?:(?:page|tree)\.[^.]+|hook\.(?:early|late)|\d+)\.py$")
-# the filename of a hook from before 0.7.0, when one was named for a method, as (name, early or late)
-old_hook_file = re.compile(r"(.+)\.(early|late)\.[a-z]+\.py")
 # the filename of a page handler, as (name, kind, method): a method is put into it in lowercase letters
 page_file = re.compile(r"(.+)\.(page|tree)\.([a-z]+)\.py")
 # An extension that python gives to code, anywhere in a filename: ".py", ".py" and one more letter as in
@@ -346,9 +343,10 @@ def get_code(path):
 def is_settled(mtime_ns):
     """Return True if a modification time is old enough that the next change is sure to give another one.
 
-    Some filesystems keep times in whole seconds, and there a second change made in the same second
-    leaves the time as it was. So what was read from a file or a directory is kept only once its time is
-    more than two seconds old, and until then it is read again for every request.
+    A filesystem stamps a change from a clock that moves in steps: of a few milliseconds on most, and of
+    a second or two on some. A second change in the same step leaves the time as it was. So what was read
+    from a file or a directory is kept only once its time is more than two seconds old, and until then it
+    is read again for every request.
     """
     return time.time_ns() - mtime_ns > 2 * 10**9
 
@@ -467,23 +465,19 @@ def get_levels(site_dir, site_name, segments, params):
     whatever is looked up later is looked up in these listings: the filesystem is never asked about a
     name. A listing has each name once, in the spelling it has on disk, and has no links in it. So a file
     that could also be opened in another letter case, by a short name or through a link is found by one
-    URL only. That goes for the site too, which is looked up in the listing of site_dir. Nothing lists
-    site_dir itself, so it is resolved, and can be spelled in any way that leads to it.
+    URL only. That goes for the site too: site_name is looked up as it is in the listing of site_dir, so
+    one that is a path finds nothing. Nothing lists site_dir itself, so it is resolved, and can be spelled
+    in any way that leads to it.
 
     The levels stop at the first segment that is not a directory under that exact name, so the work done
     for a request depends on how deep the site is, and not on how long a URL the client sends. Where a
     placeholder stands for a segment, name is the placeholder, and the segment is added to params as the
     value of the parameter that the placeholder names.
     """
-    if pathlib.PurePath(site_name).parts != (site_name,):
-        raise ValueError(
-            f"site_name {site_name!r} has to be the name of one webapp, as a str, and not a path. "
-            f"Put the directories on the way to the webapp into site_dir."
-        )
-    # realpath() starts a path that is not absolute at the working directory
-    site_dir = os.path.realpath(site_dir)
-    # site_name is one name, so join() cannot read it as a path of its own, as it could a segment below
-    levels = [(os.path.join(site_dir, site_name), site_name, load_directory(site_dir))]
+    # realpath() starts a path that is not absolute at the working directory. fspath() raises an error
+    # for a name that is not a str or a path, such as the None of a lookup that found no webapp.
+    site_dir, site_name = os.path.realpath(site_dir), os.fspath(site_name)
+    levels = [(f"{site_dir}{os.sep}{site_name}", site_name, load_directory(site_dir))]
     for segment in segments:
         path, name, listing = levels[-1]
         if listing.kinds.get(name) != "dir":
@@ -542,20 +536,10 @@ def list_directory(directory):
     users.404.py and the directory users are all named for "users". placeholders is the names among them
     that are placeholders. pages is {name: {(kind, method)}} for the page handlers among the files, where
     users.page.get.py is ("page", "get") for "users".
-
-    A file that still has the name of a hook from before 0.7.0, as admin.early.default.py has, is an
-    error and is not passed over: the hook would no longer run, with nothing to show for it.
     """
     kinds, names, pages = {}, set(), {}
     with os.scandir(directory) as entries:
         for entry in entries:
-            old_hook = old_hook_file.fullmatch(entry.name)
-            if old_hook:
-                raise ValueError(
-                    f"{entry.name} in {directory} is named for a method, and a hook no longer is. "
-                    f"Name it {old_hook[1]}.hook.{old_hook[2]}.py, and have it check request.method if "
-                    f"it is not for every method."
-                )
             names.add(handler_suffix.sub("", entry.name))
             # a symbolic link that is not followed is neither a file nor a directory
             is_file, is_dir = entry.is_file(follow_symlinks=False), entry.is_dir(follow_symlinks=False)

@@ -95,18 +95,12 @@ Each part of the documentation is a short page. This tour says what is in each o
 
 How a URL finds its file. Read [Routing](routing.md) after the Quickstart.
 
-(http-method-routing)=
-
 **[Method files](routing.md#http-method-routing).** `bar.page.get.py` answers `GET`, `bar.page.post.py`
 answers `POST`, and `bar.page.default.py` answers everything else. `HEAD` works without any code.
-
-(static-files)=
 
 **[Static files](static-files.md).** A file is sent only where a handler sends it, and Cylinder comes with
 that handler: a one-line `assets.tree.get.py` serves every file under `/assets`. A file that lands anywhere
 else in the tree by mistake is not public.
-
-(dynamic-paths-dynamic-route-handling)=
 
 **[Paths with dynamic parts](routing.md#dynamic-paths).** A name in braces stands for any value, so
 `users/{user_id}.page.get.py` answers `/users/123` and is passed `user_id`. A `.tree.` handler answers for
@@ -126,15 +120,9 @@ hooks, and for a worked authentication example.
 
 How a request stops early, and what the client sees. See [Errors and redirects](errors.md).
 
-(abort)=
-
 **[`abort()`](errors.md#abort).** Stop a request with any HTTP status.
 
-(redirects)=
-
 **[Redirects](errors.md#redirects).** `abort(302, "/login")` sends the client elsewhere.
-
-(exception-handlers)=
 
 **[Custom error pages](errors.md#error-handler-files).** A file named `webapp1.404.py` builds every `404`
 response for the site, and a file deeper in the tree can override it for one section.
@@ -143,20 +131,12 @@ response for the site, and a file deeper in the tree can override it for one sec
 
 How to give your handlers the things they need. See [Composing an application](composition.md).
 
-(html-templates-and-jinja2)=
-
 **[Jinja2 templates](composition.md#html-templates-and-jinja2).** Create the environment once and hand a
 `render_template` function to your handlers.
 
-(databases-sqlalchemy)=
-
 **[SQLAlchemy](composition.md#databases-and-sqlalchemy).** Pass a session factory in the same way.
 
-(sessions)=
-
 **[Sessions](composition.md#sessions).** A complete server-side session in about thirty lines.
-
-(configuration-and-environments)=
 
 **[Configuration](composition.md#configuration-and-environments).** Configuration is ordinary Python,
 including serving different sites for different hostnames.
@@ -169,19 +149,11 @@ together, and one on [large applications](large-applications.md).
 Running, testing, and deploying. See [Testing](testing.md), [Operations](operations.md), and
 [Deployment](deployment.md).
 
-(testing)=
-
 **[Testing](testing.md).** Every app has a test client, and it works with pytest.
-
-(logging-configuration)=
 
 **[Logging](operations.md#logging).** Every log record carries the request ID.
 
-(streaming)=
-
 **[Streaming](operations.md#streaming).** Send or receive a body in pieces.
-
-(thread-safety)=
 
 **[Thread safety](operations.md#thread-safety).** Share state between requests safely.
 

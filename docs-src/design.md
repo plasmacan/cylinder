@@ -40,11 +40,10 @@ Four more things follow from this.
 -   **The directory that holds a site may be spelled in any way, and nothing below it may.** Nothing lists
     that directory, where every search starts, so `site_dir` is resolved with `os.path.realpath()`. The
     site is the first name that is looked up, in the listing of `site_dir`.
--   **The name of a site is one name, and not a path.** Until 0.8.0, `site_name` was joined to `site_dir`
-    as a path. A path could start a site below the hooks at its root, and an absolute one served a
-    directory outside `site_dir`. Its directories were also the one thing that the filesystem was asked
-    about, where everything else is looked up in a listing: on Linux, on a filesystem that ignores letter
-    case, one of them was found in another case. A `site_name` that is not one name is now an error.
+-   **The name of a site is one name, and not a path.** `site_name` is looked up in the listing of
+    `site_dir` as it is, so a path finds nothing. If it were joined to `site_dir` as a path, a site could
+    start below the hooks at its root, or outside `site_dir`, and the directories in the path would be the
+    one thing that the filesystem is asked about where everything else is looked up in a listing.
 -   **A request sees one state of each directory.** `get_levels()` reads each directory on the way down
     once, and everything that is looked up afterwards is looked up in what it read.
 
@@ -53,9 +52,8 @@ that a request causes depends on how deep the site is, and not on how long a URL
 
 Two details of the walk are there because of Windows:
 
--   A segment of a URL is added to a path as a string, and not with `os.path.join()` or the `/` of
-    `pathlib`. Both read a segment such as `D:foo` as a path on another drive, and `C:foo` as plain `foo`.
-    Only `site_name` is joined with `os.path.join()`, after the check that it is one name.
+-   A path is built as a string, and not with `os.path.join()` or the `/` of `pathlib`. Both read a name
+    such as `D:foo` as a path on another drive, and `C:foo` as plain `foo`.
 -   `os.path.realpath()` is called directly. `pathlib.Path.resolve()` calls it too, and was measured to
     take half as long again.
 
@@ -81,8 +79,13 @@ directories down, and a late hook, in microseconds, measured in December 2026 on
 **The code is not taken from Python's own bytecode cache.** That cache compares modification times in whole
 seconds, so it misses an edit that keeps the length of a file and is made within a second of the last one.
 
-**Nothing is kept that was read in the last two seconds.** Some filesystems keep times in whole seconds,
-and there a second change made in the same second leaves the time as it was. `is_settled()` is the check.
+**Nothing is kept that was read in the last two seconds.** A filesystem stamps a change from a clock that
+moves in steps, and a second change in the same step leaves the time as it was. The step was measured at 4
+milliseconds on Linux with ext4 and at under 1 on Windows with NTFS, and it is one or two seconds on some
+older filesystems. Without the wait, a request that comes between two changes keeps what it read, and the
+second change is not seen until there is a third. Where a page was added to a directory, then requested,
+and then its hook was added, the page was served without the hook in 262 of 300 tries on Linux, and in 2 of
+300 on Windows. `is_settled()` is the check.
 
 **The module of a handler file is not kept.** The code is compiled once and run for every request. A module
 that was kept would be faster, and a variable at the top of a handler file would then be shared by every

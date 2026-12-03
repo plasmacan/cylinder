@@ -223,7 +223,7 @@ the directory that contains the webapps directory.
 | `404` for a URL that ends in a slash            | A page is served without one: request `/about`              |
 | `405` for one method                            | No file for that method; `Allow` lists the ones with a file |
 | `404` for a dynamic path such as `/users/123`   | No `users/{user_id}.page.get.py`, or a file is named `123`  |
-| `404` beneath a handler after an upgrade        | It asks for `remainder` but is not named `.tree.`           |
+| `404` beneath a handler                         | It asks for `remainder` but is not named `.tree.`           |
 | Unknown URLs return `200`                       | A `.tree.` handler above them does not check `remainder`    |
 | `500` with "more than one placeholder"          | Two different `{names}` in one directory                    |
 | `500` with "has the name of another parameter"  | A placeholder named like a built-in or `app_map()` extra    |
@@ -231,7 +231,6 @@ the directory that contains the webapps directory.
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
 | `500` with "shallow=True"                       | The body was read outside a page handler; see rule 5        |
 | An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
-| `500` with "is named for a method"              | A hook has its old name; name it `<name>.hook.early.py`     |
 | A file that exists is passed over               | It is a symbolic link, or below one; links are not followed |
 | `404` for an image, stylesheet, or script       | No handler serves files there; see rule 8                   |
 | A module-level cache is always empty            | It is in a handler file, which runs on every request        |
