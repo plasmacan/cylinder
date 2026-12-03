@@ -40,6 +40,15 @@ upgrade.
 
 ### Fixed since 0.8.0
 
+-   **A handler file is run when its turn comes, and not when it is found.** Cylinder ran the code outside
+    `main()` of every file of a request, the page and the late hooks among them, before the `main()` of the
+    first early hook. So the top of a page ran for a request that an early hook then turned away. And a
+    file that failed there, as one with a syntax error does, was answered before any hook had run: a
+    visitor that a hook would have turned away with a `401` got a `500`, no late hook ran on that `500`, so
+    a header set in one was missing from it, and an error handler file that failed got a plain `500`
+    without the `500` handler. Each file is now run from its first line when it is about to answer, and one
+    that fails outside `main()` is answered as
+    [one whose `main()` raises](errors.md#cylinder-always-answers).
 -   **The log gives the path of a handler file, without a number after it.** While two requests run the
     top-level code of one handler file at once, the module of the second is named for the path with a
     number after it, such as `users.page.get.py#2`. Cylinder wrote that name into its own log: in the
