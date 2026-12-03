@@ -159,6 +159,10 @@ If the app runs behind a reverse proxy,
 proxies set, from the exact number of proxies you operate. Trusting forwarding headers that your own
 proxies do not set lets a client forge its address.
 
+The same goes for the header named in `request_id_header`. Name one only if your proxy
+[replaces what a client sends in it](operations.md#request-ids), or a client chooses the ID that its
+requests are logged under.
+
 Terminate HTTPS at the proxy or the WSGI server. Cylinder does not handle TLS.
 
 A rule in the proxy that names a path, such as one that keeps `/admin` to an office network, holds only if

@@ -174,7 +174,8 @@ has consequences for code outside `main()`:
 -   **`__name__` is the path of the file, and can have a number after it.** Each request runs a file as a
     module of its own, and each module needs a name that no other has. So while another request is running
     the top-level code of the same file, the name is the path with a number after it, such as
-    `users.page.get.py#2`. Neither request waits for the other. For the path, use `__file__`.
+    `users.page.get.py#2`. Neither request waits for the other. For the path, use `__file__`, as Cylinder
+    does in its own log lines and errors.
 
 Keep the top of a handler file to imports, constants, and helper functions. Anything that must live longer
 than one request belongs in a normal module that the handler imports, or in an object created in

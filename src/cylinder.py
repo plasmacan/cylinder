@@ -88,11 +88,14 @@ def get_app(
         raise ValueError("app_map must be a function")
 
     logger = configure_logging(log_level, log_handler or logging.StreamHandler(sys.stderr))
+    abort = werkzeug.exceptions.Aborter(extra=redirects | (abort_extra or {}))
 
     def app(environ, start_response):
         request = werkzeug.wrappers.Request(environ, shallow=True)
         werkzeug_local.global_proxy = SimpleNamespace()
-        global_proxy.start_time = time.time()
+        # Not time.time(): that is the system clock, which can be set while a request runs. This clock
+        # only goes forward.
+        global_proxy.start_time = time.perf_counter()
         # Random, not taken from the clock: requests in other threads and worker processes can start in
         # the same instant, and each needs an ID of its own.
         global_proxy.request_id = (
@@ -102,7 +105,7 @@ def get_app(
         global_proxy.search_paths = deque()
         # what this request has read from each directory so far; see read_directory()
         global_proxy.listings = {}
-        params = global_proxy.param_dict = {"request": request, "abort": app.abort, "logger": logger}
+        params = global_proxy.param_dict = {"request": request, "abort": abort, "logger": logger}
         request_line = (
             request.remote_addr,
             request.method,
@@ -115,7 +118,7 @@ def get_app(
         late_hooks = []
         try:
             try:
-                app_map_response = run_func_with_dict(params, app_map)
+                app_map_response = run_func_with_dict(params, app_map, app_map.__module__)
                 site_dir, site_name, appended_args = (*app_map_response, None)[:3]
                 params.update(appended_args or {})
                 # there is no exception yet; set here so that handlers can always ask for "e"
@@ -139,7 +142,7 @@ def get_app(
                 for early_hook in early_hooks:
                     response = process_module(early_hook, response, params, logger)
                 if not page:
-                    turn_down(app.abort, methods, is_canonical)
+                    turn_down(abort, methods, is_canonical)
                 response = process_module(page, response, params, logger, shallow_request=False)
             except Exception as error:
                 response = handle_error(error, response, params, logger)
@@ -158,17 +161,15 @@ def get_app(
             response = werkzeug.exceptions.InternalServerError().get_response()
 
         finally:
-            ms = round((time.time() - global_proxy.start_time) * 1000)
+            ms = round((time.perf_counter() - global_proxy.start_time) * 1000)
             logger.info(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
 
         return response(environ, start_response)
 
-    app.abort = werkzeug.exceptions.Aborter(extra=redirects | (abort_extra or {}))
     app.logger = logger
     app.test_client = lambda: werkzeug.test.Client(app)
-    app.global_proxy = global_proxy
 
     logger.debug("Plasma cylinder energized. Awaiting requests.")
 
@@ -260,15 +261,18 @@ def process_module(module, response, params, logger, shallow_request=True):
     if not module:
         return response
     params["request"].shallow = shallow_request
-    logger.debug("passing request to %s", module.__name__)
-    start_time = time.time()
+    # A file is named by its path, here and in run_func_with_dict(). The name of its module can have a
+    # number after it: see get_module().
+    logger.debug("passing request to %s", module.__file__)
+    start_time = time.perf_counter()
     try:
-        response = validate_response(response, run_func_with_dict(params, module.main))
+        response = validate_response(response, run_func_with_dict(params, module.main, module.__file__))
     except werkzeug.exceptions.HTTPException:
         raise
     except Exception as e:
         raise werkzeug.exceptions.InternalServerError(original_exception=e)
-    logger.debug("%s completed in %s ms", module.__name__, round((time.time() - start_time) * 1000))
+    ms = round((time.perf_counter() - start_time) * 1000)
+    logger.debug("%s completed in %s ms", module.__file__, ms)
     return response
 
 
@@ -662,8 +666,11 @@ def injected_parameters(func):
     return [(param.name, param.default) for param in parameters if param.kind in positional_kinds]
 
 
-def run_func_with_dict(input_dict, func):
-    """Call func, passing each of its positional parameters the value of the same name in input_dict."""
+def run_func_with_dict(input_dict, func, source):
+    """Call func, passing each of its positional parameters the value of the same name in input_dict.
+
+    source is where func is from. The error for a parameter that is not available gives it.
+    """
     values = []
     for name, default in injected_parameters(func):
         if name in input_dict:
@@ -672,7 +679,7 @@ def run_func_with_dict(input_dict, func):
             values.append(default)
         else:
             raise TypeError(
-                f"{func.__name__}() in {func.__module__} asks for the parameter {name!r}, "
+                f"{func.__name__}() in {source} asks for the parameter {name!r}, "
                 f"which is not available. Available parameters: {', '.join(sorted(input_dict))}"
             )
     return func(*values)

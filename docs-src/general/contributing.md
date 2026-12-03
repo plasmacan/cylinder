@@ -53,6 +53,13 @@ tests need, and leaves the documentation build to the first job.
 When you raise the oldest Python or Werkzeug in `pyproject.toml`, change that job and the
 [reference](../reference.md#requirements) to match. A test checks that the three agree.
 
+A third job runs the tests on Windows and on macOS. Cylinder finds a file by its name, and those systems
+match a name in any letter case. Windows also has junctions, short names, and drive letters. Some of the
+tests for those can only run there: the one for junctions is skipped everywhere else. That job does not
+install `requirements.txt` either, because the file is compiled on Linux and has no pin for a package that
+only another system needs. It installs what the tests need, and leaves the documentation build to the first
+job.
+
 On a push to `main`, CI also publishes the built documentation to GitHub Pages, together with the coverage
 and code quality reports and the data behind the badges in the README. None of that generated output is
 kept in the repository: `docs-src` is the only copy of the documentation.
