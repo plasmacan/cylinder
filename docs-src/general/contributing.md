@@ -9,7 +9,7 @@ Minimum system requirements are:
 -   Ruby 2.7+
 -   Python 3.12+
 
-Cylinder itself runs on Python 3.10. The newer Python is for the tools in `requirements.txt`, which no
+Cylinder itself runs on Python 3.11. The newer Python is for the tools in `requirements.txt`, which no
 longer install on anything older.
 
 After installing the prerequisites, enter the repo directory and create a new python virtual environment
@@ -33,8 +33,8 @@ making a pull request.
 
 ## What CI does
 
-CI checks your branch and never changes it. It does not commit or push, so the head of a pull request is
-always a commit that you pushed.
+CI checks your branch and never changes your files. The one commit that it can add is a merge:
+`autoupdate.yaml` merges `main` into an open pull request when `main` moves ahead of it.
 
 On every pull request, and on every push to `main`, CI:
 
@@ -44,15 +44,16 @@ On every pull request, and on every push to `main`, CI:
 -   runs `pytest`, which requires 100% test coverage and fails on any warning
 -   builds this documentation from `docs-src`, treating warnings as errors
 
-A second job runs the tests on the oldest versions that `pyproject.toml` allows: Python 3.10 with Werkzeug
+A second job runs the tests on the oldest versions that `pyproject.toml` allows: Python 3.11 with Werkzeug
 3.1.7. It is there so that code which needs something newer fails in CI and not for a user. That job does
-not install `requirements.txt`. The tools pinned there have stopped supporting Python 3.10, and the last
-releases of some of them that do run on it have known vulnerabilities. So the job installs only what the
-tests need, and leaves the documentation build to the first job.
+not install `requirements.txt`: the tools pinned there need a newer Python, and the Werkzeug pinned there
+is not the oldest. So the job installs only what the tests need, and leaves the documentation build to the
+first job.
 
 When you raise the oldest Python or Werkzeug in `pyproject.toml`, change that job and the
-[reference](../reference.md#requirements) to match. A test checks that the three agree. The same test
-checks that the reference names the first Werkzeug that `pyproject.toml` does not allow.
+[reference](../reference.md#requirements) to match, and for Python the classifiers and the `target-version`
+of the linter in `pyproject.toml` too. A test checks that they all agree. The same test checks that the
+reference names the first Werkzeug that `pyproject.toml` does not allow.
 
 A third job runs the tests on Windows and on macOS. Cylinder finds a file by its name, and those systems
 match a name in any letter case. Windows also has junctions, short names, and drive letters. Some of the
@@ -154,7 +155,8 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
 2.  In `docs-src/changelog.md`, rename the `Unreleased` section to the version number, and its headings
     from "since" the old version to "in" the new one. Headings must be unique within the page, which is why
     they carry the version.
-3.  Merge that change to `main`.
+3.  Merge that change to `main`, and wait for the testing workflow to pass there. That run is the only one
+    of the merged commit, and the only one on macOS. The release workflow runs no tests.
 4.  Publish a GitHub release whose tag is that version with a `v` before it, such as `v0.3.0`. The release
     workflow checks that the tag matches `__version__`, then uploads to Test PyPI and to PyPI.
 

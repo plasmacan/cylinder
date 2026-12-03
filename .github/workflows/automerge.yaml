@@ -20,13 +20,11 @@ jobs:
       pull-requests: write
       contents: write
     env:
-      # append additional users to the USER_ALLOWLIST to allow automerge for them
-      USER_ALLOWLIST: |
-        '[
-          "${{github.repository_owner}}",
-          "dependabot[bot]",
-          "grintor"
-        ]'
+      # Append additional users to the USER_ALLOWLIST to allow automerge for them. The value has to be a
+      # JSON array and nothing else, with no quotes around it. fromJSON() reads a quoted array as one
+      # string, and contains() then looks for a login anywhere in that string: any account whose name
+      # is part of a name on the list, such as "bot", would pass.
+      USER_ALLOWLIST: '["${{github.repository_owner}}", "dependabot[bot]", "grintor"]'
     steps:
       - name: Print Context Info
         run: |
@@ -36,7 +34,7 @@ jobs:
           echo "repository owner:" ${{github.repository_owner}}
           echo "pull request user:" ${{github.event.pull_request.user.login}}
           echo "pull request number:" ${{github.event.pull_request.number}}
-          echo "allow list:" ${{ env.USER_ALLOWLIST }}
+          echo "allow list: $USER_ALLOWLIST"
           echo "actor approved": ${{contains(fromJSON(env.USER_ALLOWLIST), github.actor)}}
           echo "pull request user approved": ${{contains(fromJSON(env.USER_ALLOWLIST), github.event.pull_request.user.login)}}
 

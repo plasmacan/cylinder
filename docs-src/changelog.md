@@ -7,6 +7,15 @@ upgrade.
 
 ### Changed since 0.8.0
 
+-   **Cylinder needs Python 3.11 or newer.** It ran on 3.10, which reached the end of its life in October
+    2026 and gets no more security fixes. The tools that build and check Cylinder had stopped installing on
+    it, and the next Werkzeug needs 3.11 as well.
+-   **What `app_map()` returns is checked.** It returns `(site_dir, site_name)` or
+    `(site_dir, site_name, extras)`, where the first two are a `str` or a path and `extras` is a dictionary
+    or `None`. A fourth value was dropped without a word. A path returned alone, or the `None` of a lookup
+    that found no webapp, failed further on, in an error that did not name `app_map()`, and a `str` of two
+    letters was taken for a `site_dir` and a `site_name`. Anything but the two forms is now a `500` whose
+    line in the log says what `app_map()` must return, and the types of what it returned.
 -   **Cylinder is installed with a Werkzeug older than 3.2.** The package asked for 3.1.7 or newer, with no
     upper bound, so an installed copy would have taken any later Werkzeug as it came, the one that takes
     away what `static_file` calls among them. It now allows the releases that its tests have run on. The
@@ -62,8 +71,37 @@ upgrade.
     nothing of the response before it. The headers that hooks had set were gone, no late hook ran, and what
     was registered with `response.call_on_close()` never ran, so a site that closes its database connection
     that way left one open for each such request. The same happened for a redirect to a location with a
-    line break in it. The `500` now takes the place of the response as any error does: see
+    line break in it. The `500` now takes the place of the response as any error does, and what the `500`
+    handler itself had set or registered before it failed is kept as well: see
     [Cylinder always answers](errors.md#cylinder-always-answers).
+-   **A response that cannot be sent is answered by Cylinder.** Werkzeug reads a `Location` as a URL when
+    it writes the headers of a response, and raises for one that it cannot read, such as `//[`. That was
+    after Cylinder had finished with the request, so the exception went to the WSGI server: nothing was
+    logged, and what was registered with `response.call_on_close()` never ran. A redirect to the `next` of
+    a login form could be made to do it by whoever wrote the link. Such a response is now a plain `500`,
+    logged, with its cleanup.
+-   **A placeholder that is refused is answered by the files above it.** A second placeholder in one
+    directory, or one with the name of another parameter, got a plain `500`: no error handler ran and no
+    late hook, so a header that a late hook at the root sets was missing from it. The `500` handler and the
+    late hooks for the path of the directory, and for every path above it, now run for it.
+-   **`static_file` answers `If-Match` itself.** Werkzeug sent the whole file with the `412` of a tag that
+    was not the file's, took `If-Match: *` for such a tag, and did not look at the header for a `Range`
+    that it could serve, so a download in parts went on with a file that had changed. A request whose
+    `If-Match` fails is now aborted with a `412`, before any other header is looked at.
+-   **A `Host` header cannot send an exception to the server.** Cylinder read `request.url` for its log
+    before anything could catch what that raises, and Werkzeug raises for a `Host` that it cannot make a
+    URL of, such as `[::1.2.3.999]`. One header from any client was a traceback in the server, with no line
+    in Cylinder's log and no hook run. The URL in the log is now put together without it, in ASCII with
+    everything else percent-encoded, so `/é` is logged as `/%C3%A9`. A log file in an encoding that could
+    not hold a character of a URL lost the line for that request, and no longer does.
+-   **A record from a logger beneath the app's own is written.** A record logged through
+    `logger.getChild("billing")`, or through `logging.getLogger("cylinder.billing")`, had no `request_id`
+    and no `timestamp`, so it could not be formatted, and was lost with an error on standard error.
+-   **A copy of a hook or of an error handler is not sent.** `static_file` held back a file whose name had
+    the whole suffix of a handler file in it, as `admin.hook.early.py~` has. A copy that is named before
+    the `.py` did not: a file server sent the source of `admin.hook.early - Copy.py`, which is what Windows
+    names a copy, and of `admin.404.old.py`. A name is now held back if it has the part that says what a
+    handler file is, with `.py` anywhere after it.
 -   **An error is not saved as the download that it took the place of.** A `Content-Disposition` header
     that was set before a request was aborted stayed on the error response, and on a redirect and on the
     `500` for an uncaught exception. So where a late hook refused a download, a browser saved the error

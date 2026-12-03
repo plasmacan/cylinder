@@ -246,9 +246,10 @@ def main(request, response, abort):
     return response
 ```
 
-The hook takes out a slash at the end and a slash too many, and keeps the query string. A `308` redirect
-keeps the method and the body of the request as well. A URL that the hook leaves as it is, such as one with
-a `..` in it, is still a `404`.
+The hook takes out a slash at the end and a slash too many, and keeps the query string. It does not see a
+slash too many at the very start, as in `//about`: Werkzeug has merged those into one in `request.path`,
+and the URL stays a `404`. A `308` redirect keeps the method and the body of the request as well. A URL
+that the hook leaves as it is, such as one with a `..` in it, is still a `404`.
 
 `quote()` is not optional. `request.path` is the path with the client's percent-encoding undone, so it can
 hold characters that mean something else in a `Location`. Sent back as it is, `/%09/evil.example/` becomes
@@ -298,9 +299,9 @@ needs a file for `OPTIONS`.
     also shows a hook that needs the body, for a CSRF token in a form.
 -   **Hooks run whether or not a page is found.** A request for a URL that
     [no page handler serves](routing.md#when-nothing-matches) passes through the early hooks before it is
-    answered with a `404` or `405`, and through the late hooks afterwards. So a hook that checks
-    authentication turns an anonymous visitor away without revealing which URLs exist, and a header set in
-    a hook is on that `404` too.
+    answered with a `404`, a `405`, or a `501`, and through the late hooks afterwards. So a hook that
+    checks authentication turns an anonymous visitor away without revealing which URLs exist, and a header
+    set in a hook is on that `404` too.
 -   **A hook always covers the paths beneath it.** A page handler takes on the paths beneath it only as a
     [`.tree.` file](routing.md#handlers-for-a-whole-tree). Hooks and error handlers have no such kind,
     because they always cover theirs.

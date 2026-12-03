@@ -113,7 +113,7 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           # the oldest Python that pyproject.toml allows
-          python-version: "3.10"
+          python-version: "3.11"
 
       - name: Install dependencies
         # requirements.txt is not used here: the tools it pins need a newer Python. Only what the

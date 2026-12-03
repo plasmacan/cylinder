@@ -102,7 +102,8 @@ Cylinder chooses the most specific file on disk:
 1.  A deeper path wins over a shallower one.
 2.  At the same path, an exact method match wins over `.default`.
 3.  For a `HEAD` request at the same path, `.head` wins over `.get`, which wins over `.default`.
-4.  A file that is not Python is sent only where a page handler [serves files](static-files.md).
+4.  A file is sent only where a page handler [serves files](static-files.md), and a handler file is never
+    sent.
 5.  A `.page.` handler serves its own path only. A [`.tree.`](#handlers-for-a-whole-tree) page handler also
     serves the paths beneath it. At the same path and for the same method, `.page.` wins over `.tree.`
 6.  A name wins over a [placeholder](#placeholders): a segment is taken as a value only when nothing in the
@@ -230,8 +231,9 @@ same route: `/API/v1/users/{user_id}/posts`.
 A placeholder stands for exactly one segment. Nothing in this layout serves `/API/v1/users/123/extra`, so
 it is a [`404`](#when-nothing-matches) without any code.
 
-The value is a string, as the client sent it. Cylinder does not convert or check it, so `user_id` can be
-`123`, `abc`, or a thousand characters long. The handler decides what is valid.
+The value is a string: the segment that the client sent, with its percent-encoding decoded. Cylinder does
+not convert or check it, so `user_id` can be `123`, `abc`, or a thousand characters long. The handler
+decides what is valid.
 
 Everything else about a file works as it does under an ordinary name. `{user_id}.page.put.py` handles
 another method, `{user_id}.404.py` is an error handler, and `{user_id}.hook.early.py` is a hook for
@@ -256,7 +258,9 @@ Five rules keep a placeholder predictable:
     and the log names both.
 -   **A placeholder cannot take the name of another parameter.** That covers the built-in parameters, the
     ones from `app_map()`, and a placeholder higher up the same path. A request that reaches one gets a
-    `500`.
+    `500`. That `500`, and the one for a second placeholder, is found on the way down the URL, before any
+    early hook has run. It is answered [as any error is](errors.md#cylinder-always-answers), by the `500`
+    handler and the late hooks for the path of the directory and for the paths above it.
 -   **The name is a Python identifier.** Braces around anything else, such as `{user-id}`, make an ordinary
     name that matches only itself.
 
@@ -323,8 +327,8 @@ that do not exist.
 
 ## Static files
 
-A file that is not Python is sent to a client only where a page handler sends it. Cylinder comes with that
-page handler, so serving the files in a directory takes a handler file of one line:
+A file is sent to a client only where a page handler sends it, and a handler file is never sent. Cylinder
+comes with that page handler, so serving the files in a directory takes a handler file of one line:
 
 ```python
 # assets.tree.get.py
@@ -347,6 +351,9 @@ SITES = {
 def app_map(request):
     return "my_webapps", SITES.get(request.host, "bar")
 ```
+
+`request.host` has the port in it when the port is not the usual one for the scheme. A site that is reached
+on port 8080 is `foo.com:8080` there, and has to be in the table under that name.
 
 This plays a role similar to Apache virtual hosts or nginx server blocks, expressed in Python. Look the
 hostname up in a fixed table as shown, and do not pass a value from the request straight through as the

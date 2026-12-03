@@ -209,6 +209,10 @@ If the generator uses a resource that must be released afterwards, register the 
 [`response.call_on_close()`](composition.md#cleaning-up-after-a-request), which runs after the last piece
 has been sent.
 
+A generator runs after Cylinder has answered. An exception in it is not a `500`, because the status has
+been sent: no error handler runs, Cylinder does not log it, and the WSGI server reports it. The line that
+Cylinder logs for the request has the time until the body starts, and not the time to send it.
+
 ### Streaming a request
 
 A large upload can be read in pieces through `request.stream`, without loading it into memory:

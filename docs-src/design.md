@@ -12,11 +12,12 @@ How to use Cylinder is in the guide, and what it promises is in the [reference](
 `get_app()` returns the function `app()`, which a WSGI server calls for every request. It:
 
 1.  calls `app_map()`, which chooses the site
-2.  walks from the site down the URL, in `get_levels()`
-3.  finds the files of the hooks and the page for the request, in `get_processors()`, and runs none of them
+2.  walks from the site down the URL, in `find_levels()`
+3.  finds the files of the early hooks and the page for the request, in `get_processors()`, and runs none
+    of them
 4.  runs the early hooks and then the page, each through `process_module()`
 5.  turns whatever was raised into a response, in `handle_error()`
-6.  runs the late hooks
+6.  runs the late hooks of every level that the walk reached
 7.  logs the request and returns the response
 
 [The order a request runs in](reference.md#the-order-a-request-runs-in) says the same from the outside.
@@ -44,11 +45,16 @@ Four more things follow from this.
     `site_dir` as it is, so a path finds nothing. If it were joined to `site_dir` as a path, a site could
     start below the hooks at its root, or outside `site_dir`, and the directories in the path would be the
     one thing that the filesystem is asked about where everything else is looked up in a listing.
--   **A request sees one state of each directory.** `get_levels()` reads each directory on the way down
+-   **A request sees one state of each directory.** `find_levels()` reads each directory on the way down
     once, and everything that is looked up afterwards is looked up in what it read.
 
 The walk stops at the first segment of the URL that is not a directory under that exact name. So the work
 that a request causes depends on how deep the site is, and not on how long a URL a client sends.
+
+The walk puts each level where the rest of the request reads it as soon as it is found, and the late hooks
+are looked for after the page has run or failed. So an error on the way down, which a placeholder that is
+refused is, is answered by the `500` handler and the late hooks of the levels that were reached. Were the
+levels handed over only when the walk was done, that error would have no file to answer it.
 
 Two details of the walk are there because of Windows:
 
@@ -68,8 +74,11 @@ the browser.
 **A handler file is not sent, and neither is a copy of one.** The one-line file server at the root of a
 site serves every file in the site. With every Python file let through, it sent the source of the hook at
 `/admin.hook.early.py`, and of every page. A section that is mostly files, with one page of its own, is as
-natural a layout, and its file server sent the source of that page. So a name that has the suffix of a
-handler file anywhere in it, in any letter case, is not sent: `handler_source` is the check.
+natural a layout, and its file server sent the source of that page. So a name is not sent if it has the
+part that says what a handler file is, in any letter case, with `.py` anywhere after it: `handler_source`
+is the check. It once asked for the whole suffix of a handler file, and missed the copy that a file manager
+makes of a hook, `admin.hook.early - Copy.py`. A Python file with such a part in its name that is no copy
+of a handler is not sent either, which is the safe side to be wrong on.
 
 ## A range is read from its first byte
 
@@ -161,14 +170,19 @@ database connection that way left one open for each such request.
 headers were set to a dictionary cannot. Nothing is copied from such a response, and no late hook is given
 it. What it was told to do when it is closed is still done.
 
+The same `except` is for a response that cannot be sent. What the server is given is made inside it, with
+`get_wsgi_response()`, and not by calling the response afterwards: Werkzeug reads a `Location` as a URL
+only when it writes the headers, and raises for one such as `//[`. That exception once went to the server,
+with nothing logged and nothing closed.
+
 ## A handler file as a module
 
 While the top-level code of a handler file runs, its module is in `sys.modules` under its `__name__`. Code
 that makes a class often looks there for the module of the class. `dataclasses` does, to read an annotation
 that is a string, and every annotation is one in a file that starts with
-`from __future__ import annotations`. Without the entry, such a dataclass fails on Python 3.10 to 3.13 with
-`AttributeError: 'NoneType' object has no attribute '__dict__'`, and on 3.15 it takes a `ClassVar` for a
-field without a word. The entry is taken out again when the code has run.
+`from __future__ import annotations`. Without the entry, such a dataclass fails on Python 3.13 and older
+with `AttributeError: 'NoneType' object has no attribute '__dict__'`, and on 3.15 it takes a `ClassVar` for
+a field without a word. The entry is taken out again when the code has run.
 
 Two requests can run the top-level code of one file at once, and `sys.modules` has room for one module
 under a name. The second module is named for the path with a number after it, such as
@@ -222,8 +236,16 @@ little, so Cylinder does it itself, in a way that is the same on every Werkzeug:
     `Response.set_etag()`.
 
 **`static_file()` still calls `Response.make_conditional()`**, which the same branch marks for removal in
-3.3. The two methods that take its place are in no Werkzeug before 3.2, and 3.2 needs Python 3.11. So the
-call stays until the oldest Werkzeug that Cylinder allows has them.
+3.3. The two methods that take its place are in no Werkzeug before 3.2. So the call stays until the oldest
+Werkzeug that Cylinder allows has them. Werkzeug 3.2 needs Python 3.11, which is the oldest that Cylinder
+runs on too, so no Python stands in the way of asking for it once it is out.
+
+**`If-Match` is answered by `static_file()`, and kept from `make_conditional()`.** Werkzeug sets the status
+`412` and sends the file with it, takes `*` for a tag that no file has, and does not look at the header for
+a range that it can serve. The last is the case that the header is sent for: a download in parts, which
+must not go on with a file that has changed. So `static_file()` aborts with the `412` first, and calls
+`make_conditional()` with the header left out. It reads the header itself, as a list of tags: the method of
+Werkzeug that compares them has another name on the branch for 3.2.
 
 **Cylinder allows no Werkzeug that its tests have not run on.** `pyproject.toml` asks for one older than
 3.2, which was not out when this was written. A release of Cylinder cannot be changed once it is published.
@@ -241,6 +263,15 @@ in a release of Cylinder, once the tests pass on the new Werkzeug: the
     format was changed by replacing `cylinder.log_formatter`. That was a second place to set what a handler
     already has a place for, and it took the format away from a handler that came with one, the handler of
     pytest's `caplog` among them. A handler that has none is given Cylinder's.
+-   **The URL of a request is logged in ASCII**, with everything else percent-encoded. `request.url` was
+    logged, which Werkzeug decodes. It raises for a `Host` that Werkzeug cannot make a URL of, such as
+    `[::1.2.3.999]`, and it was read before anything could catch that, so one header from any client sent
+    an exception to the server. A decoded URL also has whatever characters a client chose in it, and a log
+    file in an encoding that cannot hold one of them loses the line.
+-   **The request fields are added on the handler as well as on the logger.** A record from a logger
+    beneath the app's own, as `logger.getChild()` makes one, is handed to the handler without passing
+    through a filter of the app's logger. It had no `request_id` and no `timestamp`, so it could not be
+    formatted, and was lost.
 -   **A request ID is random.** It is not taken from the clock, because requests in other threads and
     worker processes can start in the same instant, and each needs an ID of its own.
 -   **Times are measured with `time.perf_counter()`.** The system clock can be set while a request runs.

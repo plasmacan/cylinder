@@ -192,6 +192,59 @@ def test_log_handler_with_a_formatter_of_its_own_keeps_it():
     assert re.fullmatch(rf"INFO\|req_[0-9A-F]{{13}}\|{timestamp}\|.* request completed in \d+ ms", line)
 
 
+def test_record_of_a_logger_beneath_the_apps_own_is_written_with_the_request_fields():
+    def app_map_func(request, logger):
+        # each of these is handed to the handler of the app's logger, and none of them passes through it
+        logger.getChild("billing").info("from a child")
+        logging.getLogger("cylinder.reports").info("from a logger named beneath it")
+        return "test_sites", "minimum_site"
+
+    handler = _LinesAndTheirThreads()
+    cylinder.get_app(app_map_func, log_handler=handler).test_client().get("/")
+
+    lines = [line for thread, line in handler.written]
+    for message in ("from a child", "from a logger named beneath it"):
+        (line,) = [line for line in lines if message in line]
+        assert re.fullmatch(rf"INFO \S+ cylinder_test\.py:\d+ req_[0-9A-F]{{13}}\n    {message}\n", line)
+
+
+# A Host that werkzeug cannot make a URL of: request.url raises for each, and any client can send one.
+HOSTS_THAT_ARE_NOT_ONE = ["[1:2:3:4:5:6:7:8:9]", "[::1.2.3.999]", "xn--a", "xn--"]
+
+
+@pytest.mark.parametrize("host", HOSTS_THAT_ARE_NOT_ONE)
+def test_request_with_a_host_that_is_not_one_is_answered_and_logged(host):
+    def app_map_func(request):
+        return "test_sites", "minimum_site"
+
+    handler = _LinesAndTheirThreads()
+    app = cylinder.get_app(app_map_func, log_handler=handler)
+    environ = werkzeug.test.EnvironBuilder(headers={"Host": host}).get_environ()
+
+    # The app is called as a server calls it, and the exception that request.url raises does not reach
+    # the caller. Werkzeug's test client reads the URL itself before it calls the app, and raises.
+    body, status, headers = werkzeug.test.run_wsgi_app(app, environ)
+
+    assert status == "200 OK"
+    assert "| 200 OK | request completed" in handler.written[-1][1]
+
+
+def test_url_of_a_request_is_logged_in_ascii():
+    def app_map_func(request):
+        return "test_sites", "minimum_site"
+
+    handler = _LinesAndTheirThreads()
+    client = cylinder.get_app(app_map_func, log_handler=handler).test_client()
+
+    # a snowman, and U+2028, which some programs take for the end of a line
+    client.get("/%C3%A9/%E2%80%A8?q=%E2%98%83&next=/a%20b")
+
+    line = handler.written[-1][1]
+    # a log file may be in an encoding that cannot hold what a client chose, and would lose the line
+    assert line.isascii()
+    assert " GET http://localhost/%C3%A9/%E2%80%A8?q=%E2%98%83&next=/a%20b " in line
+
+
 def test_log_handler_of_the_latest_get_app_takes_the_place_of_the_one_before():
     def app_map_func(request):
         return "test_sites", "minimum_site"
@@ -403,7 +456,23 @@ HANDLER_FILE_NAMES = [
     "admin.hook.early.py~",
     "users.page.get.py.bak",
     "users.page.get.pyc",
+    # and so has a copy that is named before the ".py", as a file manager and a hand name one
+    "admin.hook.early - Copy.py",
+    "admin.404 - Copy.py",
+    "users.page.get - Copy.py",
+    "Copy of users.page.get.py",
+    "admin.hook.late.bak.py",
+    "admin.hook.early_old.py",
+    "admin.404.old.py",
+    "docs.tree.get.old.py",
 ]
+
+
+@pytest.mark.parametrize("name", ["about.page.html", "site.tree.txt", "photo.2024.jpg", "notes.404.txt", "hook.early.md"])
+def test_file_with_a_word_of_a_handler_file_in_its_name_and_no_python_after_it_is_sent(tmp_path, caplog, name):
+    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, f"site/{name}": "hello"})
+
+    assert client.get(f"/{name}").text == "hello"
 
 
 @pytest.mark.parametrize("name", HANDLER_FILE_NAMES)
@@ -2027,6 +2096,53 @@ def test_request_whose_error_handling_fails_keeps_its_headers_its_late_hooks_and
     assert closed == ["closed"]
 
 
+def test_what_a_500_handler_set_up_before_it_failed_is_kept_as_well(tmp_path, caplog):
+    handler = """\
+def main(response, closed):
+    response.headers["Ran"] = "500 handler"
+    response.call_on_close(lambda: closed.append("500 handler"))
+    1 / 0
+"""
+    closed = []
+    files = {"site.page.get.py": PAGE_THAT_FAILS, "site.500.py": handler}
+    response = _site_of(tmp_path, caplog, files, extras={"closed": closed}).get("/")
+    response.close()
+
+    assert (response.status_code, "<h1>Internal Server Error</h1>" in response.text) == (500, True)
+    assert response.headers["Ran"] == "500 handler"
+    assert closed == ["500 handler"]
+
+
+# Werkzeug reads a Location as a URL when it writes the headers of a response, which is after every hook
+# has run, and refuses one whose host it cannot read. Each of these starts with a slash, as a check on the
+# "next" of a login form asks.
+PAGES_WITH_A_RESPONSE_THAT_CANNOT_BE_SENT = {
+    "a redirect": 'def main(abort):\n    abort(302, "//[")\n',
+    "a header": 'def main(response):\n    response.headers["Location"] = "//[::bad"\n    return response\n',
+}
+
+
+@pytest.mark.parametrize("page", PAGES_WITH_A_RESPONSE_THAT_CANNOT_BE_SENT.values(), ids=PAGES_WITH_A_RESPONSE_THAT_CANNOT_BE_SENT)
+def test_response_that_cannot_be_sent_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog, page):
+    (tmp_path / "site.page.get.py").write_text(page)
+    closed = []
+
+    def app_map_func(response):
+        response.call_on_close(lambda: closed.append("closed"))
+        return tmp_path, "site"
+
+    # the exception does not reach the server, which is the test client here
+    response = cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client().get("/")
+    response.close()
+
+    assert (response.status_code, "<h1>Internal Server Error</h1>" in response.text) == (500, True)
+    assert "Location" not in response.headers
+    assert closed == ["closed"]
+    # the log has why, and the line for the request has the status that was sent
+    assert "ValueError" in caplog.text
+    assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
+
+
 def test_request_that_nothing_can_answer_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog):
     # werkzeug sends a dictionary of headers as it sends its own kind, but nothing can be copied from it
     page = 'def main(response):\n    response.headers = {"Ran": "page"}\n    1 / 0\n'
@@ -2374,13 +2490,53 @@ def test_site_name_that_is_an_absolute_path_finds_nothing(tmp_path, caplog):
     assert client.get("/").status_code == 404
 
 
-def test_site_name_is_a_str_or_a_path_and_nothing_else(tmp_path, caplog):
+def test_site_name_can_be_a_path(tmp_path, caplog):
     _site_of(tmp_path, caplog, {"site/users.page.get.py": HOME_PAGE})
 
     assert _client_for_site(caplog, tmp_path, pathlib.Path("site")).get("/users").text == "home"
+
+
+# What app_map() could return that is not (site_dir, site_name) or (site_dir, site_name, extras), each as a
+# function of the directory that the site is in, with the types that the log then names.
+WRONG_RETURNS_OF_APP_MAP = {
+    "a fourth value": (lambda site_dir: (site_dir, "site", {}, "one more"), "['str', 'str', 'dict', 'str']"),
+    "one value": (lambda site_dir: (site_dir,), "['str']"),
+    "no value": (lambda site_dir: (), "[]"),
+    "the path of the site alone": (lambda site_dir: site_dir, "str"),
+    # each letter of it would be taken for a value
+    "a str of two letters": (lambda site_dir: "ab", "str"),
+    "nothing": (lambda site_dir: None, "NoneType"),
     # None is what a lookup returns that has no webapp for the request
-    assert _client_for_site(caplog, tmp_path, None).get("/users").status_code == 500
-    assert "TypeError" in caplog.text
+    "a site_name that is None": (lambda site_dir: (site_dir, None), "['str', 'NoneType']"),
+    "a site_dir that is None": (lambda site_dir: (None, "site"), "['NoneType', 'str']"),
+    "a site_dir that is bytes": (lambda site_dir: (site_dir.encode(), "site"), "['bytes', 'str']"),
+    "extras that are a list": (lambda site_dir: (site_dir, "site", ["db"]), "['str', 'str', 'list']"),
+    "extras that are a str": (lambda site_dir: (site_dir, "site", "db"), "['str', 'str', 'str']"),
+}
+
+
+@pytest.mark.parametrize("returned, got", WRONG_RETURNS_OF_APP_MAP.values(), ids=WRONG_RETURNS_OF_APP_MAP)
+def test_app_map_that_returns_anything_but_a_site_and_its_extras_is_an_error(tmp_path, caplog, returned, got):
+    _site_of(tmp_path, caplog, {"site.page.get.py": HOME_PAGE})
+    app = cylinder.get_app(lambda request: returned(str(tmp_path)), log_handler=caplog.handler)
+
+    assert app.test_client().get("/").status_code == 500
+    # the log says what app_map() must return, and the types of what it returned
+    assert "app_map() must return (site_dir, site_name) or (site_dir, site_name, extras)" in caplog.text
+    assert f"got {got}\n" in caplog.text
+
+
+@pytest.mark.parametrize("returned", [
+    lambda site_dir: [site_dir, "site"],
+    lambda site_dir: (site_dir, "site", None),
+    lambda site_dir: (site_dir, "site", {}),
+    lambda site_dir: (pathlib.Path(site_dir), pathlib.Path("site"), {"db": "a database"}),
+], ids=["a list", "extras that are None", "extras that are empty", "paths"])
+def test_app_map_returns_a_site_with_or_without_extras(tmp_path, caplog, returned):
+    _site_of(tmp_path, caplog, {"site.page.get.py": HOME_PAGE})
+    app = cylinder.get_app(lambda request: returned(str(tmp_path)), log_handler=caplog.handler)
+
+    assert app.test_client().get("/").text == "home"
 
 
 def test_webapps_in_different_directories_differ_in_site_dir_as_the_guide_shows(tmp_path, caplog):
@@ -2842,6 +2998,70 @@ def test_two_placeholders_in_one_directory_are_an_error(tmp_path, caplog):
     assert "{name}, {user_id}" in caplog.text
     # a segment with a name of its own is not held up by them
     assert client.get("/users/me").text == "home"
+
+
+PLACEHOLDERS_THAT_ARE_REFUSED = {
+    "two in one directory": {"site/users/{a}.page.get.py": HOME_PAGE, "site/users/{b}.page.get.py": HOME_PAGE},
+    "one with the name of a parameter": {"site/users/{request}.page.get.py": HOME_PAGE},
+}
+
+
+@pytest.mark.parametrize("files", PLACEHOLDERS_THAT_ARE_REFUSED.values(), ids=PLACEHOLDERS_THAT_ARE_REFUSED)
+def test_placeholder_that_is_refused_is_answered_by_the_error_handler_and_the_late_hooks_above_it(tmp_path, caplog, files):
+    above = {
+        "site.hook.early.py": _hook("root-early"),
+        "site.hook.late.py": _hook("root-late"),
+        "site/users.hook.late.py": _hook("users-late"),
+        "site.500.py": SORRY_500_HANDLER,
+    }
+    client = _site_of(tmp_path, caplog, above | files)
+
+    response = client.get("/users/1")
+
+    # the error handler of the site answers, and not werkzeug's page
+    assert (response.status_code, response.text) == (500, "sorry")
+    # The placeholder is refused before any hook has run, so no early hook has. The late hooks of the
+    # directories above the one that it is in run on the answer, as they do for any error.
+    assert response.headers.getlist("Ran") == ["users-late", "root-late"]
+
+
+FILE_AND_A_412_HANDLER = {
+    "site.tree.get.py": FILE_SERVER,
+    "site/file.txt": "the file",
+    "site.412.py": 'def main():\n    return "not the file that you have"\n',
+}
+#: what is sent without a Range header and with one, as (headers, status, body)
+WHOLE_AND_PART = [({}, 200, "the file"), ({"Range": "bytes=4-"}, 206, "file")]
+
+
+# "*" stands for whatever file is there
+@pytest.mark.parametrize("if_match", ["{etag}", '"another", {etag}', "*"])
+@pytest.mark.parametrize(("range_header", "status", "body"), WHOLE_AND_PART)
+def test_static_file_is_sent_if_its_if_match_holds(tmp_path, caplog, if_match, range_header, status, body):
+    client = _site_of(tmp_path, caplog, FILE_AND_A_412_HANDLER)
+    etag = client.get("/file.txt").headers["ETag"]
+
+    response = client.get("/file.txt", headers={"If-Match": if_match.format(etag=etag), **range_header})
+
+    assert (response.status_code, response.text) == (status, body)
+
+
+# If-Match takes a weak tag for another one than the strong tag that a file has
+@pytest.mark.parametrize("if_match", ['"another"', "W/{etag}"])
+@pytest.mark.parametrize(("range_header", "status", "body"), WHOLE_AND_PART)
+def test_static_file_whose_if_match_fails_is_a_412_and_no_part_of_the_file(
+    tmp_path, caplog, if_match, range_header, status, body
+):
+    client = _site_of(tmp_path, caplog, FILE_AND_A_412_HANDLER)
+    unconditional = client.get("/file.txt", headers=range_header)
+    assert (unconditional.status_code, unconditional.text) == (status, body)
+
+    response = client.get("/file.txt", headers={"If-Match": if_match.format(etag=unconditional.headers["ETag"]), **range_header})
+
+    # an error like any other: its handler answers, and nothing that describes the file is on it
+    assert (response.status_code, response.text) == (412, "not the file that you have")
+    assert "ETag" not in response.headers
+    assert "Content-Range" not in response.headers
 
 
 @pytest.mark.parametrize("name", ["request", "response", "abort", "logger", "remainder", "e", "db"])
