@@ -83,14 +83,15 @@ def main(request, response, logger, abort):
 
 The built-in parameters are:
 
-| Parameter   | What it is                                                                                  |
-| ----------- | ------------------------------------------------------------------------------------------- |
-| `response`  | The Werkzeug `Response` to fill in and return                                               |
-| `request`   | The Werkzeug `Request` for this request                                                     |
-| `logger`    | A logger whose records carry the request ID. See [logging](operations.md#logging)           |
-| `abort`     | Stops the request with an HTTP error or a redirect. See [errors](errors.md#abort)           |
-| `remainder` | The URL path segments left over after the handler's file was matched. See [routing][rem]    |
-| `e`         | The exception being handled, in an error handler or a late hook after one. Otherwise `None` |
+| Parameter    | What it is                                                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------- |
+| `response`   | The Werkzeug `Response` to fill in and return                                                  |
+| `request`    | The Werkzeug `Request` for this request                                                        |
+| `logger`     | A logger whose records carry the request ID. See [logging](operations.md#logging)              |
+| `abort`      | Stops the request with an HTTP error or a redirect. See [errors](errors.md#abort)              |
+| `remainder`  | The URL path segments left over after the handler's file was matched. See [routing][rem]       |
+| `e`          | The exception being handled, in an error handler or a late hook after one. Otherwise `None`    |
+| `request_id` | The ID that the log records of the request carry. See [request IDs](operations.md#request-ids) |
 
 [rem]: routing.md#accessing-the-remaining-path
 

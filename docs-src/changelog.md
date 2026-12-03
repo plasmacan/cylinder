@@ -1,7 +1,8 @@
 # Changelog
 
 What changed in each release. Entries under a **Changed** heading can affect an existing app when you
-upgrade.
+upgrade. From 1.0, such a change comes only in a release with a new major number: see
+[what is promised](reference.md#what-is-promised).
 
 ## Unreleased
 
@@ -63,6 +64,21 @@ upgrade.
     authors and the license, and two of the six disagreed with it.
 -   **`cylinder.__version__` is the number alone.** It was `"v0.8.0"`, where the package metadata, and so
     `pip`, said `0.8.0`. It is now `"0.8.0"`. The tag of a release keeps its `v`.
+-   **A redirect needs a URL to send the client to.** `abort(302)` sent the client to `/`, and so did a
+    location that was `None`. An empty location was sent as it was, and one in `bytes` was sent as
+    `b'/login'`. A browser keeps a `301` as the new address of a page, so such a mistake in a handler could
+    not be taken back. Each is now a `500` whose log says that the redirect has no URL. See
+    [Redirects](errors.md#redirects).
+-   **The options of `get_app()` are passed by name.** `get_app(app_map, logging.INFO)` set the log level.
+    It is now a `TypeError`, so that a release can add an option, or put them in another order, without
+    breaking an app.
+-   **`app_map()` and every handler can ask for `request_id`**, the ID that the log records of the request
+    carry. A `500` handler can give it to the visitor, so that the log lines of a report can be found: see
+    [Request IDs](operations.md#request-ids). It was in no parameter, and a handler that wanted it had to
+    read Cylinder's internals. An extra or a placeholder named `request_id` is now refused, as one with the
+    name of any other parameter that Cylinder passes is.
+-   **A redirect says its status in words.** `str(e)` of a redirect in a late hook was
+    `302 HTTPRedirect: /login`, and is now `302 Found: /login`, as `e.name` is `Found`.
 
 ### Fixed since 0.8.0
 
@@ -165,9 +181,20 @@ upgrade.
     in no earlier Werkzeug. Cylinder's own tests now fail on any warning, so the next call that is marked
     is seen when its warning first appears. The [design notes](design.md#what-is-not-asked-of-werkzeug)
     have the rest.
+-   **The package on PyPI says that it is stable**, and links to the documentation, the changelog, and the
+    issues.
 
 ### Documentation since 0.8.0
 
+-   The reference says [what is promised](reference.md#what-is-promised): from 1.0, Cylinder follows
+    semantic versioning, and what the reference lists is what a release with the same major number keeps.
+    Every other name in `cylinder.py` can change in any release. The security policy says that a security
+    problem is fixed in a new release, and not in older ones.
+-   Operations says how to
+    [send Cylinder's records to the root logger](operations.md#sending-the-records-to-the-root-logger).
+    `get_app()` takes off the handlers that were on its logger and keeps its records from going on, so that
+    a server that sets up the root logger afterwards, as `waitress.serve()` does, does not write each line
+    twice. Nothing said so.
 -   Operations says [which header to name](operations.md#request-ids) in `request_id_header`: one that your
     proxy sets on every request, in place of what a client sent. Cylinder uses the value as it arrives, so
     with any other header a client chooses the ID that its requests are logged under. The
@@ -424,71 +451,6 @@ upgrade.
     files, and what is never served, which were part of Routing, and Routing keeps a short section that
     points to it. The recipes that set headers on files now call `static_file` from a handler.
 
-## 0.5.0
-
-### Changed in 0.5.0
-
--   **A page handler serves the paths beneath it only when it is named `.tree.`** A handler used to take on
-    the paths beneath its own by asking for `remainder`, so a parameter decided routing. The filename
-    decides it now, like everything else about a route: `files.tree.get.py` serves `/files` and every path
-    beneath it that has no closer match, and `files.ex.get.py` serves `/files` only. **Rename every page
-    handler that serves deeper paths from `<name>.ex.<method>.py` to `<name>.tree.<method>.py`. They are
-    the page handlers that have `remainder` among their parameters.** One that is not renamed serves its
-    own path only: the URLs beneath it get a `404`, or a `501` for a method other than `GET` and `HEAD`,
-    and its `remainder` is always `[]`. `remainder` is still passed to any handler, hook, or error handler
-    that asks for it, and asking no longer changes anything. At the same path and for the same method, an
-    `.ex.` file wins over a `.tree.` file. A handler file that is passed over is no longer run to see what
-    it asks for, so the code at the top of it does not run for that request. See
-    [Handlers for a whole tree](routing.md#handlers-for-a-whole-tree).
--   **A name in braces is a placeholder.** A file or directory named `{name}`, where `name` is a Python
-    identifier, now answers for any one segment of a URL. It used to match only a segment spelled the same
-    way, braces included. **If a webapp has a file or directory with such a name, rename it.**
--   **A file that is added, removed, or renamed is noticed through the modification time of its
-    directory.** Cylinder used to look for each file by name on every request. It now reads the names in
-    each directory on the way to a URL, keeps them, and reads them again when the modification time of the
-    directory changes. **If a deployment tool puts the modification times of directories back after
-    changing what is in them, restart the app after deploying.** See
-    [Reloading and restarts](operations.md#reloading-and-restarts).
--   **A URL is served in one spelling only.** `/users/`, `/users//123`, `/./users`, `/x/../users`, and a
-    path with a backslash in it used to be answered as the URL they resemble. A rule in a reverse proxy, a
-    firewall, or a CDN that named `/admin` did not apply to `//admin` or `/admin/`, and Cylinder served the
-    page all the same. Such a URL is now answered like any other that no page serves: the hooks on the way
-    to it run, and then the error handler for `404`, or for `501` when the method is not `GET` or `HEAD`.
-    **If a link, a form, or a client of an API uses a URL with a slash at the end or a slash too many,
-    correct it, or add [the hook that redirects](hooks.md#example-redirecting-a-stray-slash).** See
-    [One spelling for each URL](routing.md#one-spelling-for-each-url).
--   **The exception classes for redirects have no names of their own.** `cylinder.RedirectFound` and the
-    four classes like it are gone. `cylinder.HTTPRedirect`, which every redirect is an instance of, is
-    unchanged, and `e.code` says which redirect it is. Nothing in the documentation used the names, so this
-    matters only to code that caught one of them.
-
-### Fixed in 0.5.0
-
--   **What a `500` handler aborts with is final, whatever it is answering for.** When an error handler
-    raised an exception and the `500` handler then redirected or aborted with another status, the client
-    got a plain `500`. It now gets what the `500` handler chose, as it already did when the exception came
-    from a page handler. See
-    [Aborting from an error handler](errors.md#aborting-from-an-error-handler-or-from-app_map).
-
-### Added in 0.5.0
-
--   **Placeholders put the dynamic part of a URL in a filename.** `users/{user_id}.ex.get.py` handles
-    `/users/123`, and `main()` can ask for `user_id`, which is `"123"`. A placeholder stands for exactly
-    one segment, so `/users/123/extra` is a `404` without any code. It can be a directory, which routes a
-    nested URL such as `/users/123/posts/456`, and hooks and error handlers can be named with one. A file
-    or directory named for a segment always wins over a placeholder. See
-    [Placeholders](routing.md#placeholders).
--   **Python 3.14 and 3.15 are listed as supported.** The tests now run on Python 3.15, the newest release,
-    as well as on 3.10, the oldest that Cylinder supports.
-
-### Documentation in 0.5.0
-
--   [Building a JSON API](json-apis.md) uses a placeholder for `/API/users/<id>`, so its handlers no longer
-    take a path apart. Its new section on [nested resources](json-apis.md#nested-resources) replaces the
-    advice in Routing to keep URLs flat, which described a limit that placeholders remove.
--   Security explains that
-    [a placeholder's value comes from the client](security.md#a-placeholders-value-comes-from-the-client).
-
 ## Older releases
 
-Releases before 0.5.0 are on [a page of their own](changelog-older.md).
+Releases before 0.6.0 are on [a page of their own](changelog-older.md).

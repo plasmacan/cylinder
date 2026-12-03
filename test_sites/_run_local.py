@@ -5,8 +5,8 @@ from pathlib import Path
 import waitress
 
 this_file_directory = Path(__file__).resolve().parent
-sys.path.insert(0, str(this_file_directory.parent))
-import src.cylinder as cylinder
+sys.path.insert(0, str(this_file_directory.parent / "src"))
+import cylinder
 
 
 def main():

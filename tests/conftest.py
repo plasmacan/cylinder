@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src import cylinder
+import cylinder
 
 
 def _client_for(site_name):
@@ -12,7 +12,7 @@ def _client_for(site_name):
     def app_map_func(request):
         return "test_sites", site_name
 
-    return cylinder.get_app(app_map_func, logging.DEBUG).test_client()
+    return cylinder.get_app(app_map_func, log_level=logging.DEBUG).test_client()
 
 
 @pytest.fixture()
@@ -54,5 +54,5 @@ def close_site(caplog):
         response.call_on_close(lambda: closed.append(request.path))
         return "test_sites", "close_site"
 
-    app = cylinder.get_app(app_map_func, logging.DEBUG, log_handler=caplog.handler)
+    app = cylinder.get_app(app_map_func, log_level=logging.DEBUG, log_handler=caplog.handler)
     return SimpleNamespace(client=app.test_client(), closed=closed)

@@ -50,11 +50,12 @@ clients for other services. Standard-library and third-party modules are better 
 handler file in the normal way.
 
 An extra cannot have the name of a parameter that Cylinder passes itself: `request`, `response`, `abort`,
-`logger`, `remainder`, or `e`. A request that `app_map()` returns one for gets a
+`logger`, `remainder`, `e`, or `request_id`. A request that `app_map()` returns one for gets a
 [plain `500`](errors.md#cylinder-always-answers), and the log names the extra.
 
-`app_map()` itself can ask for `request`, `response`, `logger`, and `abort`, in any order. It cannot ask
-for `remainder`, `e`, or the value of a placeholder, because it runs before any file has been matched.
+`app_map()` itself can ask for `request`, `response`, `logger`, `abort`, and `request_id`, in any order. It
+cannot ask for `remainder`, `e`, or the value of a placeholder, because it runs before any file has been
+matched.
 
 ## Configuration and environments
 

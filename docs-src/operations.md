@@ -113,6 +113,18 @@ likes. Not every proxy replaces the header unless it is told to. In nginx,
 `proxy_set_header X-Request-ID $request_id;` does. With no proxy in front of the app, leave
 `request_id_header` out.
 
+`app_map()` and every handler can ask for the ID as `request_id`. A `500` handler can give it to the
+visitor, so that the log lines of a report can be found:
+
+```python
+# webapp1.500.py
+def main(request_id):
+    return f"Something went wrong. To report it, quote {request_id}."
+```
+
+With a `request_id_header`, the ID is the value of that header, so escape it as you would any other text
+that you put in HTML.
+
 ### Where logs go
 
 Two options on `get_app()` control output:
@@ -146,6 +158,27 @@ Logging is set up once for the whole process. Every app logs through the same lo
 if `get_app()` is called more than once, the `log_level` and `log_handler` of the latest call apply to all
 of the apps. To serve several sites from one process, use one app and choose the site in
 [`app_map()`](routing.md#several-sites-from-one-process).
+
+### Sending the records to the root logger
+
+`get_app()` sets up the `cylinder` logger by itself. It takes off any handler that was on that logger
+before, and keeps its records from going on to the root logger. So each line is written once, even where
+the root logger is set up afterwards, as `waitress.serve()` does when it calls `logging.basicConfig()`.
+
+To have the handlers of the root logger write Cylinder's records instead, as a library that collects logs
+may have set up, give Cylinder a handler that writes nothing and let the records go on:
+
+```python
+import logging
+
+import cylinder
+
+app = cylinder.get_app(app_map, log_handler=logging.NullHandler())
+logging.getLogger("cylinder").propagate = True
+```
+
+The records are then in the format of those handlers. A record that is logged through `logger.getChild()`
+does not have the fields `request_id` and `timestamp` there.
 
 ### A slow log handler
 

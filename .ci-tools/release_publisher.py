@@ -1,14 +1,15 @@
+import glob
 import os
 import re
 import shutil
 import subprocess
 import sys
 
-sys.path.append(os.getcwd())
+sys.path.append(os.path.join(os.getcwd(), "src"))
 
-import src.cylinder
+import cylinder
 
-code_version = src.cylinder.__version__
+code_version = cylinder.__version__
 
 print(f"code version is {code_version}")
 
@@ -30,6 +31,11 @@ shutil.rmtree("build", ignore_errors=True)
 
 subprocess.run(["python", "-m", "build"], check=True)
 subprocess.run(["twine", "check", "dist/*"], check=True)
+# The wheel is installed and imported where src is not on the path (-I leaves the working directory off it
+# too), so that a wheel that was built without the module, or with another version of it, is not published.
+subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", *glob.glob("dist/*.whl")], check=True)
+check_version = f"import cylinder; assert cylinder.__version__ == {code_version!r}, cylinder.__file__"
+subprocess.run([sys.executable, "-I", "-c", check_version], check=True)
 subprocess.run(
     [
         "twine",
