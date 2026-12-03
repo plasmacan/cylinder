@@ -1965,6 +1965,70 @@ def test_500_handler_file_that_fails_outside_main_gives_a_plain_500_as_one_whose
     assert "the 500 handler is broken" in caplog.text
 
 
+WAYS_THAT_ERROR_HANDLING_FAILS = {
+    "the 500 handler raises": {"site.page.get.py": PAGE_THAT_FAILS, "site.500.py": FILE_THAT_FAILS_IN_MAIN},
+    "the 500 handler aborts with a 500": {
+        "site.page.get.py": PAGE_THAT_FAILS,
+        "site.500.py": "def main(abort):\n    abort(500)\n",
+    },
+    "the 500 handler cannot be run": {
+        "site.page.get.py": PAGE_THAT_FAILS,
+        "site.500.py": FILE_THAT_FAILS_OUTSIDE_MAIN,
+    },
+    # werkzeug refuses a header with a line break in it, so the redirect cannot be made
+    "a redirect is to a location that no header can hold": {
+        "site.page.get.py": 'def main(abort):\n    abort(302, "/a\\nb")\n',
+    },
+}
+
+
+@pytest.mark.parametrize("files", WAYS_THAT_ERROR_HANDLING_FAILS.values(), ids=WAYS_THAT_ERROR_HANDLING_FAILS)
+def test_request_whose_error_handling_fails_keeps_its_headers_its_late_hooks_and_its_cleanup(tmp_path, caplog, files):
+    closed = []
+
+    def app_map_func(response):
+        response.call_on_close(lambda: closed.append("closed"))
+        return tmp_path, "site"
+
+    hooks = {"site.hook.early.py": _hook("root-early"), "site.hook.late.py": _hook("root-late")}
+    for name, source in (hooks | files).items():
+        (tmp_path / name).write_text(source)
+    client = cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client()
+
+    response = client.get("/")
+    response.close()
+
+    # werkzeug's page for a 500, and nothing that a handler made of it
+    assert (response.status_code, "<h1>Internal Server Error</h1>" in response.text) == (500, True)
+    # a header that was set before is still there, and the late hook has run on the answer
+    assert response.headers.getlist("Ran") == ["root-early", "root-late"]
+    # what was registered with call_on_close() has run, and has run once
+    assert closed == ["closed"]
+
+
+def test_request_that_nothing_can_answer_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog):
+    # werkzeug sends a dictionary of headers as it sends its own kind, but nothing can be copied from it
+    page = 'def main(response):\n    response.headers = {"Ran": "page"}\n    1 / 0\n'
+    (tmp_path / "site.page.get.py").write_text(page)
+    (tmp_path / "site.hook.late.py").write_text(_hook("root-late"))
+    closed = []
+
+    def app_map_func(response):
+        response.call_on_close(lambda: closed.append("closed"))
+        return tmp_path, "site"
+
+    response = cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client().get("/")
+    response.close()
+
+    assert (response.status_code, "<h1>Internal Server Error</h1>" in response.text) == (500, True)
+    # nothing of the response is kept, and no late hook is given it
+    assert "Ran" not in response.headers
+    assert closed == ["closed"]
+    # the log has what the page raised, and why it could not be answered
+    assert "ZeroDivisionError" in caplog.text
+    assert "ValueError" in caplog.text
+
+
 @pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "DELETE", "MOVE"])
 def test_hooks_run_for_every_method(tmp_path, caplog, method):
     # a hook is not named for a method, so no method is left out of a check that a hook makes

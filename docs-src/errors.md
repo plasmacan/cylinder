@@ -212,6 +212,12 @@ A `500` handler that calls `abort(500)` counts as one that raises. A file that f
 counts as one whose `main()` raises: a file with a syntax error, with an import that fails, or with no
 `main()`. A file is run when its turn comes, so the files before it have run by then.
 
+A plain `500` is Werkzeug's page for the status. It takes the place of the response as any error does, so
+[what survives an abort](#what-survives-an-abort) survives it too. The headers and cookies that were set
+are kept, the late hooks run on it, and whatever was registered with
+[`response.call_on_close()`](composition.md#cleaning-up-after-a-request) still runs. The same goes for an
+error that cannot be answered for another reason, such as a redirect to a location with a line break in it.
+
 `app_map()` runs before Cylinder knows which webapp the request belongs to, so no error handler file or
 hook can run for a failure there.
 

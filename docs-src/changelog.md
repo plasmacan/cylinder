@@ -40,6 +40,13 @@ upgrade.
 
 ### Fixed since 0.8.0
 
+-   **A request whose error handling fails keeps its headers, its late hooks, and its cleanup.** Where the
+    `500` handler raised, called `abort(500)`, or could not be run, Cylinder sent a new `500` that had
+    nothing of the response before it. The headers that hooks had set were gone, no late hook ran, and what
+    was registered with `response.call_on_close()` never ran, so a site that closes its database connection
+    that way left one open for each such request. The same happened for a redirect to a location with a
+    line break in it. The `500` now takes the place of the response as any error does: see
+    [Cylinder always answers](errors.md#cylinder-always-answers).
 -   **An error is not saved as the download that it took the place of.** A `Content-Disposition` header
     that was set before a request was aborted stayed on the error response, and on a redirect and on the
     `500` for an uncaught exception. So where a late hook refused a download, a browser saved the error

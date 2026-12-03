@@ -156,9 +156,11 @@ def get_app(
                     response = handle_error(error, response, params, logger)
 
         except Exception as error:
-            # the error handling itself failed, for example in a 500 handler that raises
+            # Not even handle_error() could answer, as when the headers of the response cannot be read.
+            # Nothing of the response is kept but what it was told to do when it is closed.
             logger.error("".join(traceback.format_exception(error)))
-            response = werkzeug.exceptions.InternalServerError().get_response()
+            unanswered, response = response, werkzeug.exceptions.InternalServerError().get_response()
+            response.call_on_close(unanswered.close)
 
         finally:
             ms = round((time.perf_counter() - start_time) * 1000)
@@ -205,7 +207,22 @@ def add_request_fields(record):
 
 
 def handle_error(error, response, params, logger):
-    """Return the response for an exception raised by app_map(), a hook or a handler."""
+    """Return the response for an exception raised by app_map(), a hook or a handler.
+
+    Where the error cannot be answered either, as when the 500 handler raises, the answer is werkzeug's
+    page for a 500. It takes the place of the response as any error does: the headers that were set are
+    kept, what was registered with call_on_close() still runs, and app() runs the late hooks on it.
+    """
+    try:
+        return answer_error(error, response, params, logger)
+    except Exception as failure:
+        logger.error("".join(traceback.format_exception(failure)))
+        params["e"] = werkzeug.exceptions.InternalServerError(original_exception=failure)
+        return replace_response(response, params["e"].get_response())
+
+
+def answer_error(error, response, params, logger):
+    """Return the response for an exception, from the error handler file for its status if there is one."""
     if not isinstance(error, werkzeug.exceptions.HTTPException):
         original, error = error, werkzeug.exceptions.InternalServerError(original_exception=error)
         error.__cause__ = original  # so that a logged traceback shows what was actually raised
@@ -225,7 +242,7 @@ def handle_error(error, response, params, logger):
     except werkzeug.exceptions.InternalServerError as handler_error:
         if is_server_error:
             # The handler that failed is the 500 handler. It is not asked to answer for its own failure,
-            # so that whatever it does, such as raising an alert, happens once. app() sends a plain 500.
+            # so that whatever it does, such as raising an alert, happens once. handle_error() answers.
             raise
         # an exception in any other error handler is a 500 error, and is handled like any other one
         return handle_error(handler_error, response, params, logger)

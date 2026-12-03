@@ -146,6 +146,21 @@ count on it.
 **A file is read when it runs, and the listing was read before.** One that is removed in between, while the
 files before it run, is a `500`, as a file that fails is.
 
+## An error that cannot be answered
+
+`handle_error()` always returns a response. Where the `500` handler fails too, or the response for an error
+cannot be made, it answers with Werkzeug's page for a `500`, which takes the place of the response as any
+error does.
+
+It once raised there, and `app()` sent a new response that had nothing of the old one. Three things were
+lost with the old response, and each was seen in a test: the headers that were set on it, the late hooks,
+which were skipped, and what was registered with `call_on_close()`, which never ran. A site that closes its
+database connection that way left one open for each such request.
+
+**`app()` still has an `except` of its own.** It is for a response that cannot be read at all, as one whose
+headers were set to a dictionary cannot. Nothing is copied from such a response, and no late hook is given
+it. What it was told to do when it is closed is still done.
+
 ## A handler file as a module
 
 While the top-level code of a handler file runs, its module is in `sys.modules` under its `__name__`. Code
