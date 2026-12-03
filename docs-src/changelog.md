@@ -14,6 +14,14 @@ upgrade.
     is now looked up as it is in the listing of `site_dir`, as every other name is looked up in a listing,
     so a path finds nothing. Webapps in different directories differ in `site_dir`: see
     [Several sites from one process](routing.md#several-sites-from-one-process).
+-   **A Python file beneath a file server is sent, and a handler file is not.** `static_file` sent no file
+    with an extension that Python gives to code. The rule is from the time when a file was sent wherever it
+    lay, and it kept a page from loading Python that runs in the browser, as
+    [Brython](https://brython.info/) does. What is never sent now is the code that runs in the site: a file
+    with the name of a page handler, a hook, or an error handler, and a copy of one such as
+    `admin.hook.early.py~`. Any other Python file is a file like any other, so a module of your own is sent
+    where a handler serves the directory that it is in. See
+    [What is never served](static-files.md#what-is-never-served).
 -   **A file with the name that a hook once had is a file like any other.** A file such as
     `admin.early.default.py` was an error, and every request that looked in its directory got a `500`. That
     check is gone, with the rest of what was there only for someone who comes from an older release.

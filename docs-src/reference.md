@@ -43,8 +43,8 @@ the files beside it whose names start with `webapp1.`
 | A `.page.` handler serves its own path; a `.tree.` one, those beneath too    | [Dynamic paths][dynamic]     |
 | At the same path and method, `.page.` wins over `.tree.`                     | [Routing][match]             |
 | A name wins over a placeholder, and one placeholder is allowed per directory | [Placeholders][placeholder]  |
-| A file that is not Python is sent only where a page handler serves files     | [Static files][static]       |
-| Hidden paths and files with a Python extension in the name are never sent    | [What is never served][deny] |
+| A file is sent only where a page handler serves files                        | [Static files][static]       |
+| Hidden paths, handler files, and copies of handler files are never sent      | [What is never served][deny] |
 | Nothing is found through a symbolic link or a Windows junction               | [What is never served][deny] |
 | Matching is case-sensitive on every operating system                         | [Routing](routing.md)        |
 | A URL is served in one spelling: no stray slash, `.`, `..`, or backslash     | [One spelling][spelling]     |

@@ -7,9 +7,10 @@ internet.
 
 ## A file is public only where a handler serves it
 
-No file in a webapp directory is sent to a client unless a page handler sends it. Python files are code:
-they run, and they are never sent. Any other file is sent only beneath a handler file that uses Cylinder's
-own [`static_file`](static-files.md), and a file anywhere else in the tree gets a `404`.
+No file in a webapp directory is sent to a client unless a page handler sends it. Handler files are code:
+they run, and their source is never sent. Any other file, a Python file included, is sent only beneath a
+handler file that uses Cylinder's own [`static_file`](static-files.md), and a file anywhere else in the
+tree gets a `404`.
 
 So there is one thing to check before deploying: each handler that serves files, and what is beneath it.
 
@@ -20,6 +21,7 @@ So there is one thing to check before deploying: each handler that serves files,
 
 These still go beside the webapp directory, not inside it, so that no handler added later can publish them:
 
+-   Python modules that your handlers import
 -   databases, such as a `.sqlite` file
 -   templates, if they contain logic or comments you would not publish
 -   configuration, credentials, or key files

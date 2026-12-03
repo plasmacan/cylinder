@@ -139,8 +139,9 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 8.  **A file is public only where a handler serves it.** To serve the files in a directory, write
     `<dir>.tree.get.py` beside it with the one line `from cylinder import static_file as main`. To serve
     one file, write `<filename>.page.get.py` beside it with the same line. Give files for the browser a
-    directory of their own, such as `assets`, and do not serve the whole site unless asked. Python files,
-    hidden paths, and links are never sent. Templates, databases, and configuration go beside the webapp
+    directory of their own, such as `assets`, and do not serve the whole site unless asked. Handler files,
+    hidden paths, and links are never sent. Any other Python file beneath such a handler is sent, as a
+    script for the browser is. Modules, templates, databases, and configuration go beside the webapp
     directory, not in it. To set headers on files, call `static_file(request, response, abort)` from a
     `main()` of your own and change the response it returns.
 9.  **Match the case and the spelling of the URL.** Matching is case-sensitive on every operating system,

@@ -36,12 +36,10 @@ global_proxy = werkzeug_local("global_proxy")
 handler_code = {}
 # what follows the name in the filename of a page handler, a hook or an error handler
 handler_suffix = re.compile(r"\.(?:(?:page|tree)\.[^.]+|hook\.(?:early|late)|\d+)\.py$")
+# the same anywhere in a filename and in any letter case, as it is in admin.hook.early.py~, a copy of a hook
+handler_source = re.compile(handler_suffix.pattern.removesuffix("$"), re.IGNORECASE)
 # the filename of a page handler, as (name, kind, method): a method is put into it in lowercase letters
 page_file = re.compile(r"(.+)\.(page|tree)\.([a-z]+)\.py")
-# An extension that python gives to code, anywhere in a filename: ".py", ".py" and one more letter as in
-# .pyc and .pyz, or .pyzw. No letter follows it, so it is found in handler.py~ and handler.py.bak, which
-# are copies of source, and not in summary.pypi.csv, where ".py" only begins a longer word.
-python_extension = re.compile(r"\.py(?:zw|[a-z])?(?![a-z])", re.IGNORECASE)
 # what is in a directory: see list_directory(), which makes one
 Listing = namedtuple("Listing", "kinds names placeholders pages")
 # every directory read so far, as {directory: (version, listing)}; see load_directory()
@@ -616,7 +614,8 @@ def static_file(request, response, abort):
     No file is sent unless a handler file sends it, so a file that is left in a site by mistake is not
     public. A handler file with the one line "from cylinder import static_file as main" serves the file
     that it is named for if it is a "page" file, and every file beneath its path if it is a "tree" file.
-    Where the URL is not the path of a file, or the file is code, hidden or a link, the answer is a 404.
+    Where the URL is not the path of a file, or the file is a handler file or a copy of one, hidden or a
+    link, the answer is a 404. Any other python file is a file like any other, and is sent.
     """
     levels = global_proxy.levels
     path, name, listing = levels[-1]
@@ -625,8 +624,9 @@ def static_file(request, response, abort):
     has_more_segments = len(global_proxy.segments) >= len(levels)
     # the name of the site itself may start with a dot
     is_hidden = any(part.startswith(".") for _, part, _ in levels[1:])
-    is_python = python_extension.search(name)
-    if has_more_segments or is_hidden or is_python or listing.kinds.get(name) != "file":
+    # a handler file is code that runs here, and neither it nor a copy of it is sent
+    is_handler_source = handler_source.search(name)
+    if has_more_segments or is_hidden or is_handler_source or listing.kinds.get(name) != "file":
         abort(404)
     stat = os.stat(path)
     mimetype, content_encoding = mimetypes.guess_type(path, strict=False)

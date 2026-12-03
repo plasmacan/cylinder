@@ -357,43 +357,42 @@ def test_call_on_close_runs_once_when_aborting_with_the_response_itself(close_si
     assert close_site.closed == ["/abort_response"]
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "handler.py",
-        "handler.PY",
-        "handler.pyc",
-        "handler.cpython-315.pyc.2468",
-        "plugin.pyd",
-        "stubs.pyi",
-        "handler.pyo",
-        "window.pyw",
-        "fast.pyx",
-        "archive.pyz",
-        "archive.pyzw",
-        "toolbox.pyt",
-        "handler.py~",
-        "handler.py.bak",
-        "handler.py_old",
-        "handler.py2",
-        "#handler.py#",
-    ],
-)
-def test_file_with_an_extension_that_python_gives_to_code_is_never_sent(tmp_path, caplog, name):
-    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, f"site/{name}": "secret"})
-    response = client.get(f"/{name.replace('#', '%23')}")
-    assert response.status_code == 404
-    assert b"secret" not in response.data
-
-
-@pytest.mark.parametrize(
-    "name",
-    ["summary.pypi.csv", "happy.pyramid.png", "notes.python.txt", "guide.pytest.html", "copy.txt", "spy.txt"],
-)
-def test_file_is_sent_where_py_only_begins_a_longer_word_in_its_name(tmp_path, caplog, name):
-    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, f"site/{name}": "public"})
+@pytest.mark.parametrize("name", ["main.py", "game/__init__.py", "game/board.PY", "module.pyc", "notes.py.bak"])
+def test_python_file_beneath_a_file_server_is_sent_like_any_other_file(tmp_path, caplog, name):
+    # a page that runs python in the browser asks for its scripts and modules by their names
+    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, f"site/{name}": "print('hello')"})
     response = client.get(f"/{name}")
-    assert (response.status_code, response.text) == (200, "public")
+    assert (response.status_code, response.text) == (200, "print('hello')")
+
+
+HANDLER_FILE_NAMES = [
+    "users.page.get.py",
+    "users.page.default.py",
+    "docs.tree.get.py",
+    "admin.hook.early.py",
+    "admin.hook.late.py",
+    "admin.404.py",
+    # a name in another letter case is not the name of a handler file, and may have been meant as one
+    "report.page.Get.py",
+    "ADMIN.HOOK.EARLY.PY",
+    # a copy that an editor or a tool left of a handler file has the same code in it
+    "admin.hook.early.py~",
+    "users.page.get.py.bak",
+    "users.page.get.pyc",
+]
+
+
+@pytest.mark.parametrize("name", HANDLER_FILE_NAMES)
+def test_handler_file_beneath_a_file_server_is_never_sent(tmp_path, caplog, name):
+    # The file server at the root of a site serves every file in it. The code that runs in the site is
+    # not one of them, in the directory of the site or in one below.
+    files = {"site.tree.get.py": FILE_SERVER, f"site/{name}": "SECRET = 1\n", f"site/deep/{name}": "SECRET = 1\n"}
+    client = _site_of(tmp_path, caplog, files)
+
+    for url in (f"/{name}", f"/deep/{name}"):
+        response = client.get(url)
+        assert response.status_code == 404, url
+        assert b"SECRET" not in response.data
 
 
 def test_decorated_handler_receives_its_parameters(inject_site_client):
@@ -1544,18 +1543,17 @@ def test_file_server_beside_the_site_serves_every_file_in_it(tmp_path, caplog):
     assert client.get("/").status_code == 404
 
 
-def test_file_server_never_sends_code_or_a_hidden_file(tmp_path, caplog):
+def test_file_server_never_sends_a_handler_file_or_a_hidden_file(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
         "site.tree.get.py": FILE_SERVER,
         "site/plain.txt": "plain",
         "site/.env": "KEY=1",
         "site/.git/config": "[core]",
-        "site/notes.py.bak": "SECRET = 1",
         "site/page.page.post.py": HOME_PAGE,
     })
 
     assert client.get("/plain.txt").text == "plain"
-    for url in ("/.env", "/.git/config", "/notes.py.bak", "/page.page.post.py", "/site.tree.get.py"):
+    for url in ("/.env", "/.git/config", "/page.page.post.py", "/site.tree.get.py"):
         assert client.get(url).status_code == 404, url
 
 

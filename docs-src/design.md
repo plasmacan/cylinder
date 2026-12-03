@@ -57,6 +57,20 @@ Two details of the walk are there because of Windows:
 -   `os.path.realpath()` is called directly. `pathlib.Path.resolve()` calls it too, and was measured to
     take half as long again.
 
+## What a file server does not send
+
+`static_file()` sends the file at the path of the URL, unless it is hidden, a link, or a handler file.
+
+**A Python file is sent.** A file is public only where a handler serves it, so a rule against every Python
+file guards little that the handler's place does not, and it keeps a page from loading Python that runs in
+the browser.
+
+**A handler file is not sent, and neither is a copy of one.** The one-line file server at the root of a
+site serves every file in the site. With every Python file let through, it sent the source of the hook at
+`/admin.hook.early.py`, and of every page. A section that is mostly files, with one page of its own, is as
+natural a layout, and its file server sent the source of that page. So a name that has the suffix of a
+handler file anywhere in it, in any letter case, is not sent: `handler_source` is the check.
+
 ## What is kept between requests
 
 Two things are, and both are speed-ups that change nothing a client can see:
