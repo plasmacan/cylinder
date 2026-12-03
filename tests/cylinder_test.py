@@ -1,6 +1,8 @@
+import builtins
 import concurrent.futures
 import functools
 import importlib.machinery
+import io
 import itertools
 import logging
 import logging.handlers
@@ -786,6 +788,77 @@ def test_static_file_range_past_the_end_is_refused(static_site_client):
     response = static_site_client.get(STATIC_FILE, headers={"Range": "bytes=100-200"})
     assert response.status_code == 416
     assert response.headers["Content-Range"] == f"bytes */{len(STATIC_FILE_BODY)}"
+
+
+# 102,400 bytes: several of the chunks that a file is read in, and no two of them alike
+VIDEO = bytes(range(256)) * 400
+
+
+def _file_server_whose_file_is_watched(tmp_path, caplog, monkeypatch):
+    """Return (client, watched) for a site that serves VIDEO at /video.bin.
+
+    watched.opened is how many times the file was opened, and watched.read is how many bytes were read
+    from it.
+    """
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "video.bin").write_bytes(VIDEO)
+    (tmp_path / "site.tree.get.py").write_text(FILE_SERVER)
+    video, watched, real_open = str(tmp_path.resolve() / "site" / "video.bin"), SimpleNamespace(opened=0, read=0), open
+
+    class WatchedFile(io.BufferedReader):
+        def read(self, size=-1):
+            data = super().read(size)
+            watched.read += len(data)
+            return data
+
+    def open_and_watch(path, *args, **kwargs):
+        if str(path) != video:
+            return real_open(path, *args, **kwargs)
+        watched.opened += 1
+        return WatchedFile(io.FileIO(path))
+
+    monkeypatch.setattr(builtins, "open", open_and_watch)
+    return _tmp_site_client(tmp_path, caplog), watched
+
+
+@pytest.mark.parametrize(("range_header", "start", "stop"), [
+    ("bytes=100000-100002", 100000, 100003),
+    # longer than a chunk, and neither end is where a chunk ends
+    ("bytes=10000-50000", 10000, 50001),
+    ("bytes=102395-", 102395, 102400),
+    ("bytes=-5", 102395, 102400),
+])
+def test_range_request_reads_the_bytes_that_it_sends_and_no_others(
+    tmp_path, caplog, monkeypatch, range_header, start, stop
+):
+    client, watched = _file_server_whose_file_is_watched(tmp_path, caplog, monkeypatch)
+
+    response = client.get("/video.bin", headers={"Range": range_header})
+
+    assert (response.status_code, response.data) == (206, VIDEO[start:stop])
+    # the file is read from the first byte of the range, and not from its start up to there
+    assert (watched.opened, watched.read) == (1, stop - start)
+
+
+def test_whole_file_is_read_once_when_no_range_is_asked_for(tmp_path, caplog, monkeypatch):
+    client, watched = _file_server_whose_file_is_watched(tmp_path, caplog, monkeypatch)
+
+    assert client.get("/video.bin").data == VIDEO
+    assert (watched.opened, watched.read) == (1, len(VIDEO))
+
+
+def test_file_is_not_opened_for_a_request_that_is_sent_none_of_it(tmp_path, caplog, monkeypatch):
+    client, watched = _file_server_whose_file_is_watched(tmp_path, caplog, monkeypatch)
+    etag = client.head("/video.bin").headers["ETag"]
+
+    answers = [
+        client.head("/video.bin"),
+        client.get("/video.bin", headers={"If-None-Match": etag}),
+        client.get("/video.bin", headers={"Range": "bytes=200000-"}),
+    ]
+
+    assert [answer.status_code for answer in answers] == [200, 304, 416]
+    assert watched.opened == 0
 
 
 def _escape_site_app(caplog, app_map_func=None):

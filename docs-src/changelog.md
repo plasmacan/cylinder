@@ -40,6 +40,11 @@ upgrade.
 
 ### Fixed since 0.8.0
 
+-   **A `Range` request reads the part of a file that it is sent.** `static_file` read a file from its
+    start up to the end of the range, and sent the range alone. Where it was measured, a request for the
+    last 864 bytes of a file of 64 megabytes read all of it, which is what a player asks for when a visitor
+    skips to the end of a video. The file is now read from the first byte of the range. What a client is
+    sent is as it was.
 -   **A handler file is run when its turn comes, and not when it is found.** Cylinder ran the code outside
     `main()` of every file of a request, the page and the late hooks among them, before the `main()` of the
     first early hook. So the top of a page ran for a request that an early hook then turned away. And a

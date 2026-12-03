@@ -628,15 +628,23 @@ def static_file(request, response, abort):
     response.set_etag(f"{stat.st_mtime_ns:x}-{stat.st_size:x}")
     # a browser has to ask before it reuses its copy, so that an edited file is never shown stale
     response.cache_control.no_cache = True
-    response.response = read_file_in_chunks(path)
     # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416
     response.make_conditional(request, accept_ranges=True, complete_length=stat.st_size)
+    # The body is set after make_conditional(), which cuts a Range out of a body that is already there
+    # by reading it from the start. So the file is read from the first byte that is asked for.
+    start, stop = 0, stat.st_size
+    if response.status_code == 206:  # noqa: PLR2004
+        start, stop = response.content_range.start, response.content_range.stop
+    response.response = read_file_in_chunks(path, start, stop - start)
     return response
 
 
-def read_file_in_chunks(file_path, chunk_size=16384):
+def read_file_in_chunks(file_path, start, length, chunk_size=16384):
+    """Yield length bytes of a file, from the byte at start. The file is opened when the first is asked for."""
     with open(file_path, "rb") as f:
-        while data := f.read(chunk_size):
+        f.seek(start)
+        while length and (data := f.read(min(chunk_size, length))):
+            length -= len(data)
             yield data
 
 
