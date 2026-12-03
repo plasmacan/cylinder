@@ -46,6 +46,7 @@ import waitress
 
 def app_map(request):
     # (directory that holds the webapps, webapp name, optional dict of extra handler parameters)
+    # the webapp name is one name and never a path: directories go into the first value
     return "my_webapps", "webapp1", {"config": config}
 
 app = cylinder.get_app(app_map)
@@ -138,8 +139,9 @@ A handler returns the `response` it was given, or a `str` or `bytes` to use as t
 8.  **A file is public only where a handler serves it.** To serve the files in a directory, write
     `<dir>.tree.get.py` beside it with the one line `from cylinder import static_file as main`. To serve
     one file, write `<filename>.page.get.py` beside it with the same line. Give files for the browser a
-    directory of their own, such as `assets`, and do not serve the whole site unless asked. Python files,
-    hidden paths, and links are never sent. Templates, databases, and configuration go beside the webapp
+    directory of their own, such as `assets`, and do not serve the whole site unless asked. Handler files,
+    hidden paths, and links are never sent. Any other Python file beneath such a handler is sent, as a
+    script for the browser is. Modules, templates, databases, and configuration go beside the webapp
     directory, not in it. To set headers on files, call `static_file(request, response, abort)` from a
     `main()` of your own and change the response it returns.
 9.  **Match the case and the spelling of the URL.** Matching is case-sensitive on every operating system,
@@ -222,7 +224,7 @@ the directory that contains the webapps directory.
 | `404` for a URL that ends in a slash            | A page is served without one: request `/about`              |
 | `405` for one method                            | No file for that method; `Allow` lists the ones with a file |
 | `404` for a dynamic path such as `/users/123`   | No `users/{user_id}.page.get.py`, or a file is named `123`  |
-| `404` beneath a handler after an upgrade        | It asks for `remainder` but is not named `.tree.`           |
+| `404` beneath a handler                         | It asks for `remainder` but is not named `.tree.`           |
 | Unknown URLs return `200`                       | A `.tree.` handler above them does not check `remainder`    |
 | `500` with "more than one placeholder"          | Two different `{names}` in one directory                    |
 | `500` with "has the name of another parameter"  | A placeholder named like a built-in or `app_map()` extra    |
@@ -230,7 +232,6 @@ the directory that contains the webapps directory.
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
 | `500` with "shallow=True"                       | The body was read outside a page handler; see rule 5        |
 | An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
-| `500` with "is named for a method"              | A hook has its old name; name it `<name>.hook.early.py`     |
 | A file that exists is passed over               | It is a symbolic link, or below one; links are not followed |
 | `404` for an image, stylesheet, or script       | No handler serves files there; see rule 8                   |
 | A module-level cache is always empty            | It is in a handler file, which runs on every request        |
@@ -262,6 +263,8 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
 -   Every filename, parameter, and option in tables:
     <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>
 -   A pre-deployment checklist: <https://plasmacan.github.io/cylinder/_sources/security.md.txt>
+-   Why Cylinder itself is written the way it is, for work on the framework and not on an app:
+    <https://plasmacan.github.io/cylinder/_sources/design.md.txt>
 -   What changed between versions: <https://plasmacan.github.io/cylinder/_sources/changelog.md.txt>
 -   What changed before 0.5.0: <https://plasmacan.github.io/cylinder/_sources/changelog-older.md.txt>
 

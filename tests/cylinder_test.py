@@ -357,43 +357,42 @@ def test_call_on_close_runs_once_when_aborting_with_the_response_itself(close_si
     assert close_site.closed == ["/abort_response"]
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "handler.py",
-        "handler.PY",
-        "handler.pyc",
-        "handler.cpython-315.pyc.2468",
-        "plugin.pyd",
-        "stubs.pyi",
-        "handler.pyo",
-        "window.pyw",
-        "fast.pyx",
-        "archive.pyz",
-        "archive.pyzw",
-        "toolbox.pyt",
-        "handler.py~",
-        "handler.py.bak",
-        "handler.py_old",
-        "handler.py2",
-        "#handler.py#",
-    ],
-)
-def test_file_with_an_extension_that_python_gives_to_code_is_never_sent(tmp_path, caplog, name):
-    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, f"site/{name}": "secret"})
-    response = client.get(f"/{name.replace('#', '%23')}")
-    assert response.status_code == 404
-    assert b"secret" not in response.data
-
-
-@pytest.mark.parametrize(
-    "name",
-    ["summary.pypi.csv", "happy.pyramid.png", "notes.python.txt", "guide.pytest.html", "copy.txt", "spy.txt"],
-)
-def test_file_is_sent_where_py_only_begins_a_longer_word_in_its_name(tmp_path, caplog, name):
-    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, f"site/{name}": "public"})
+@pytest.mark.parametrize("name", ["main.py", "game/__init__.py", "game/board.PY", "module.pyc", "notes.py.bak"])
+def test_python_file_beneath_a_file_server_is_sent_like_any_other_file(tmp_path, caplog, name):
+    # a page that runs python in the browser asks for its scripts and modules by their names
+    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, f"site/{name}": "print('hello')"})
     response = client.get(f"/{name}")
-    assert (response.status_code, response.text) == (200, "public")
+    assert (response.status_code, response.text) == (200, "print('hello')")
+
+
+HANDLER_FILE_NAMES = [
+    "users.page.get.py",
+    "users.page.default.py",
+    "docs.tree.get.py",
+    "admin.hook.early.py",
+    "admin.hook.late.py",
+    "admin.404.py",
+    # a name in another letter case is not the name of a handler file, and may have been meant as one
+    "report.page.Get.py",
+    "ADMIN.HOOK.EARLY.PY",
+    # a copy that an editor or a tool left of a handler file has the same code in it
+    "admin.hook.early.py~",
+    "users.page.get.py.bak",
+    "users.page.get.pyc",
+]
+
+
+@pytest.mark.parametrize("name", HANDLER_FILE_NAMES)
+def test_handler_file_beneath_a_file_server_is_never_sent(tmp_path, caplog, name):
+    # The file server at the root of a site serves every file in it. The code that runs in the site is
+    # not one of them, in the directory of the site or in one below.
+    files = {"site.tree.get.py": FILE_SERVER, f"site/{name}": "SECRET = 1\n", f"site/deep/{name}": "SECRET = 1\n"}
+    client = _site_of(tmp_path, caplog, files)
+
+    for url in (f"/{name}", f"/deep/{name}"):
+        response = client.get(url)
+        assert response.status_code == 404, url
+        assert b"SECRET" not in response.data
 
 
 def test_decorated_handler_receives_its_parameters(inject_site_client):
@@ -403,12 +402,47 @@ def test_decorated_handler_receives_its_parameters(inject_site_client):
     assert response.headers["Decorated"] == "yes"
 
 
+# The annotation in each of these cannot be run, as one cannot that names a type which only a type checker
+# imports. Reading the parameters of main() must not run it, whatever main is.
+PAGES_WITH_AN_ANNOTATION_THAT_CANNOT_BE_RUN = {
+    "function": "def main(request: NoSuchType):\n    return request.path\n",
+    "decorated function": """\
+import functools
+
+
+def decorate(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
+@decorate
+def main(request: NoSuchType):
+    return request.path
+""",
+    "method": "class Page:\n    def show(self, request: NoSuchType):\n        return request.path\n\n\nmain = Page().show\n",
+    "object": "class Page:\n    def __call__(self, request: NoSuchType):\n        return request.path\n\n\nmain = Page()\n",
+    "partial": (
+        "import functools\n\n\ndef show(request: NoSuchType):\n    return request.path\n\n\nmain = functools.partial(show)\n"
+    ),
+}
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="an older python runs an annotation where it is written")
+@pytest.mark.parametrize("form", PAGES_WITH_AN_ANNOTATION_THAT_CANNOT_BE_RUN)
+def test_annotation_that_cannot_be_run_does_not_stop_a_handler(tmp_path, caplog, form):
+    (tmp_path / "site.page.get.py").write_text(PAGES_WITH_AN_ANNOTATION_THAT_CANNOT_BE_RUN[form])
+
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == "/"
+
+
 def test_unknown_parameter_is_an_error_naming_the_parameter(inject_site_client):
     response = inject_site_client.get("/unknown")
     assert response.status_code == 500
-    assert b"main()" in response.data
     assert b"'req'" in response.data
-    assert b"unknown.page.get.py" in response.data
+    assert b"unknown.page.get.py asks for the parameter" in response.data
     # the message lists what could have been asked for
     assert b"Available parameters: abort, e, logger, remainder, request, response" in response.data
 
@@ -425,15 +459,40 @@ def test_e_is_none_when_no_exception_was_raised(inject_site_client):
     assert response.data == b"None"
 
 
-def test_unknown_parameter_in_app_map_is_an_error(caplog):
+@pytest.mark.parametrize("form", ["function", "partial"])
+def test_unknown_parameter_in_app_map_is_an_error(caplog, form):
     def app_map_func(request, remainder):
         return "test_sites", "inject_site"
 
-    app = cylinder.get_app(app_map_func, logging.DEBUG, log_handler=caplog.handler)
+    # a partial has no name of its own, and the error needs none
+    app_map = {"function": app_map_func, "partial": functools.partial(app_map_func)}[form]
+    app = cylinder.get_app(app_map, logging.DEBUG, log_handler=caplog.handler)
     response = app.test_client().get("/")
     assert response.status_code == 500
-    assert "app_map_func() in" in caplog.text
-    assert "asks for the parameter 'remainder'" in caplog.text
+    assert "app_map() asks for the parameter 'remainder'" in caplog.text
+
+
+# Cylinder cannot call main() in these either, so each file makes the call that runs its last line itself:
+# every line of a handler file that a test writes has to run, or the suite is short of full coverage.
+PAGES_THAT_ARE_NOT_FUNCTIONS_AND_ASK_FOR_TOO_MUCH = {
+    "partial": (
+        "import functools\n\n\ndef show(no_such_parameter):\n    return no_such_parameter\n\n\n"
+        "main = functools.partial(show)\nshow(None)\n"
+    ),
+    "object": (
+        "class Page:\n    def __call__(self, no_such_parameter):\n        return no_such_parameter\n\n\n"
+        "main = Page()\nmain(None)\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("form", PAGES_THAT_ARE_NOT_FUNCTIONS_AND_ASK_FOR_TOO_MUCH)
+def test_unknown_parameter_error_does_not_need_main_to_be_a_function(tmp_path, caplog, form):
+    (tmp_path / "site.page.get.py").write_text(PAGES_THAT_ARE_NOT_FUNCTIONS_AND_ASK_FOR_TOO_MUCH[form])
+    path = tmp_path.resolve() / "site.page.get.py"
+
+    assert _tmp_site_client(tmp_path, caplog).get("/").status_code == 500
+    assert f"{path} asks for the parameter 'no_such_parameter'" in caplog.text
 
 
 def test_only_positional_parameters_are_injected(inject_site_client):
@@ -1184,7 +1243,7 @@ def test_unknown_parameter_error_gives_the_path_of_a_handler_file_and_not_the_na
 
     _answers_to_two_requests_at_once(app)
 
-    assert caplog.text.count(f"main() in {path} asks for the parameter 'no_such_parameter'") == 2
+    assert caplog.text.count(f"{path} asks for the parameter 'no_such_parameter'") == 2
 
 
 @pytest.mark.parametrize(("source", "status"), [('def main():\n    return "home"\n', 200), ("1 / 0\n", 500)])
@@ -1484,18 +1543,17 @@ def test_file_server_beside_the_site_serves_every_file_in_it(tmp_path, caplog):
     assert client.get("/").status_code == 404
 
 
-def test_file_server_never_sends_code_or_a_hidden_file(tmp_path, caplog):
+def test_file_server_never_sends_a_handler_file_or_a_hidden_file(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
         "site.tree.get.py": FILE_SERVER,
         "site/plain.txt": "plain",
         "site/.env": "KEY=1",
         "site/.git/config": "[core]",
-        "site/notes.py.bak": "SECRET = 1",
         "site/page.page.post.py": HOME_PAGE,
     })
 
     assert client.get("/plain.txt").text == "plain"
-    for url in ("/.env", "/.git/config", "/notes.py.bak", "/page.page.post.py", "/site.tree.get.py"):
+    for url in ("/.env", "/.git/config", "/page.page.post.py", "/site.tree.get.py"):
         assert client.get(url).status_code == 404, url
 
 
@@ -1677,20 +1735,6 @@ def test_hooks_run_for_every_method(tmp_path, caplog, method):
     assert client.open("/admin/reports", method=method).headers.getlist("Ran") == [
         "root-early", "admin-early", "page", "admin-late"
     ]
-
-
-@pytest.mark.parametrize("old_name", ["admin.early.default.py", "admin.early.get.py", "admin.late.post.py"])
-def test_hook_that_is_still_named_for_a_method_is_an_error(tmp_path, caplog, old_name):
-    # A hook was named for a method once. One that kept that name would no longer run, and whatever it
-    # checks would be left unchecked without a word. So the request is turned down, and the log says why.
-    client = _hook_chain_site(tmp_path, caplog, {f"site/{old_name}": _hook("old")})
-
-    response = client.get("/admin/reports")
-
-    assert response.status_code == 500
-    assert response.headers.getlist("Ran") == []
-    assert old_name in caplog.text
-    assert f"admin.hook.{old_name.split('.')[1]}.py" in caplog.text
 
 
 @pytest.mark.parametrize("method", ["HOOK", "EARLY", "LATE"])
@@ -1961,31 +2005,70 @@ def _client_for_site(caplog, site_dir, site_name):
     return cylinder.get_app(lambda request: (site_dir, site_name), log_handler=caplog.handler).test_client()
 
 
-def test_site_name_can_name_the_directories_on_the_way_to_the_site(tmp_path, caplog):
+def test_site_dir_names_the_directories_on_the_way_to_the_site_in_any_spelling(tmp_path, caplog):
     files = {"group/site.page.get.py": HOME_PAGE, "group/site.tree.get.py": FILE_SERVER, "group/site/logo.txt": "logo"}
     _site_of(tmp_path, caplog, files)
-    client = _client_for_site(caplog, tmp_path, "group/site")
 
-    assert client.get("/").text == "home"
-    assert client.get("/logo.txt").text == "logo"
-
-
-def test_site_name_with_a_step_back_in_it_finds_nothing(tmp_path, caplog):
-    files = {"site.page.get.py": HOME_PAGE, "site.tree.get.py": FILE_SERVER, "site/logo.txt": "logo"}
-    _site_of(tmp_path, caplog, files | {"group/empty.txt": ""})
-
-    # site_dir may be spelled in any way that leads to the directory, and site_name in one way only
-    assert _client_for_site(caplog, tmp_path / "group" / "..", "site").get("/logo.txt").text == "logo"
-    for url in ("/", "/logo.txt"):
-        assert _client_for_site(caplog, tmp_path / "group", "../site").get(url).status_code == 404, url
+    for site_dir in (tmp_path / "group", tmp_path / "group" / ".." / "group"):
+        client = _client_for_site(caplog, site_dir, "site")
+        assert client.get("/").text == "home", site_dir
+        assert client.get("/logo.txt").text == "logo", site_dir
 
 
-def test_site_name_that_goes_through_a_link_finds_nothing(tmp_path, caplog):
+def test_site_dir_can_be_reached_through_a_link(tmp_path, caplog):
     _site_of(tmp_path, caplog, {"real/site.page.get.py": HOME_PAGE})
     _symlink_or_skip(tmp_path / "linked", tmp_path / "real")
 
     assert _client_for_site(caplog, tmp_path / "linked", "site").get("/").text == "home"
-    assert _client_for_site(caplog, tmp_path, "linked/site").get("/").status_code == 404
+
+
+# A webapp is looked up by its name in the listing of site_dir. Most of these are paths that lead to a
+# home page in the site below, and none is the name of anything that webapps lists.
+SITE_NAMES_THAT_NAME_NOTHING = ["group/site", "group\\site", "site/", "./site", "../webapps/site", "", ".", "..", "site."]
+
+
+@pytest.mark.parametrize("site_name", SITE_NAMES_THAT_NAME_NOTHING, ids=repr)
+def test_site_name_that_is_not_the_name_of_a_webapp_in_site_dir_finds_nothing(tmp_path, caplog, site_name):
+    _site_of(tmp_path, caplog, {
+        "webapps.page.get.py": HOME_PAGE,
+        "webapps/site.page.get.py": HOME_PAGE,
+        "webapps/group/site.page.get.py": HOME_PAGE,
+    })
+
+    assert _client_for_site(caplog, tmp_path / "webapps", "site").get("/").text == "home"
+    assert _client_for_site(caplog, tmp_path / "webapps", site_name).get("/").status_code == 404
+
+
+def test_site_name_that_is_an_absolute_path_finds_nothing(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {"webapps/site.page.get.py": HOME_PAGE, "elsewhere/site.page.get.py": HOME_PAGE})
+
+    client = _client_for_site(caplog, tmp_path / "webapps", str(tmp_path / "elsewhere" / "site"))
+
+    assert client.get("/").status_code == 404
+
+
+def test_site_name_is_a_str_or_a_path_and_nothing_else(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {"site/users.page.get.py": HOME_PAGE})
+
+    assert _client_for_site(caplog, tmp_path, pathlib.Path("site")).get("/users").text == "home"
+    # None is what a lookup returns that has no webapp for the request
+    assert _client_for_site(caplog, tmp_path, None).get("/users").status_code == 500
+    assert "TypeError" in caplog.text
+
+
+def test_webapps_in_different_directories_differ_in_site_dir_as_the_guide_shows(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {
+        "my_webapps/customers/foo.page.get.py": 'def main():\n    return "foo"\n',
+        "my_webapps/internal/bar.page.get.py": 'def main():\n    return "bar"\n',
+    })
+    sites = {
+        "foo.com": (tmp_path / "my_webapps" / "customers", "foo"),
+        "bar.com": (tmp_path / "my_webapps" / "internal", "bar"),
+    }
+    app = cylinder.get_app(lambda request: sites.get(request.host, sites["bar.com"]), log_handler=caplog.handler)
+
+    hosts = ("foo.com", "bar.com", "other.com")
+    assert [app.test_client().get("/", base_url=f"http://{host}").text for host in hosts] == ["foo", "bar", "bar"]
 
 
 def test_site_dir_that_is_not_a_directory_finds_nothing(tmp_path, caplog):

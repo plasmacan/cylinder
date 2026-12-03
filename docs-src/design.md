@@ -1,0 +1,171 @@
+# Design notes
+
+Cylinder is [one file](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py). This page is for
+someone who reads or changes that file. The comments in the file say what the code does. This page says why
+it is written that way, where the reason is longer than a comment should be: what was measured, and what
+was considered and not done.
+
+How to use Cylinder is in the guide, and what it promises is in the [reference](reference.md).
+
+## A request from start to finish
+
+`get_app()` returns the function `app()`, which a WSGI server calls for every request. It:
+
+1.  calls `app_map()`, which chooses the site
+2.  walks from the site down the URL, in `get_levels()`
+3.  finds the hooks and the page for the request, in `get_processors()`
+4.  runs the early hooks and then the page, each through `process_module()`
+5.  turns whatever was raised into a response, in `handle_error()`
+6.  runs the late hooks
+7.  logs the request and returns the response
+
+[The order a request runs in](reference.md#the-order-a-request-runs-in) says the same from the outside.
+
+## A name is looked up in a listing
+
+To find the file for a URL, Cylinder never asks the filesystem whether a name is there. It reads the
+directory, in `list_directory()`, and looks the name up in what it read.
+
+A filesystem often opens a file by more than one spelling of its name: in another letter case on Windows
+and macOS, and on Windows by a short name or with a dot added to the end. If a name from a URL were handed
+to the filesystem, `/ADMIN/report` could be served without the hook that was written for `/admin`. A
+listing has each name once, in the spelling it has on disk. So a file is found by one URL only, and it does
+not matter which other spellings the filesystem would accept.
+
+Four more things follow from this.
+
+-   **Nothing is found through a link.** A listing leaves links out. A symbolic link that is not followed
+    is neither a file nor a directory. A junction on Windows is called a directory, so `is_windows_link()`
+    looks at its tag, which comes with the listing and costs no second question to the disk.
+-   **The directory that holds a site may be spelled in any way, and nothing below it may.** Nothing lists
+    that directory, where every search starts, so `site_dir` is resolved with `os.path.realpath()`. The
+    site is the first name that is looked up, in the listing of `site_dir`.
+-   **The name of a site is one name, and not a path.** `site_name` is looked up in the listing of
+    `site_dir` as it is, so a path finds nothing. If it were joined to `site_dir` as a path, a site could
+    start below the hooks at its root, or outside `site_dir`, and the directories in the path would be the
+    one thing that the filesystem is asked about where everything else is looked up in a listing.
+-   **A request sees one state of each directory.** `get_levels()` reads each directory on the way down
+    once, and everything that is looked up afterwards is looked up in what it read.
+
+The walk stops at the first segment of the URL that is not a directory under that exact name. So the work
+that a request causes depends on how deep the site is, and not on how long a URL a client sends.
+
+Two details of the walk are there because of Windows:
+
+-   A path is built as a string, and not with `os.path.join()` or the `/` of `pathlib`. Both read a name
+    such as `D:foo` as a path on another drive, and `C:foo` as plain `foo`.
+-   `os.path.realpath()` is called directly. `pathlib.Path.resolve()` calls it too, and was measured to
+    take half as long again.
+
+## What a file server does not send
+
+`static_file()` sends the file at the path of the URL, unless it is hidden, a link, or a handler file.
+
+**A Python file is sent.** A file is public only where a handler serves it, so a rule against every Python
+file guards little that the handler's place does not, and it keeps a page from loading Python that runs in
+the browser.
+
+**A handler file is not sent, and neither is a copy of one.** The one-line file server at the root of a
+site serves every file in the site. With every Python file let through, it sent the source of the hook at
+`/admin.hook.early.py`, and of every page. A section that is mostly files, with one page of its own, is as
+natural a layout, and its file server sent the source of that page. So a name that has the suffix of a
+handler file anywhere in it, in any letter case, is not sent: `handler_source` is the check.
+
+## What is kept between requests
+
+Two things are, and both are speed-ups that change nothing a client can see:
+
+-   the compiled code of each handler file, in `get_code()`, kept until the modification time or the size
+    of the file changes
+-   the listing of each directory, in `load_directory()`, kept until the modification time of the directory
+    changes
+
+This is what they are worth. The times are for one request that passes two early hooks, a page two
+directories down, and a late hook, in microseconds, measured in December 2026 on one machine with Python
+3.12.
+
+|                                          | Linux | Windows |
+| ---------------------------------------- | ----- | ------- |
+| As it is                                 | 151   | 527     |
+| Handler files compiled for every request | 384   | 1182    |
+| Directories listed for every request     | 205   | 712     |
+
+**The code is not taken from Python's own bytecode cache.** That cache compares modification times in whole
+seconds, so it misses an edit that keeps the length of a file and is made within a second of the last one.
+
+**Nothing is kept that was read in the last two seconds.** A filesystem stamps a change from a clock that
+moves in steps, and a second change in the same step leaves the time as it was. The step was measured at 4
+milliseconds on Linux with ext4 and at under 1 on Windows with NTFS, and it is one or two seconds on some
+older filesystems. Without the wait, a request that comes between two changes keeps what it read, and the
+second change is not seen until there is a third. Where a page was added to a directory, then requested,
+and then its hook was added, the page was served without the hook in 262 of 300 tries on Linux, and in 2 of
+300 on Windows. `is_settled()` is the check.
+
+**The module of a handler file is not kept.** The code is compiled once and run for every request. A module
+that was kept would be faster, and a variable at the top of a handler file would then be shared by every
+request and every user. Data that leaks from one request to another is too easy to write and too hard to
+notice, so each request gets a module of its own.
+[What belongs at the top of a handler file](handlers.md#what-belongs-at-the-top-of-a-handler-file) says
+what follows from that.
+
+## A handler file as a module
+
+While the top-level code of a handler file runs, its module is in `sys.modules` under its `__name__`. Code
+that makes a class often looks there for the module of the class. `dataclasses` does, to read an annotation
+that is a string, and every annotation is one in a file that starts with
+`from __future__ import annotations`. Without the entry, such a dataclass fails on Python 3.10 to 3.13 with
+`AttributeError: 'NoneType' object has no attribute '__dict__'`, and on 3.15 it takes a `ClassVar` for a
+field without a word. The entry is taken out again when the code has run.
+
+Two requests can run the top-level code of one file at once, and `sys.modules` has room for one module
+under a name. The second module is named for the path with a number after it, such as
+`users.page.get.py#2`. Three other ways were looked at:
+
+-   **A lock for each file**, so that the name is always the path. A lock around code that runs for every
+    request is taken on every request. A hook at the root of a site is on the path of every URL, so one
+    hang at the top of that file would stop the whole site, and a hang that happens once would hold every
+    later request until a restart.
+-   **A new name for every request.** Some things are kept under the name of a module for as long as the
+    process runs, as the logger that `logging.getLogger(__name__)` makes is. Each request would leave one
+    behind.
+-   **One name, and no lock.** The second request then finds the module of the first, which may not have
+    run as far. A `ClassVar` was taken for a field that way on Python 3.12 and on 3.15.
+
+Cylinder's own log lines and errors name a handler file by its `__file__`, which has no number.
+
+## Parameters are read with inspect.signature()
+
+`run_func_with_dict()` reads the parameters of every `main()` and `app_map()` with `inspect.signature()`,
+whatever it is: a function, a decorated function, a method, a partial, or an object that can be called.
+
+-   **A faster reader for plain functions was taken out.** It read the parameters from the function itself.
+    With it, the request in the table above took 104 to 121 microseconds on Linux in place of 140 to 146,
+    and 611 to 633 on Windows in place of 687 to 722. It was a second way to do one thing, with a rule of
+    its own for when it applied, and one way is less to read and to get wrong.
+-   **No annotation is run.** Since Python 3.14 an annotation is not run where it is written.
+    `inspect.signature()` runs it, and fails with a `NameError` on one that names a type which only a type
+    checker imports, unless it is asked for the annotations as text. `signature_options` asks for that.
+-   **`signature_options` is one expression.** The module that names the format is not there before Python
+    3.14, and an `if` around an import would leave a line that does not run on one Python or the other. CI
+    asks for every line to run on each Python that it tests with.
+
+## Logging
+
+-   **A record is written by the thread that logs it.** Handing each record to a thread of its own was
+    tried, and cost more than writing it. [A slow log handler](operations.md#a-slow-log-handler) shows what
+    to do for a handler that waits.
+-   **A request ID is random.** It is not taken from the clock, because requests in other threads and
+    worker processes can start in the same instant, and each needs an ID of its own.
+-   **Times are measured with `time.perf_counter()`.** The system clock can be set while a request runs.
+    `time.monotonic()` cannot, but before Python 3.13 it moves in steps of about 16 milliseconds on
+    Windows.
+
+## What the code is held to
+
+-   **It stays small.** A test counts the lines of code in `src/cylinder.py` and fails when they reach the
+    number that the README gives.
+-   **The tests call `get_app()` and nothing else in the module.** Everything inside can be rearranged
+    without touching a test, and a change that a client could see fails one.
+-   **CI runs on Linux, Windows, and macOS**, because what a name matches is decided by the filesystem.
+
+The [contributing guide](general/contributing.md) has the rest.

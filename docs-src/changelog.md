@@ -7,13 +7,36 @@ upgrade.
 
 ### Changed since 0.8.0
 
+-   **`site_name` is the name of one webapp, and not a path.** The second value that `app_map()` returns
+    was joined to the first as a path, so it could be `"group/site"`, an absolute path, or empty. A path
+    could start a site below the hooks at its root, an absolute one served a directory outside `site_dir`,
+    and a directory in it could be found in another letter case where the filesystem ignores case. The name
+    is now looked up as it is in the listing of `site_dir`, as every other name is looked up in a listing,
+    so a path finds nothing. Webapps in different directories differ in `site_dir`: see
+    [Several sites from one process](routing.md#several-sites-from-one-process).
+-   **A Python file beneath a file server is sent, and a handler file is not.** `static_file` sent no file
+    with an extension that Python gives to code. The rule is from the time when a file was sent wherever it
+    lay, and it kept a page from loading Python that runs in the browser, as
+    [Brython](https://brython.info/) does. What is never sent now is the code that runs in the site: a file
+    with the name of a page handler, a hook, or an error handler, and a copy of one such as
+    `admin.hook.early.py~`. Any other Python file is a file like any other, so a module of your own is sent
+    where a handler serves the directory that it is in. See
+    [What is never served](static-files.md#what-is-never-served).
+-   **The parameters of every `main()` and `app_map()` are read with `inspect.signature()`.** A plain
+    function was read in a faster way of Cylinder's own, which is gone: it was a second way to do one
+    thing. A request takes longer for it, by about a quarter on Linux and an eighth on Windows where it was
+    measured, which was 25 to 35 microseconds and 75 to 90.
+-   **A file with the name that a hook once had is a file like any other.** A file such as
+    `admin.early.default.py` was an error, and every request that looked in its directory got a `500`. That
+    check is gone, with the rest of what was there only for someone who comes from an older release.
 -   **An app has no `abort` and no `global_proxy` attribute.** The app that `get_app()` returns had four
     attributes, and the [reference](reference.md#get_app-options) listed two of them: `test_client()` and
     `logger`. Of the other two, `app.global_proxy` was there for Cylinder's own tests, which no longer read
     it, and `app.abort` was how the app kept the `abort` that it passes to handlers. Both are gone, so the
-    app has the two attributes that the reference lists. **If your code calls `app.abort`, ask for
-    [`abort`](handlers.md#handler-parameters) as a parameter of the handler. Nothing takes the place of
-    `app.global_proxy`.**
+    app has the two attributes that the reference lists.
+-   **The module says its version, and nothing else about itself.** `cylinder.__author__`, `__credits__`,
+    `__email__`, `__status__`, `__license__`, and `__copyright__` are gone. The package metadata has the
+    authors and the license, and two of the six disagreed with it. `cylinder.__version__` is as it was.
 
 ### Fixed since 0.8.0
 
@@ -28,6 +51,17 @@ upgrade.
     that clock was corrected in between, as a time service corrects it, the time in the log was too long,
     too short, or less than zero. The times in the log, for each request and for each handler file, are now
     measured with `time.perf_counter()`.
+-   **An annotation that cannot be run no longer stops a handler that is not a plain function.** Since
+    Python 3.14 an annotation is run when something asks for it, and not where it is written. For a
+    `main()` or an `app_map()` that is a decorated function, a method, a partial, or an object that can be
+    called, Cylinder asked. So one with an annotation that names a type which only a type checker imports
+    got a `500` for every request. Cylinder now reads the parameters without running the annotations. A
+    plain function was not affected.
+-   **The error for [a parameter that is not there](handlers.md#asking-for-something-that-is-not-there)
+    does not need the function to have a name.** For a `main()` or an `app_map()` that is a partial or an
+    object that can be called, the message could not be built, and an `AttributeError` took its place. The
+    message now starts with the path of the handler file, or with `app_map()`, and asks the function for
+    nothing.
 
 ### Documentation since 0.8.0
 
@@ -37,6 +71,12 @@ upgrade.
     [security checklist](security.md#behind-a-proxy) says so too.
 -   The contributing guide describes a third job in CI, which runs the tests on Windows and on macOS. The
     tests for junctions and for names in another letter case ran only on the machine of whoever ran them.
+-   [Design notes](design.md) is a new page for someone who reads or changes the framework itself. It says
+    why the code is written the way it is, with what was measured and what was considered and not done: why
+    a name is looked up in a listing, what is kept between requests, and why a handler file is run for
+    every request. The longer of those reasons were comments in the code, and the code is shorter for it.
+-   The home page no longer keeps a link target for each section that the README of v0.2.3 links to, and
+    the pages no longer say what to do with a hook that still has the name it had before 0.7.0.
 
 ## 0.8.0
 

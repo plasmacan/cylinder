@@ -7,9 +7,10 @@ internet.
 
 ## A file is public only where a handler serves it
 
-No file in a webapp directory is sent to a client unless a page handler sends it. Python files are code:
-they run, and they are never sent. Any other file is sent only beneath a handler file that uses Cylinder's
-own [`static_file`](static-files.md), and a file anywhere else in the tree gets a `404`.
+No file in a webapp directory is sent to a client unless a page handler sends it. Handler files are code:
+they run, and their source is never sent. Any other file, a Python file included, is sent only beneath a
+handler file that uses Cylinder's own [`static_file`](static-files.md), and a file anywhere else in the
+tree gets a `404`.
 
 So there is one thing to check before deploying: each handler that serves files, and what is beneath it.
 
@@ -20,6 +21,7 @@ So there is one thing to check before deploying: each handler that serves files,
 
 These still go beside the webapp directory, not inside it, so that no handler added later can publish them:
 
+-   Python modules that your handlers import
 -   databases, such as a `.sqlite` file
 -   templates, if they contain logic or comments you would not publish
 -   configuration, credentials, or key files
@@ -71,10 +73,6 @@ method is left out of a check that a hook makes, and no file beside a hook can a
 
 -   A hook that lets some requests through says which ones in its own code, such as
     `if request.method == "OPTIONS": return response`. Read every such line as an exception to the check.
--   A file that is still named as a hook used to be, for a method, is an error and is not passed over. With
-    `admin.early.default.py` in a directory, every request that looks in that directory gets a `500`, and
-    the log says what to name the file. A hook that was not renamed therefore cannot stop checking without
-    anyone noticing.
 -   Keep a hook as a file of its own. Cylinder [passes over links](static-files.md#what-is-never-served),
     so a hook that is a symbolic link does not run. To share a check between sections, import it from a
     module.
@@ -114,7 +112,9 @@ def app_map(request):
 
 Never build the webapp name or directory from a value in the request, such as the `Host` header or a query
 parameter. Those are chosen by the client, and a crafted value could point Cylinder at a directory you did
-not mean to serve.
+not mean to serve. Cylinder looks the webapp name up in the directory as one name, so a name with a path in
+it finds nothing and cannot lead out of the directory. It can still name another webapp in it, and the
+directory is used as it is given.
 
 ## Redirect only where you mean to
 

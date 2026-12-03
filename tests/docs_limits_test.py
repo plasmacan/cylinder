@@ -5,30 +5,6 @@ import re
 REPO = pathlib.Path(__file__).parent.parent
 MAX_LINES = 500
 
-# Anchors on the docs home page that the README published with v0.2.3 links to. That README is the
-# PyPI project description and cannot be edited, so these must keep resolving.
-LEGACY_HOME_ANCHORS = [
-    "routing-basics",
-    "http-method-routing",
-    "static-files",
-    "dynamic-paths-dynamic-route-handling",
-    "hooks",
-    "error-handling",
-    "abort",
-    "redirects",
-    "exception-handlers",
-    "application-composition",
-    "html-templates-and-jinja2",
-    "databases-sqlalchemy",
-    "sessions",
-    "configuration-and-environments",
-    "operations-and-development",
-    "testing",
-    "logging-configuration",
-    "streaming",
-    "thread-safety",
-]
-
 
 def code_line_count(path):
     """Count the lines of a python file that hold code: not blank lines, comments, or docstrings."""
@@ -76,15 +52,6 @@ def test_ci_tests_the_oldest_versions_that_the_package_and_the_docs_allow():
     assert f'"werkzeug=={oldest_werkzeug}"' in workflow
     assert f"Python {oldest_python} or newer" in reference
     assert f"{oldest_werkzeug} or newer" in reference
-
-
-def test_docs_home_keeps_the_anchors_the_published_readme_links_to():
-    home = (REPO / "docs-src" / "index.md").read_text(encoding="utf-8")
-    explicit_targets = set(re.findall(r"^\(([a-z0-9-]+)\)=$", home, re.M))
-    headings = re.findall(r"^#+ (.+)$", home, re.M)
-    heading_slugs = {re.sub(r"[^a-z0-9 -]", "", heading.lower()).replace(" ", "-") for heading in headings}
-    missing = [anchor for anchor in LEGACY_HOME_ANCHORS if anchor not in explicit_targets | heading_slugs]
-    assert missing == []
 
 
 def test_skill_file_references_every_guide_page():

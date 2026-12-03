@@ -43,8 +43,8 @@ the files beside it whose names start with `webapp1.`
 | A `.page.` handler serves its own path; a `.tree.` one, those beneath too    | [Dynamic paths][dynamic]     |
 | At the same path and method, `.page.` wins over `.tree.`                     | [Routing][match]             |
 | A name wins over a placeholder, and one placeholder is allowed per directory | [Placeholders][placeholder]  |
-| A file that is not Python is sent only where a page handler serves files     | [Static files][static]       |
-| Hidden paths and files with a Python extension in the name are never sent    | [What is never served][deny] |
+| A file is sent only where a page handler serves files                        | [Static files][static]       |
+| Hidden paths, handler files, and copies of handler files are never sent      | [What is never served][deny] |
 | Nothing is found through a symbolic link or a Windows junction               | [What is never served][deny] |
 | Matching is case-sensitive on every operating system                         | [Routing](routing.md)        |
 | A URL is served in one spelling: no stray slash, `.`, `..`, or backslash     | [One spelling][spelling]     |
@@ -112,7 +112,8 @@ See [Handlers](handlers.md#handler-parameters).
 
 -   `site_dir` is the directory that holds the webapps: an absolute path, or one relative to the working
     directory. A `str` or a `pathlib.Path`.
--   `site_name` is the name of the webapp.
+-   `site_name` is the name of the webapp: one name, and not a path. It is looked up in `site_dir` as it
+    is, so a path finds nothing. The directories on the way to the webapp go into `site_dir`.
 -   `extras` is a dictionary of [extra parameters](composition.md#extra-parameters-on-main).
 
 ## get_app options
@@ -164,7 +165,6 @@ Set this on the `cylinder` module before calling `get_app()`.
 | `500`  | An uncaught exception, an invalid return value, or an unavailable parameter |
 | `500`  | Two placeholders in one directory, or one with the name of a parameter      |
 | `500`  | `app_map()`, a hook, or an error handler reads the body without opting in   |
-| `500`  | A hook file still named for a method, as hooks were before 0.7.0            |
 | `404`  | The URL has no page handler for any method, or `static_file` has no file    |
 | `405`  | The URL has one, but not for the method of the request                      |
 | `501`  | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |

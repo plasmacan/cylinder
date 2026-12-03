@@ -33,8 +33,8 @@ my_webapps
     `GET /assets/site.css` returns the stylesheet and `GET /assets/img/logo.png` the image.
 -   A `.page.` handler serves the one file it is named for. `GET /robots.txt` returns the text file.
 -   The same line in `webapp1.tree.get.py`, beside the webapp's directory, serves every file in the site.
-    That is the model PHP made familiar. It makes every file you add public, so prefer a directory that
-    holds nothing but files for the browser.
+    That is the model PHP made familiar. It makes every file you add public, apart from the handler files
+    themselves, so prefer a directory that holds nothing but files for the browser.
 
 The `Content-Type` comes from the file extension, using Python's standard
 [`mimetypes`](https://docs.python.org/3/library/mimetypes.html) module. A `HEAD` request returns the same
@@ -164,19 +164,22 @@ handler is named `.get`, which also covers `HEAD`.
 Beneath a handler that serves files, three kinds of file are still not content, and Cylinder never sends
 them:
 
--   **Python files.** Any file whose name has an extension that Python gives to code, in any letter case:
-    `.py`, `.py` and one more letter, such as `.pyc` and `.pyz`, or `.pyzw`. The extension can be anywhere
-    in the name, as long as no letter follows it, so leftover copies of source such as `handler.py~`,
-    `handler.py.bak`, and `handler.py.orig` are covered too. A name where `.py` only begins a longer word,
-    such as `summary.pypi.csv`, is not a Python file, and is sent.
+-   **Handler files.** A file with the name of a page handler, a hook, or an error handler, such as
+    `users.page.get.py`, `admin.hook.early.py`, or `webapp1.404.py`. It is code that runs in the site, and
+    its source is never sent. The name counts in any letter case and anywhere in a filename, so a leftover
+    copy such as `admin.hook.early.py~` or `users.page.get.py.bak` is covered too.
 -   **Hidden files.** Any path with a segment that starts with a dot, such as `/.env` or `/.git/config`.
 -   **Links.** A symbolic link, or a junction on Windows, and everything reached through one. A link is
     passed over as code too: a handler or a hook that is a link does not run.
 
 A request for one of them gets a `404`, as a request for a file that is not there does.
 
-Every other file beneath a handler that serves files is content, and anyone can ask for it. Keep a file
-that is neither code nor content for visitors, such as a template, a database, or a configuration file, out
-of the directories that are served. Beside the webapp directory is the usual place for it.
-[Composing an application](composition.md) shows the layouts, and [Security](security.md) lists what to
-check before deploying.
+Every other file beneath a handler that serves files is content, and anyone can ask for it. That goes for a
+Python file too: a page that runs Python in the browser, as one does with [Brython](https://brython.info/),
+asks for `main.py` and the modules that it imports as it asks for a script. So a module that your handlers
+import is sent as well, where a handler serves the directory it is in.
+
+Keep a file that is not content for visitors, such as a module of your own, a template, a database, or a
+configuration file, out of the directories that are served. Beside the webapp directory is the usual place
+for it. [Composing an application](composition.md) shows the layouts, and [Security](security.md) lists
+what to check before deploying.

@@ -114,9 +114,8 @@ def main(req, response):
     ...
 ```
 
-raises a `TypeError` that names the function, its file, the parameter, and the parameters that are
-available. In a handler or hook that becomes a `500` response, so a typo shows up the first time the page
-is requested.
+raises a `TypeError` that names the file, the parameter, and the parameters that are available. In a
+handler or hook that becomes a `500` response, so a typo shows up the first time the page is requested.
 
 If a parameter is only sometimes available, such as an extra parameter that only some of your webapps
 provide, give it a default value. Cylinder uses the default when it has nothing to pass:

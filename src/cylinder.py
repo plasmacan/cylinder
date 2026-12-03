@@ -1,19 +1,9 @@
 """
-Cylinder is a small, opinionated WSGI web framework built on top of werkzeug.
+Cylinder is a small WSGI web framework built on werkzeug, in which the filesystem is the routing table: a
+URL is handled by the file whose path matches it.
 
-It is designed for developers who want web applications to stay simple,
-readable, and predictable. By keeping routing visible in the filesystem and avoiding unnecessary
-abstractions, Cylinder makes applications easier to reason about and easier to troubleshoot.
-
-Key features include:
-
-- File-based routing that reflects the URL structure on disk
-- Minimal configuration and explicit application wiring
-- Support for hooks, custom error handlers, and method-based routing via filenames
-
-Cylinder aims to provide just enough structure to guide development without
-hiding how the application works.
-
+This file is the whole framework. Its comments say what the code does. Where the reason for it is longer
+than a comment should be, it is in the design notes: https://plasmacan.github.io/cylinder/design/
 """
 
 import importlib.util
@@ -21,7 +11,6 @@ import inspect
 import logging
 import mimetypes
 import os
-import pathlib
 import re
 import secrets
 import sys
@@ -29,7 +18,7 @@ import time
 from datetime import datetime
 from types import SimpleNamespace
 import traceback
-from collections import deque
+from collections import namedtuple
 
 import werkzeug
 import werkzeug.http
@@ -37,36 +26,34 @@ import werkzeug.local
 import werkzeug.test
 import werkzeug.wsgi
 
-__author__ = "Chris Wheeler, Nick Gray"
-__copyright__ = "Copyright 2026, The Plasma Foundation Inc."
-__credits__ = ["Chris Wheeler", "Nick Gray"]
-__license__ = "Apache-2.0"
+# Copyright 2026, The Plasma Foundation Inc. Licensed under the Apache License 2.0.
 __version__ = "v0.8.0"
-__email__ = "Chris Wheeler <grintor@gmail.com>"
-__status__ = "Production"
 
 
 werkzeug_local = werkzeug.local.Local()
 global_proxy = werkzeug_local("global_proxy")
-# what the modules of each handler file used so far are made from, as {path: (version, spec, code)}; see
-# get_code()
+# the compiled code of each handler file used so far, as {path: (version, spec, code)}; see get_code()
 handler_code = {}
 # what follows the name in the filename of a page handler, a hook or an error handler
 handler_suffix = re.compile(r"\.(?:(?:page|tree)\.[^.]+|hook\.(?:early|late)|\d+)\.py$")
-# the filename of a hook as one was named when hooks were named for a method, as (name, early or late);
-# see list_directory()
-old_hook_file = re.compile(r"(.+)\.(early|late)\.[a-z]+\.py")
+# the same anywhere in a filename and in any letter case, as it is in admin.hook.early.py~, a copy of a hook
+handler_source = re.compile(handler_suffix.pattern.removesuffix("$"), re.IGNORECASE)
 # the filename of a page handler, as (name, kind, method): a method is put into it in lowercase letters
 page_file = re.compile(r"(.+)\.(page|tree)\.([a-z]+)\.py")
-# An extension that python gives to code, anywhere in a filename: ".py", ".py" and one more letter as in
-# .pyc and .pyz, or .pyzw. No letter follows it, so it is found in handler.py~ and handler.py.bak, which
-# are copies of source, and not in summary.pypi.csv, where ".py" only begins a longer word.
-python_extension = re.compile(r"\.py(?:zw|[a-z])?(?![a-z])", re.IGNORECASE)
-# every directory read so far, as {directory: (version, kinds, names, placeholders, pages)}; see
-# load_directory()
+# what is in a directory: see list_directory(), which makes one
+Listing = namedtuple("Listing", "kinds names placeholders pages")
+# every directory read so far, as {directory: (version, listing)}; see load_directory()
 directory_listings = {}
-# what load_directory() returns for a directory that has nothing in it
-nothing_listed = ({}, frozenset(), (), {})
+# the listing of a directory that has nothing in it, or that is not there
+nothing_listed = Listing({}, frozenset(), (), {})
+# Since python 3.14, inspect.signature() runs the annotations of a function unless it is asked for them
+# as text, and fails on one that names a type which only a type checker imports. The module that names
+# the format is not there before 3.14.
+signature_options = (
+    {"annotation_format": importlib.import_module("annotationlib").Format.STRING}
+    if sys.version_info >= (3, 14)
+    else {}
+)
 # On windows, the bit that is set in the tag of every reparse point that stands for another path, as a
 # symbolic link and a junction do. Microsoft calls such a tag a name surrogate.
 name_surrogate_bit = 0x20000000
@@ -92,20 +79,17 @@ def get_app(
 
     def app(environ, start_response):
         request = werkzeug.wrappers.Request(environ, shallow=True)
+        # perf_counter() only goes forward, where the system clock can be set while a request runs
+        start_time = time.perf_counter()
         werkzeug_local.global_proxy = SimpleNamespace()
-        # Not time.time(): that is the system clock, which can be set while a request runs. This clock
-        # only goes forward.
-        global_proxy.start_time = time.perf_counter()
         # Random, not taken from the clock: requests in other threads and worker processes can start in
         # the same instant, and each needs an ID of its own.
         global_proxy.request_id = (
             request.headers.get(request_id_header) or f"req_{secrets.randbits(52):013X}"
         )
-        # no handler file can be found until app_map() has chosen a site
-        global_proxy.search_paths = deque()
-        # what this request has read from each directory so far; see read_directory()
-        global_proxy.listings = {}
-        params = global_proxy.param_dict = {"request": request, "abort": abort, "logger": logger}
+        # no handler file can be found until app_map() has chosen a site; see get_levels()
+        global_proxy.levels = []
+        params = {"request": request, "abort": abort, "logger": logger}
         request_line = (
             request.remote_addr,
             request.method,
@@ -118,27 +102,28 @@ def get_app(
         late_hooks = []
         try:
             try:
-                app_map_response = run_func_with_dict(params, app_map, app_map.__module__)
+                app_map_response = run_func_with_dict(params, app_map, "app_map()")
                 site_dir, site_name, appended_args = (*app_map_response, None)[:3]
                 params.update(appended_args or {})
                 # there is no exception yet; set here so that handlers can always ask for "e"
                 params["e"] = None
 
-                site_root = get_site_root(site_dir, site_name)
                 # the path as the server passed it: in request.path, werkzeug has already merged the
                 # slashes at the start into one
                 url_path = werkzeug.wsgi.get_path_info(environ)
-                segments = global_proxy.url_segments = get_url_segments(url_path)
+                segments = global_proxy.segments = get_url_segments(url_path)
                 # nothing in the URL is accounted for until get_processors() matches a page handler
                 params["remainder"] = list(segments)
                 # every parameter is in params by now, so that a placeholder cannot take the name of one
-                global_proxy.search_paths = get_search_paths(site_root, segments, params)
+                global_proxy.levels = get_levels(site_dir, site_name, segments, params)
 
                 # A URL is served in one spelling only: the one that get_url_segments() had nothing to
                 # leave out of. The slash at the start is not compared, because a server may pass the
                 # root of the site as an empty path.
                 is_canonical = url_path.removeprefix("/") == "/".join(segments)
-                early_hooks, page, late_hooks, methods = get_processors(request.method, is_canonical)
+                early_hooks, page, late_hooks, methods = get_processors(
+                    request.method, is_canonical, params
+                )
                 for early_hook in early_hooks:
                     response = process_module(early_hook, response, params, logger)
                 if not page:
@@ -161,7 +146,7 @@ def get_app(
             response = werkzeug.exceptions.InternalServerError().get_response()
 
         finally:
-            ms = round((time.perf_counter() - global_proxy.start_time) * 1000)
+            ms = round((time.perf_counter() - start_time) * 1000)
             logger.info(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
@@ -179,9 +164,8 @@ def get_app(
 def configure_logging(log_level, log_handler):
     """Return the logger that every app logs through, set up to write to log_handler.
 
-    A record is written by the thread that logs it, before the call that logs it returns: handing each
-    record to a thread of its own cost more than writing it. For a handler that is slow, the standard
-    library has QueueHandler, which does hand its records to another thread.
+    A record is written by the thread that logs it, before the call that logs it returns. For a handler
+    that is slow, the standard library has QueueHandler, which hands its records to another thread.
     """
     log_handler.setFormatter(log_formatter)
     logger = logging.getLogger("cylinder")
@@ -251,11 +235,9 @@ def process_module(module, response, params, logger, shallow_request=True):
 
     Only a page handler is given a request whose body it can read. In a hook or an error handler the
     request is shallow, and reading the body raises an error unless the code sets request.shallow to
-    False first. So nothing is done with the body of a request before the early hooks have let it in, or
-    after something has turned it away, unless the code that does it says so. That holds for every
-    request, so that a late hook which reads the body fails the first time it runs, and not the first
-    time a visitor is turned away. It is set again for each module: what one of them allows itself does
-    not carry over to the next.
+    False first. So nothing is done with the body of a request that has not been let in, unless the code
+    that does it says so. It is set again for each module: what one of them allows itself does not carry
+    over to the next.
     """
     params["response"] = response
     if not module:
@@ -326,11 +308,8 @@ def get_module(path):
     looks there for the module of the class: dataclasses does, to read an annotation that is a string.
     The name is taken out again when the code has run, which leaves nothing of a request behind.
 
-    The name is the path of the file. Each request makes a module of its own from a file, so while
-    another request is running the same file, the name is the path with a number after it. No request
-    waits for a name: a file that is slow to run would hold up the others. And a name is not made new
-    for each request, because some things are kept under the name of a module for as long as the
-    process runs, as the logger that logging.getLogger(__name__) makes is.
+    The name is the path of the file, with a number after it while another request is running the same
+    file. No request waits for another, and no name is used once and left behind.
     """
     if not path:
         return None
@@ -352,12 +331,9 @@ def get_module(path):
 def get_code(path):
     """Return (spec, code) for a handler file: what a module of it is made from, and its compiled code.
 
-    Both are made only when the file has changed, and every request for the file uses the same two.
-    Compiling is most of the cost of loading a file, and the code is still run for every request, so a
-    handler file keeps no state between requests. The code is compiled from the source and not taken
-    from python's bytecode cache: that cache compares modification times in whole seconds, so it misses
-    an edit that keeps the file's length and is made within a second of the last one. The code of a file
-    that was saved a moment ago is not kept either, for the same reason: see is_settled().
+    Both are made only when the file has changed, and every request for the file uses the same two. The
+    code is still run for every request, so a handler file keeps no state between requests. It is
+    compiled from the source, and not taken from python's bytecode cache, which misses some edits.
     """
     stat = os.stat(path)
     version = (stat.st_mtime_ns, stat.st_size)
@@ -373,14 +349,15 @@ def get_code(path):
 def is_settled(mtime_ns):
     """Return True if a modification time is old enough that the next change is sure to give another one.
 
-    Some filesystems keep times in whole seconds, and there a second change made in the same second
-    leaves the time as it was. So what was read from a file or a directory is kept only once its time is
-    more than two seconds old, and until then it is read again for every request.
+    A filesystem stamps a change from a clock that moves in steps: of a few milliseconds on most, and of
+    a second or two on some. A second change in the same step leaves the time as it was. So what was read
+    from a file or a directory is kept only once its time is more than two seconds old, and until then it
+    is read again for every request.
     """
     return time.time_ns() - mtime_ns > 2 * 10**9
 
 
-def get_processors(http_method, is_canonical):
+def get_processors(http_method, is_canonical, params):
     # HEAD is answered by the GET files unless a head-specific file exists at the same path.
     # werkzeug drops the response body of a HEAD request, so the GET files need no changes.
     methods = ["head", "get"] if http_method == "HEAD" else [http_method.lower()]
@@ -396,14 +373,14 @@ def get_processors(http_method, is_canonical):
     # No page serves a URL in another spelling than its own. The hooks still run for it, so that one that
     # turns a visitor away answers before the URL is said not to exist. A method that no file can be
     # named for is served by no page either, not even by a "default" one.
-    processor, page_depth = find_page([*methods, "default"] if methods and is_canonical else [])
+    page, remainder = find_page([*methods, "default"] if methods and is_canonical else [])
 
-    if processor:
-        global_proxy.param_dict["remainder"] = get_remainder(page_depth)
+    if page:
+        params["remainder"] = remainder
 
     late_hooks = find_hooks("late")
 
-    return (early_hooks, processor, late_hooks, methods)
+    return (early_hooks, page, late_hooks, methods)
 
 
 def turn_down(abort, methods, is_canonical):
@@ -424,31 +401,33 @@ def turn_down(abort, methods, is_canonical):
 def allowed_methods():
     """Return the methods that the URL has a page for, as an Allow header lists them.
 
-    They are the methods that find_page() could find a file for: those of the "page" and "tree" files at
-    the path of the URL, and of the "tree" files above it. None of the files is a "default" one, which
-    would have served the request.
+    They are the methods of the files that find_page() looks for. None of those is a "default" file,
+    which would have served the request.
     """
     methods = set()
-    for depth, path in enumerate(global_proxy.search_paths):
-        directory, name = os.path.split(path)
-        kinds = ("tree",) if get_remainder(depth) else ("page", "tree")
-        methods |= {method for kind, method in read_directory(directory)[3].get(name, ()) if kind in kinds}
+    for depth, (_, name, listing) in enumerate(global_proxy.levels):
+        kinds = ("tree",) if global_proxy.segments[depth:] else ("page", "tree")
+        methods |= {method for kind, method in listing.pages.get(name, ()) if kind in kinds}
     # a file for GET answers HEAD as well
     return sorted(method.upper() for method in methods | ({"head"} if "get" in methods else set()))
 
 
 def find_page(methods):
-    """Return (module, depth) for the most specific page handler that serves the URL.
+    """Return (module, remainder) for the most specific page handler that serves the URL.
 
-    A "page" file serves its own path. A "tree" file serves its own path and every path below it, so it
-    is the only kind looked for above the path of the URL. At one path the method counts before the
-    kind: "page.get", then "tree.get", then "page.default", then "tree.default".
+    remainder is the segments of the URL below the path of the handler. A "page" file serves its own
+    path. A "tree" file serves its own path and every path below it, so it is the only kind looked for
+    above the path of the URL. At one path the method counts before the kind: "page.get", then
+    "tree.get", then "page.default", then "tree.default".
     """
-    for depth, path in enumerate(global_proxy.search_paths):
-        kinds = ("tree",) if get_remainder(depth) else ("page", "tree")
+    for depth in reversed(range(len(global_proxy.levels))):
+        path, name, listing = global_proxy.levels[depth]
+        # a level is as deep as the number of segments that lead to it, and the rest are below it
+        remainder = global_proxy.segments[depth:]
+        kinds = ("tree",) if remainder else ("page", "tree")
         for suffix in [f"{kind}.{method}" for method in methods for kind in kinds]:
-            if is_exact_file(f"{path}.{suffix}.py"):
-                return get_module(f"{path}.{suffix}.py"), depth
+            if listing.kinds.get(f"{name}.{suffix}.py") == "file":
+                return get_module(f"{path}.{suffix}.py"), remainder
     return None, None
 
 
@@ -463,40 +442,13 @@ def find_hooks(when):
 
 
 def find_files(suffix):
-    """Yield the file with a suffix after its name, for every path that has one, the most specific first.
+    """Yield the file with a suffix after its name, for every level that has one, the most specific first.
 
     The suffix is "hook.early" or "hook.late" for a hook, and a status for an error handler.
     """
-    for path in global_proxy.search_paths:
-        if is_exact_file(f"{path}.{suffix}.py"):
+    for path, name, listing in reversed(global_proxy.levels):
+        if listing.kinds.get(f"{name}.{suffix}.py") == "file":
             yield f"{path}.{suffix}.py"
-
-
-def is_exact_file(path):
-    """Return True if path is a file that the listing of its directory names, and is not a link.
-
-    A file can often be opened by another spelling of its name: in another letter case on windows and
-    macOS, and on windows by a short name or with a dot added to the end. A listing has each name once,
-    in the spelling it has on disk, so a file that is found there answers for one URL only. The
-    filesystem is never asked about a name, so it does not matter which spellings it would accept.
-    """
-    return entry_kind(path) == "file"
-
-
-def entry_kind(path):
-    """Return "file" or "dir" if the listing of its directory says that path is one, and None if not.
-
-    The directory is one that was found the same way, or the one that holds the site: see
-    get_site_root(). So there is no link anywhere in a path that is found.
-    """
-    directory, name = os.path.split(path)
-    return read_directory(directory)[0].get(name)
-
-
-def get_remainder(depth):
-    """Return the URL segments below search_paths[depth], in URL order."""
-    matched_count = len(global_proxy.search_paths) - 1 - depth
-    return global_proxy.url_segments[matched_count:]
 
 
 def get_url_segments(url_path_str):
@@ -507,83 +459,64 @@ def get_url_segments(url_path_str):
     that it resembles.
     """
     url_path_str = url_path_str.replace("\\", "/")  # path traversal protection
-    # ".." is dropped as path traversal protection; "." because pathlib would discard it anyway
+    # ".." is dropped as path traversal protection, and "." with it: neither names anything in a site
     return [part for part in url_path_str.split("/") if part and part != ".." and part != "."]
 
 
-def get_site_root(site_dir, site_name):
-    """Return the root of a site: the path of its directory, which its files for "/" are named after.
+def get_levels(site_dir, site_name, segments, params):
+    """Return (path, name, listing) for the site, and for each segment of the URL found beneath it.
 
-    Every name is looked up in the listing of its directory, and nothing lists the directory that holds
-    the site, where every search starts. site_dir is resolved, so it can be spelled in any way that leads
-    to it: through a symlink, with a "..", or (on windows) in another letter case. A site_name that names
-    directories of its own has to spell them exactly. Where it does not, the request is shown an empty
-    directory in place of the one that holds the site, and so finds nothing.
+    The site comes first. The handler files of a level are named after name, their paths start with
+    path, and listing is the listing of the directory they are in. Each directory is read once, here, and
+    whatever is looked up later is looked up in these listings: the filesystem is never asked about a
+    name. A listing has each name once, in the spelling it has on disk, and has no links in it. So a file
+    that could also be opened in another letter case, by a short name or through a link is found by one
+    URL only. That goes for the site too: site_name is looked up as it is in the listing of site_dir, so
+    one that is a path finds nothing. Nothing lists site_dir itself, so it is resolved, and can be spelled
+    in any way that leads to it.
+
+    The levels stop at the first segment that is not a directory under that exact name, so the work done
+    for a request depends on how deep the site is, and not on how long a URL the client sends. Where a
+    placeholder stands for a segment, name is the placeholder, and the segment is added to params as the
+    value of the parameter that the placeholder names.
     """
-    # realpath() starts a path that is not absolute at the working directory. It is asked directly: a
-    # pathlib.Path that resolves itself calls it too, and takes half as long again to do so.
-    site_dir = pathlib.Path(os.path.realpath(site_dir))
-    site_root = site_dir / site_name
-    holder = os.path.dirname(site_root)
-    if holder != str(site_dir) and os.path.realpath(holder) != holder:
-        global_proxy.listings[holder] = nothing_listed
-    return site_root
-
-
-def get_search_paths(site_path, url_segments, params):
-    """Return the paths that a handler file can be named after, the most specific first.
-
-    The file for a path is in the directory above it, so nothing can match below a directory that does
-    not exist under that exact name, and the paths stop there. The work done for a request then depends
-    on how deep the site is, and not on how long a URL the client sends.
-
-    Where a placeholder stands for a segment, the path has the name of the placeholder in the segment's
-    place, and the segment is added to params as the value of the parameter the placeholder names.
-    """
-    results = deque([site_path])
-    for segment in url_segments:
-        directory = str(results[0])
-        if entry_kind(directory) != "dir":
+    # realpath() starts a path that is not absolute at the working directory. fspath() raises an error
+    # for a name that is not a str or a path, such as the None of a lookup that found no webapp.
+    site_dir, site_name = os.path.realpath(site_dir), os.fspath(site_name)
+    levels = [(f"{site_dir}{os.sep}{site_name}", site_name, load_directory(site_dir))]
+    for segment in segments:
+        path, name, listing = levels[-1]
+        if listing.kinds.get(name) != "dir":
             break
-        placeholder = find_placeholder(directory, segment)
+        # the level above is a directory, and the next level is whatever in it is named for the segment
+        listing = load_directory(path)
+        placeholder = find_placeholder(path, listing, segment)
         if placeholder:
             if placeholder[1:-1] in params:
-                raise ValueError(f"{placeholder} in {directory} has the name of another parameter")
+                raise ValueError(f"{placeholder} in {path} has the name of another parameter")
             params[placeholder[1:-1]] = segment
-        # Built from a string, not with the "/" operator. On windows the operator reads a segment
-        # such as "D:foo" as a path on another drive, and "C:foo" as plain "foo".
-        results.appendleft(pathlib.Path(f"{directory}{os.sep}{placeholder or segment}"))
-    return results
+        name = placeholder or segment
+        # Not os.path.join(): on windows it reads a segment such as "D:foo" as a path on another drive.
+        levels.append((f"{path}{os.sep}{name}", name, listing))
+    return levels
 
 
-def find_placeholder(directory, segment):
-    """Return the placeholder in directory that stands for a URL segment, or None if none does.
+def find_placeholder(directory, listing, segment):
+    """Return the placeholder in a directory that stands for a URL segment, or None if none does.
 
     A name in braces that could be the name of a parameter, such as {user_id}, stands for any one
     segment. It does not stand for a segment that something in the directory is named for, whatever that
     is: if a hook is all there is for /users/admin, the hook still has to run for that URL.
     """
-    names, placeholders = read_directory(directory)[1:3]
-    if not placeholders or (segment in names and segment not in placeholders):
+    if not listing.placeholders or (segment in listing.names and segment not in listing.placeholders):
         return None
-    if len(placeholders) > 1:
-        raise ValueError(f"{directory} has more than one placeholder: {', '.join(placeholders)}")
-    return placeholders[0]
-
-
-def read_directory(directory):
-    """Return load_directory(directory), asking the disk about each directory once in a request.
-
-    However many names a request looks up in a directory, it sees one state of it.
-    """
-    listings = global_proxy.listings
-    if directory not in listings:
-        listings[directory] = load_directory(directory)
-    return listings[directory]
+    if len(listing.placeholders) > 1:
+        raise ValueError(f"{directory} has more than one placeholder: {', '.join(listing.placeholders)}")
+    return listing.placeholders[0]
 
 
 def load_directory(directory):
-    """Return (kinds, names, placeholders, pages) for what is in a directory: see list_directory().
+    """Return the listing of a directory: see list_directory().
 
     A directory is read again only when its modification time changes, which adding, removing or
     renaming something in it does, and for as long as that time is not settled: see is_settled(). A
@@ -593,37 +526,26 @@ def load_directory(directory):
         version = os.stat(directory).st_mtime_ns
         cached = directory_listings.get(directory)
         if not cached or cached[0] != version:
-            cached = (version, *list_directory(directory))
+            cached = (version, list_directory(directory))
             if is_settled(version):
                 directory_listings[directory] = cached
     except (FileNotFoundError, NotADirectoryError):
         return nothing_listed
-    return cached[1:]
+    return cached[1]
 
 
 def list_directory(directory):
-    """Return (kinds, names, placeholders, pages), read from the disk.
+    """Return the Listing of a directory, read from the disk.
 
     kinds is {name: "file" or "dir"} for every file and directory that is not a link, so that nothing
     is found through a link. names is what the entries are named for: the file users.page.get.py, the file
     users.404.py and the directory users are all named for "users". placeholders is the names among them
     that are placeholders. pages is {name: {(kind, method)}} for the page handlers among the files, where
     users.page.get.py is ("page", "get") for "users".
-
-    A hook was named for a method once, as admin.early.default.py. A file that still has such a name is
-    an error, and not a file that is passed over: a hook that was not renamed would no longer run, and
-    what it checks would go unchecked with nothing to show for it.
     """
     kinds, names, pages = {}, set(), {}
     with os.scandir(directory) as entries:
         for entry in entries:
-            old_hook = old_hook_file.fullmatch(entry.name)
-            if old_hook:
-                raise ValueError(
-                    f"{entry.name} in {directory} is named for a method, and a hook no longer is. "
-                    f"Name it {old_hook[1]}.hook.{old_hook[2]}.py, and have it check request.method if "
-                    f"it is not for every method."
-                )
             names.add(handler_suffix.sub("", entry.name))
             # a symbolic link that is not followed is neither a file nor a directory
             is_file, is_dir = entry.is_file(follow_symlinks=False), entry.is_dir(follow_symlinks=False)
@@ -633,7 +555,7 @@ def list_directory(directory):
                 if page:
                     pages.setdefault(page[1], set()).add((page[2], page[3]))
     in_braces = (name for name in names if name.startswith("{") and name.endswith("}"))
-    return kinds, names, sorted(name for name in in_braces if name[1:-1].isidentifier()), pages
+    return Listing(kinds, names, sorted(name for name in in_braces if name[1:-1].isidentifier()), pages)
 
 
 def is_windows_link(entry):
@@ -645,42 +567,28 @@ def is_windows_link(entry):
     return os.name == "nt" and bool(entry.stat(follow_symlinks=False).st_reparse_tag & name_surrogate_bit)
 
 
-def injected_parameters(func):
-    """Return (name, default) for each parameter of func that is passed in by name: its positional ones.
-
-    The default is inspect.Parameter.empty where there is none. A plain function is asked itself, where
-    inspect.signature() reads the same from, in a tenth of the time. Anything else is left to
-    inspect.signature(): it sees through decorators that use functools.wraps, and it knows a method, a
-    partial and an object that can be called.
-    """
-    if (
-        inspect.isfunction(func)
-        and not hasattr(func, "__wrapped__")
-        and not hasattr(func, "__signature__")
-    ):
-        names = func.__code__.co_varnames[: func.__code__.co_argcount]
-        defaults = func.__defaults__ or ()
-        return zip(names, (inspect.Parameter.empty,) * (len(names) - len(defaults)) + defaults)
-    positional_kinds = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    parameters = inspect.signature(func).parameters.values()
-    return [(param.name, param.default) for param in parameters if param.kind in positional_kinds]
-
-
 def run_func_with_dict(input_dict, func, source):
     """Call func, passing each of its positional parameters the value of the same name in input_dict.
 
-    source is where func is from. The error for a parameter that is not available gives it.
+    The parameters are read with inspect.signature(). It sees through a decorator that uses
+    functools.wraps, it knows a method, a partial and an object that can be called, and it is asked not to
+    run an annotation: see signature_options. source says what func is: the path of a handler file, or
+    "app_map()". The error for a parameter that is not available starts with it, and asks func itself for
+    nothing, not even its name.
     """
     values = []
-    for name, default in injected_parameters(func):
-        if name in input_dict:
-            values.append(input_dict[name])
-        elif default is not inspect.Parameter.empty:
-            values.append(default)
+    for param in inspect.signature(func, **signature_options).parameters.values():
+        # one that takes whatever is left over, or that has to be passed by name, is passed nothing
+        if param.kind not in (param.POSITIONAL_ONLY, param.POSITIONAL_OR_KEYWORD):
+            continue
+        if param.name in input_dict:
+            values.append(input_dict[param.name])
+        elif param.default is not param.empty:
+            values.append(param.default)
         else:
             raise TypeError(
-                f"{func.__name__}() in {source} asks for the parameter {name!r}, "
-                f"which is not available. Available parameters: {', '.join(sorted(input_dict))}"
+                f"{source} asks for the parameter {param.name!r}, which is not available. "
+                f"Available parameters: {', '.join(sorted(input_dict))}"
             )
     return func(*values)
 
@@ -691,29 +599,31 @@ def static_file(request, response, abort):
     No file is sent unless a handler file sends it, so a file that is left in a site by mistake is not
     public. A handler file with the one line "from cylinder import static_file as main" serves the file
     that it is named for if it is a "page" file, and every file beneath its path if it is a "tree" file.
-    Where the URL is not the path of a file, or the file is code, hidden or a link, the answer is a 404.
+    Where the URL is not the path of a file, or the file is a handler file or a copy of one, hidden or a
+    link, the answer is a 404. Any other python file is a file like any other, and is sent.
     """
-    # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
-    # above a URL that goes below something that is not a directory, and no file is at such a URL.
-    path = global_proxy.search_paths[0]
-    is_hidden = any(part.startswith(".") for part in path.relative_to(global_proxy.search_paths[-1]).parts)
-    is_python = python_extension.search(path.name)
-    if get_remainder(0) or is_hidden or is_python or not is_exact_file(str(path)):
+    levels = global_proxy.levels
+    path, name, listing = levels[-1]
+    # The last level is the path of the URL only if the levels reached the last segment. They stop above
+    # a URL that goes below something that is not a directory, and no file is at such a URL.
+    has_more_segments = len(global_proxy.segments) >= len(levels)
+    # the name of the site itself may start with a dot
+    is_hidden = any(part.startswith(".") for _, part, _ in levels[1:])
+    # a handler file is code that runs here, and neither it nor a copy of it is sent
+    is_handler_source = handler_source.search(name)
+    if has_more_segments or is_hidden or is_handler_source or listing.kinds.get(name) != "file":
         abort(404)
     stat = os.stat(path)
     mimetype, content_encoding = mimetypes.guess_type(path, strict=False)
     response.mimetype = mimetype or "application/octet-stream"
     # A compressed file is described as what is inside it, with its compression as the encoding, so
-    # that a page can use a pre-compressed asset such as script.js.br directly. The cost is that a
-    # browser also decompresses a download such as backup.tar.gz in transit; the docs show how a
-    # handler that calls this one opts a directory out.
+    # that a page can use a pre-compressed asset such as script.js.br directly.
     if content_encoding:
         response.content_encoding = content_encoding
     response.content_length = stat.st_size
     response.last_modified = stat.st_mtime
     response.set_etag(f"{stat.st_mtime_ns:x}-{stat.st_size:x}")
-    # A browser must check with the server before reusing its copy, so that an edited file is never
-    # shown stale. The check is cheap: an unchanged file is answered with a 304 and no body.
+    # a browser has to ask before it reuses its copy, so that an edited file is never shown stale
     response.cache_control.no_cache = True
     response.response = read_file_in_chunks(path)
     # answers If-None-Match and If-Modified-Since with a 304, and Range with a 206 or a 416
