@@ -274,6 +274,10 @@ def main(request, response, abort):
 
 The supported redirect codes are `301`, `302`, `303`, `307`, and `308`.
 
+A redirect needs somewhere to go. `abort(302)`, or a location that is `None`, empty, or not a `str`, is a
+`500`, and the log says that the redirect has no URL. A browser keeps a `301` as the new address of the
+page, so a redirect that sent the client to a guess could not be taken back.
+
 Redirects do not use error handler files. Cylinder builds the redirect response itself. Late hooks still
 run on it, so they can add headers. A late hook that raises the redirect itself is not run again.
 

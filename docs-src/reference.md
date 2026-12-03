@@ -2,6 +2,13 @@
 
 Everything on one page, for looking things up. Each entry links to the page that explains it.
 
+## What is promised
+
+From 1.0, Cylinder follows [semantic versioning](https://semver.org/). What this page lists is what it
+promises: a release that changes any of it in a way that an app could notice has a new major number. Every
+other name in `cylinder.py` is part of how Cylinder works, and can change in any release. So can the words
+of Cylinder's own log lines and error pages.
+
 ## Filenames
 
 A webapp named `webapp1` in the directory `my_webapps` consists of the directory `my_webapps/webapp1` and
@@ -84,23 +91,24 @@ handler's file runs for a request that an early hook turned away: see
 
 A handler, hook, or error handler is a function named `main()`. It receives the parameters it names.
 
-| Parameter   | Value                                                                                |
-| ----------- | ------------------------------------------------------------------------------------ |
-| `request`   | The Werkzeug `Request`                                                               |
-| `response`  | The Werkzeug `Response` to fill in and return                                        |
-| `logger`    | A logger whose records carry the request ID                                          |
-| `abort`     | `abort(status)`, `abort(status, description)`, or `abort(redirect_status, location)` |
-| `remainder` | List of URL path segments after the page handler's own path                          |
-| `e`         | The exception being handled, or `None`                                               |
-| placeholder | The URL segment that a placeholder on the path stands for, as a `str`                |
-| extras      | Any key of the dictionary returned as the third value from `app_map()`               |
+| Parameter    | Value                                                                                  |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `request`    | The Werkzeug `Request`                                                                 |
+| `response`   | The Werkzeug `Response` to fill in and return                                          |
+| `logger`     | A logger whose records carry the request ID                                            |
+| `abort`      | `abort(status)`, `abort(status, description)`, or `abort(redirect_status, location)`   |
+| `remainder`  | List of URL path segments after the page handler's own path                            |
+| `e`          | The exception being handled, or `None`                                                 |
+| `request_id` | The [ID of the request](operations.md#request-ids) that its log records carry, a `str` |
+| placeholder  | The URL segment that a placeholder on the path stands for, as a `str`                  |
+| extras       | Any key of the dictionary returned as the third value from `app_map()`                 |
 
 -   Parameters are matched by name, in any order. None is required.
 -   `abort(response)`
     [ends the request with the response](errors.md#ending-a-request-with-the-response-itself) as it is.
 -   No parameter affects routing. `remainder` is `[]` for a `.page.` handler.
 -   Asking for a name that is not available raises `TypeError`, unless the parameter has a default value.
--   `app_map()` can ask for `request`, `response`, `logger`, and `abort`.
+-   `app_map()` can ask for `request`, `response`, `logger`, `abort`, and `request_id`.
 -   Only a page handler can
     [read the request body](handlers.md#only-a-page-handler-reads-the-request-body). `app_map()`, a hook,
     or an error handler has to set `request.shallow = False` first.
@@ -130,6 +138,7 @@ of what it returned.
 ```python
 cylinder.get_app(
     app_map,
+    *,
     log_level=logging.DEBUG,
     log_handler=None,
     request_id_header=None,
@@ -144,6 +153,11 @@ cylinder.get_app(
 | `log_handler`       | stream to stderr | Any `logging.Handler`, which [keeps a formatter of its own][fmt]  |
 | `request_id_header` | `None`           | [Header](operations.md#request-ids) that carries the request ID   |
 | `abort_extra`       | `None`           | [Extra status codes](errors.md#custom-status-codes) for `abort()` |
+
+Every option but `app_map` is passed by name.
+
+Every app logs through the logger named `cylinder`. Its records carry two fields beside the standard ones,
+which a formatter can use: `request_id` and `timestamp`. See [Where logs go][fmt].
 
 `get_app()` returns the WSGI application. It has these attributes:
 
@@ -173,7 +187,8 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 | `304`, `206`, `416`, `412` | `static_file`, for a [conditional or a range request][partial]              |
 | others                     | Whatever a handler passes to `abort()`                                      |
 
-Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`.
+Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`. Each needs the URL to send the
+client to, as a `str`: without one, the redirect is a `500`.
 
 ## Requirements
 

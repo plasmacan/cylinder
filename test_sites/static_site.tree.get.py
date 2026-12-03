@@ -1,1 +1,1 @@
-from src.cylinder import static_file as main
+from cylinder import static_file as main

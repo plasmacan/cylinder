@@ -1,4 +1,4 @@
-from src.cylinder import static_file
+from cylinder import static_file
 
 
 def main(request, response, abort):

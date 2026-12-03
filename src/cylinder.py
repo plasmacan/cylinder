@@ -82,6 +82,7 @@ log_formatter = logging.Formatter(
 
 def get_app(
     app_map,
+    *,
     log_level=logging.DEBUG,
     log_handler=None,
     request_id_header=None,
@@ -100,12 +101,12 @@ def get_app(
         werkzeug_local.global_proxy = SimpleNamespace()
         # Random, not taken from the clock: requests in other threads and worker processes can start in
         # the same instant, and each needs an ID of its own.
-        global_proxy.request_id = (
+        request_id = global_proxy.request_id = (
             request.headers.get(request_id_header) or f"req_{secrets.randbits(52):013X}"
         )
         # no handler file can be found until app_map() has chosen a site; see find_levels()
         global_proxy.levels = []
-        params = {"request": request, "abort": abort, "logger": logger}
+        params = {"request": request, "abort": abort, "logger": logger, "request_id": request_id}
         request_line = (
             request.remote_addr,
             request.method,
@@ -749,8 +750,13 @@ def read_file_in_chunks(file_path, start, length, chunk_size=16384):
 
 
 class HTTPRedirect(werkzeug.exceptions.HTTPException):
-    description = "/"  # set description to redirect URL destination
-    name = "HTTPRedirect"
+    """What abort() raises for a redirect status. Its description is the URL that the client is sent to."""
+
+    def __init__(self, location=None):
+        # A redirect with nowhere to go once went to "/", and a browser keeps a 301 there as the new address.
+        if not isinstance(location, str) or not location:
+            raise TypeError(f"abort({self.code}) needs the URL to redirect to, as a str; got {location!r}")
+        super().__init__(location)
 
 
 # abort() raises the class it finds for a status, so each status that redirects has a class of its own

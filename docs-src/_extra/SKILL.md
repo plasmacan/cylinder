@@ -69,8 +69,8 @@ if __name__ == "__main__":
     waitress.serve(app, host="127.0.0.1", port=8080)
 ```
 
--   `app_map()` runs first, for every request. It can ask for any of `request`, `response`, `logger`, and
-    `abort`.
+-   `app_map()` runs first, for every request. It can ask for any of `request`, `response`, `logger`,
+    `abort`, and `request_id`.
 -   The directory is an absolute path, so that the app works whatever directory it is started from.
 -   The name of the webapp is one name and never a path. Where it depends on the request, as with a site
     for each hostname, look it up in a dictionary you wrote, and never build it from what a client sent.
@@ -118,16 +118,17 @@ def main(request, response, abort, logger):
     return response
 ```
 
-| Parameter   | Value                                                                            |
-| ----------- | -------------------------------------------------------------------------------- |
-| `request`   | Werkzeug `Request`                                                               |
-| `response`  | Werkzeug `Response` to change and return                                         |
-| `abort`     | `abort(404)`, `abort(400, "description")`, `abort(302, "/login")` for a redirect |
-| `logger`    | Logger whose records carry the request ID                                        |
-| `remainder` | List of path segments after the handler's own path; `[]` unless it is a `.tree.` |
-| placeholder | The segment a `{name}` on the path stood for, as a `str`: `user_id` is `"123"`   |
-| `e`         | Exception in an error handler or in a late hook after one; otherwise `None`      |
-| extras      | Any key of the dictionary that `app_map()` returns as its third value            |
+| Parameter    | Value                                                                            |
+| ------------ | -------------------------------------------------------------------------------- |
+| `request`    | Werkzeug `Request`                                                               |
+| `response`   | Werkzeug `Response` to change and return                                         |
+| `abort`      | `abort(404)`, `abort(400, "description")`, `abort(302, "/login")` for a redirect |
+| `logger`     | Logger whose records carry the request ID                                        |
+| `remainder`  | List of path segments after the handler's own path; `[]` unless it is a `.tree.` |
+| placeholder  | The segment a `{name}` on the path stood for, as a `str`: `user_id` is `"123"`   |
+| `e`          | Exception in an error handler or in a late hook after one; otherwise `None`      |
+| `request_id` | The ID that the request's log records carry, as a `str`                          |
+| extras       | Any key of the dictionary that `app_map()` returns as its third value            |
 
 -   `request` and `response` are Werkzeug's own objects, with nothing wrapped. `request.args`,
     `request.form`, `request.get_json()`, `request.cookies`, `response.headers`, `response.status_code`,
@@ -273,9 +274,9 @@ def main(request, response, abort, g, sessions):
 
 A page beneath `/admin` then asks for `g` and reads `g.user`.
 
-**Redirect.** `abort(302, "/path")`. Never pass a value from the request as the location unchecked: a
-location that starts with `//` or `/\` leaves the site. Encode `request.path` with `urllib.parse.quote()`
-before putting it in a location.
+**Redirect.** `abort(302, "/path")`. The location is a `str` that is not empty, or the redirect is a `500`.
+Never pass a value from the request as the location unchecked: a location that starts with `//` or `/\`
+leaves the site. Encode `request.path` with `urllib.parse.quote()` before putting it in a location.
 
 **Build a JSON API.** Set `response.content_type = "application/json"` once, in `<api>.hook.late.py`, and
 put `json.dumps(...)` in the body in each handler. Read a body with `request.get_json(silent=True)`, which

@@ -20,15 +20,15 @@ import pytest
 import werkzeug.exceptions
 import werkzeug.test
 
-from src import cylinder
+import cylinder
 from types import SimpleNamespace
 
 HOME_PAGE = 'def main():\n    return "home"\n'
 PAGE_THAT_SHOWS_REMAINDER = 'def main(remainder):\n    return "saw " + "/".join(remainder)\n'
 PAGE_THAT_FAILS = "def main():\n    return 1 / 0\n"
 SORRY_500_HANDLER = 'def main():\n    return "sorry"\n'
-# Cylinder's own page handler for files. Here the module goes by the name the tests import it under.
-FILE_SERVER = "from src.cylinder import static_file as main\n"
+# Cylinder's own page handler for files, in the one line that the documentation gives for it
+FILE_SERVER = "from cylinder import static_file as main\n"
 
 
 def _tmp_site_client(tmp_path, caplog, extras=None, **options):
@@ -102,9 +102,43 @@ def test_request_ids_that_are_made_differ_when_the_clock_does_not_advance(tmp_pa
     assert len(set(_logged_request_ids(caplog))) == 100
 
 
+def test_request_id_is_passed_to_app_map_and_to_each_file_that_asks_for_it(tmp_path, caplog):
+    tells = 'def main(response, request_id):\n    response.headers.add("Saw", request_id)\n    return response\n'
+    for name in ("site.hook.early.py", "site.page.get.py", "site.hook.late.py"):
+        (tmp_path / name).write_text(tells)
+
+    def app_map_func(response, request_id):
+        response.headers.add("Saw", request_id)
+        return tmp_path, "site"
+
+    response = cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client().get("/")
+
+    # the ID that the log lines of the request carry, so that what a visitor quotes can be found
+    (request_id,) = _logged_request_ids(caplog)
+    assert response.headers.getlist("Saw") == [request_id] * 4
+
+
+def test_500_handler_from_the_operations_guide_tells_the_visitor_the_request_id(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": PAGE_THAT_FAILS,
+        "site.500.py": 'def main(request_id):\n    return f"Something went wrong. To report it, quote {request_id}."\n',
+    })
+
+    response = client.get("/")
+
+    (request_id,) = _logged_request_ids(caplog)
+    assert (response.status_code, response.text) == (500, f"Something went wrong. To report it, quote {request_id}.")
+
+
 def test_app_map_that_cannot_be_called_is_refused_when_the_app_is_made():
     with pytest.raises(ValueError, match="app_map must be a function"):
         cylinder.get_app("app_map")
+
+
+def test_options_of_get_app_are_passed_by_name():
+    # so that an option can be added, or the options put in another order, without breaking an app
+    with pytest.raises(TypeError, match="positional argument"):
+        cylinder.get_app(lambda: ("test_sites", "minimum_site"), logging.INFO)
 
 
 def test_what_app_map_returns_is_passed_to_every_hook_and_handler_of_the_request(tmp_path, caplog):
@@ -262,6 +296,30 @@ def test_log_handler_of_the_latest_get_app_takes_the_place_of_the_one_before():
     assert app.logger is logging.getLogger("cylinder")
     assert first.written == []
     assert "request completed" in latest.written[-1][1]
+
+
+def test_records_reach_the_root_logger_only_where_operations_shows_how(monkeypatch):
+    def app_map_func(request, logger):
+        logger.getChild("billing").info("from a child")
+        return "test_sites", "minimum_site"
+
+    # A handler of the root logger, as waitress.serve() puts there. It is a new one: caplog's lasts for the
+    # whole session, and a test that passed it to get_app() has given it Cylinder's filter.
+    on_root = logging.handlers.BufferingHandler(capacity=100)
+    monkeypatch.setattr(logging.getLogger(), "handlers", [on_root])
+    cylinder.get_app(app_map_func, log_handler=_LinesAndTheirThreads()).test_client().get("/")
+    assert on_root.buffer == []
+
+    app = cylinder.get_app(app_map_func, log_handler=logging.NullHandler())
+    # as the guide does it, and put back afterwards
+    monkeypatch.setattr(logging.getLogger("cylinder"), "propagate", True)
+    app.test_client().get("/")
+
+    (completed,) = [record for record in on_root.buffer if "request completed" in record.getMessage()]
+    assert completed.request_id.startswith("req_")
+    # a record of a logger beneath it gets the fields from Cylinder's handler, which writes nothing here
+    (child,) = [record for record in on_root.buffer if record.getMessage() == "from a child"]
+    assert not hasattr(child, "request_id")
 
 
 def test_version_is_the_number_alone_as_the_package_metadata_has_it():
@@ -539,7 +597,7 @@ def test_unknown_parameter_is_an_error_naming_the_parameter(inject_site_client):
     assert b"'req'" in response.data
     assert b"unknown.page.get.py asks for the parameter" in response.data
     # the message lists what could have been asked for
-    assert b"Available parameters: abort, e, logger, remainder, request, response" in response.data
+    assert b"Available parameters: abort, e, logger, remainder, request, request_id, response" in response.data
 
 
 def test_unknown_parameter_with_a_default_keeps_its_default(inject_site_client):
@@ -561,7 +619,7 @@ def test_unknown_parameter_in_app_map_is_an_error(caplog, form):
 
     # a partial has no name of its own, and the error needs none
     app_map = {"function": app_map_func, "partial": functools.partial(app_map_func)}[form]
-    app = cylinder.get_app(app_map, logging.DEBUG, log_handler=caplog.handler)
+    app = cylinder.get_app(app_map, log_level=logging.DEBUG, log_handler=caplog.handler)
     response = app.test_client().get("/")
     assert response.status_code == 500
     assert "app_map() asks for the parameter 'remainder'" in caplog.text
@@ -1038,7 +1096,7 @@ def _escape_site_app(caplog, app_map_func=None):
     def default_app_map(request):
         return "test_sites", "escape_site"
 
-    app = cylinder.get_app(app_map_func or default_app_map, logging.DEBUG, log_handler=caplog.handler)
+    app = cylinder.get_app(app_map_func or default_app_map, log_level=logging.DEBUG, log_handler=caplog.handler)
     return app
 
 
@@ -1208,6 +1266,18 @@ def test_abort_redirects_with_each_status_that_is_a_redirect(tmp_path, caplog, s
     assert response.headers["Location"] == "https://example.com/elsewhere"
     # late hooks still run on a redirect, so they can add headers to it
     assert response.headers.getlist("Ran") == ["root-late"]
+
+
+# A redirect that has nowhere to go is a mistake in the code. It went to "/", and a browser keeps a 301
+# there as the new home of the page.
+@pytest.mark.parametrize("call", ["abort(301)", "abort(302, None)", 'abort(307, "")', 'abort(308, b"/login")'])
+def test_redirect_without_a_url_to_send_the_client_to_is_an_error(tmp_path, caplog, call):
+    client = _site_of(tmp_path, caplog, {"site.page.get.py": f"def main(abort):\n    {call}\n"})
+
+    response = client.get("/")
+
+    assert (response.status_code, response.headers.get("Location")) == (500, None)
+    assert f"abort({call[6:9]}) needs the URL to redirect to, as a str" in caplog.text
 
 
 def test_late_hook_is_passed_the_exception_that_the_response_is_for(tmp_path, caplog):
@@ -1814,7 +1884,7 @@ def test_page_handler_named_for_a_file_answers_in_place_of_the_file_server_above
 
 
 IMMUTABLE_ASSETS = (
-    "from src.cylinder import static_file\n\n"
+    "from cylinder import static_file\n\n"
     "def main(request, response, abort):\n"
     "    response = static_file(request, response, abort)\n"
     '    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"\n'
@@ -3118,7 +3188,7 @@ def test_if_unmodified_since_counts_only_as_a_date_and_without_an_if_match(tmp_p
     assert beside_one_that_fails.status_code == 412
 
 
-@pytest.mark.parametrize("name", ["request", "response", "abort", "logger", "remainder", "e", "db"])
+@pytest.mark.parametrize("name", ["request", "response", "abort", "logger", "remainder", "e", "request_id", "db"])
 def test_placeholder_with_the_name_of_another_parameter_is_an_error(tmp_path, caplog, name):
     placeholder = "{" + name + "}"
     client = _site_of(tmp_path, caplog, {f"site/{placeholder}.page.get.py": HOME_PAGE}, extras={"db": "a database"})
@@ -3127,7 +3197,7 @@ def test_placeholder_with_the_name_of_another_parameter_is_an_error(tmp_path, ca
     assert f"{placeholder} in" in caplog.text
 
 
-@pytest.mark.parametrize("name", ["request", "response", "abort", "logger", "remainder", "e"])
+@pytest.mark.parametrize("name", ["request", "response", "abort", "logger", "remainder", "e", "request_id"])
 def test_extra_parameter_with_the_name_of_one_of_cylinders_own_is_an_error(tmp_path, caplog, name):
     # the page asks for none of them: the name is refused, and not only where it is used
     client = _site_of(tmp_path, caplog, {"site.page.get.py": HOME_PAGE}, extras={name: "from app_map", "db": "a database"})

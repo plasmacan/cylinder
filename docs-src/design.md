@@ -5,7 +5,8 @@ someone who reads or changes that file. The comments in the file say what the co
 it is written that way, where the reason is longer than a comment should be: what was measured, and what
 was considered and not done.
 
-How to use Cylinder is in the guide, and what it promises is in the [reference](reference.md).
+How to use Cylinder is in the guide, and what it promises is in the
+[reference](reference.md#what-is-promised).
 
 ## A request from start to finish
 
