@@ -122,14 +122,17 @@ Cylinder's own log lines and errors name a handler file by its `__file__`, which
 ## Parameters are read from the function
 
 `injected_parameters()` reads the parameters of a plain function from the function itself, and leaves
-anything else to `inspect.signature()`. There are two reasons.
+anything else to `inspect.signature()`: a decorated function, a method, a partial, or an object that can be
+called.
 
--   **`inspect.signature()` runs annotations.** Since Python 3.14 an annotation is not run where it is
-    written. `inspect.signature()` runs it, and fails with a `NameError` on one that names a type which
-    only a type checker imports. On Python 3.15, with `inspect.signature()` in place of the reader, a
-    handler with such an annotation answered every request with a `500`.
--   **It is slower.** The request in the table above took 134 microseconds in place of 101 on Linux, and
-    441 in place of 405 on Windows.
+-   **The reader is there for speed.** With `inspect.signature()` for everything, the request in the table
+    above took 134 microseconds in place of 101 on Linux, and 441 in place of 405 on Windows.
+-   **Neither way runs an annotation.** Since Python 3.14 an annotation is not run where it is written.
+    `inspect.signature()` runs it, and fails with a `NameError` on one that names a type which only a type
+    checker imports, unless it is asked for the annotations as text. `signature_options` asks for that.
+-   **`signature_options` is one expression.** The module that names the format is not there before Python
+    3.14, and an `if` around an import would leave a line that does not run on one Python or the other. CI
+    asks for every line to run on each Python that it tests with.
 
 ## Logging
 

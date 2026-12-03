@@ -48,6 +48,14 @@ Listing = namedtuple("Listing", "kinds names placeholders pages")
 directory_listings = {}
 # the listing of a directory that has nothing in it, or that is not there
 nothing_listed = Listing({}, frozenset(), (), {})
+# Since python 3.14, inspect.signature() runs the annotations of a function unless it is asked for them
+# as text, and fails on one that names a type which only a type checker imports. The module that names
+# the format is not there before 3.14.
+signature_options = (
+    {"annotation_format": importlib.import_module("annotationlib").Format.STRING}
+    if sys.version_info >= (3, 14)
+    else {}
+)
 # On windows, the bit that is set in the tag of every reparse point that stands for another path, as a
 # symbolic link and a junction do. Microsoft calls such a tag a name surrogate.
 name_surrogate_bit = 0x20000000
@@ -96,7 +104,7 @@ def get_app(
         late_hooks = []
         try:
             try:
-                app_map_response = run_func_with_dict(params, app_map, app_map.__module__)
+                app_map_response = run_func_with_dict(params, app_map, "app_map()")
                 site_dir, site_name, appended_args = (*app_map_response, None)[:3]
                 params.update(appended_args or {})
                 # there is no exception yet; set here so that handlers can always ask for "e"
@@ -565,10 +573,9 @@ def injected_parameters(func):
     """Return (name, default) for each parameter of func that is passed in by name: its positional ones.
 
     The default is inspect.Parameter.empty where there is none. A plain function is asked itself, and
-    not through inspect.signature(): since python 3.14 that also runs the annotations of the function,
-    and fails on one that names a type which only a type checker imports. It is also ten times as slow.
-    Anything else is left to inspect.signature(): it sees through decorators that use functools.wraps,
-    and it knows a method, a partial and an object that can be called.
+    not through inspect.signature(), which is ten times as slow. Anything else is left to
+    inspect.signature(): it sees through decorators that use functools.wraps, and it knows a method, a
+    partial and an object that can be called. Neither way runs an annotation: see signature_options.
     """
     if (
         inspect.isfunction(func)
@@ -579,14 +586,15 @@ def injected_parameters(func):
         defaults = func.__defaults__ or ()
         return zip(names, (inspect.Parameter.empty,) * (len(names) - len(defaults)) + defaults)
     positional_kinds = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    parameters = inspect.signature(func).parameters.values()
+    parameters = inspect.signature(func, **signature_options).parameters.values()
     return [(param.name, param.default) for param in parameters if param.kind in positional_kinds]
 
 
 def run_func_with_dict(input_dict, func, source):
     """Call func, passing each of its positional parameters the value of the same name in input_dict.
 
-    source is where func is from. The error for a parameter that is not available gives it.
+    source says what func is: the path of a handler file, or "app_map()". The error for a parameter that
+    is not available starts with it, and asks func itself for nothing, not even its name.
     """
     values = []
     for name, default in injected_parameters(func):
@@ -596,8 +604,8 @@ def run_func_with_dict(input_dict, func, source):
             values.append(default)
         else:
             raise TypeError(
-                f"{func.__name__}() in {source} asks for the parameter {name!r}, "
-                f"which is not available. Available parameters: {', '.join(sorted(input_dict))}"
+                f"{source} asks for the parameter {name!r}, which is not available. "
+                f"Available parameters: {', '.join(sorted(input_dict))}"
             )
     return func(*values)
 

@@ -403,11 +403,38 @@ def test_decorated_handler_receives_its_parameters(inject_site_client):
     assert response.headers["Decorated"] == "yes"
 
 
+# The annotation in each of these cannot be run, as one cannot that names a type which only a type checker
+# imports. Reading the parameters of main() must not run it, whatever main is.
+PAGES_WITH_AN_ANNOTATION_THAT_CANNOT_BE_RUN = {
+    "function": "def main(request: NoSuchType):\n    return request.path\n",
+    "decorated function": """\
+import functools
+
+
+def decorate(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
+@decorate
+def main(request: NoSuchType):
+    return request.path
+""",
+    "method": "class Page:\n    def show(self, request: NoSuchType):\n        return request.path\n\n\nmain = Page().show\n",
+    "object": "class Page:\n    def __call__(self, request: NoSuchType):\n        return request.path\n\n\nmain = Page()\n",
+    "partial": (
+        "import functools\n\n\ndef show(request: NoSuchType):\n    return request.path\n\n\nmain = functools.partial(show)\n"
+    ),
+}
+
+
 @pytest.mark.skipif(sys.version_info < (3, 14), reason="an older python runs an annotation where it is written")
-def test_annotation_that_cannot_be_run_does_not_stop_a_handler(tmp_path, caplog):
-    # As the annotation of a parameter cannot, when only a type checker imports its type. Reading the
-    # parameters of main() with inspect.signature() would run it.
-    (tmp_path / "site.page.get.py").write_text("def main(request: NoSuchType):\n    return request.path\n")
+@pytest.mark.parametrize("form", PAGES_WITH_AN_ANNOTATION_THAT_CANNOT_BE_RUN)
+def test_annotation_that_cannot_be_run_does_not_stop_a_handler(tmp_path, caplog, form):
+    (tmp_path / "site.page.get.py").write_text(PAGES_WITH_AN_ANNOTATION_THAT_CANNOT_BE_RUN[form])
 
     assert _tmp_site_client(tmp_path, caplog).get("/").text == "/"
 
@@ -415,9 +442,8 @@ def test_annotation_that_cannot_be_run_does_not_stop_a_handler(tmp_path, caplog)
 def test_unknown_parameter_is_an_error_naming_the_parameter(inject_site_client):
     response = inject_site_client.get("/unknown")
     assert response.status_code == 500
-    assert b"main()" in response.data
     assert b"'req'" in response.data
-    assert b"unknown.page.get.py" in response.data
+    assert b"unknown.page.get.py asks for the parameter" in response.data
     # the message lists what could have been asked for
     assert b"Available parameters: abort, e, logger, remainder, request, response" in response.data
 
@@ -434,15 +460,40 @@ def test_e_is_none_when_no_exception_was_raised(inject_site_client):
     assert response.data == b"None"
 
 
-def test_unknown_parameter_in_app_map_is_an_error(caplog):
+@pytest.mark.parametrize("form", ["function", "partial"])
+def test_unknown_parameter_in_app_map_is_an_error(caplog, form):
     def app_map_func(request, remainder):
         return "test_sites", "inject_site"
 
-    app = cylinder.get_app(app_map_func, logging.DEBUG, log_handler=caplog.handler)
+    # a partial has no name of its own, and the error needs none
+    app_map = {"function": app_map_func, "partial": functools.partial(app_map_func)}[form]
+    app = cylinder.get_app(app_map, logging.DEBUG, log_handler=caplog.handler)
     response = app.test_client().get("/")
     assert response.status_code == 500
-    assert "app_map_func() in" in caplog.text
-    assert "asks for the parameter 'remainder'" in caplog.text
+    assert "app_map() asks for the parameter 'remainder'" in caplog.text
+
+
+# Cylinder cannot call main() in these either, so each file makes the call that runs its last line itself:
+# every line of a handler file that a test writes has to run, or the suite is short of full coverage.
+PAGES_THAT_ARE_NOT_FUNCTIONS_AND_ASK_FOR_TOO_MUCH = {
+    "partial": (
+        "import functools\n\n\ndef show(no_such_parameter):\n    return no_such_parameter\n\n\n"
+        "main = functools.partial(show)\nshow(None)\n"
+    ),
+    "object": (
+        "class Page:\n    def __call__(self, no_such_parameter):\n        return no_such_parameter\n\n\n"
+        "main = Page()\nmain(None)\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("form", PAGES_THAT_ARE_NOT_FUNCTIONS_AND_ASK_FOR_TOO_MUCH)
+def test_unknown_parameter_error_does_not_need_main_to_be_a_function(tmp_path, caplog, form):
+    (tmp_path / "site.page.get.py").write_text(PAGES_THAT_ARE_NOT_FUNCTIONS_AND_ASK_FOR_TOO_MUCH[form])
+    path = tmp_path.resolve() / "site.page.get.py"
+
+    assert _tmp_site_client(tmp_path, caplog).get("/").status_code == 500
+    assert f"{path} asks for the parameter 'no_such_parameter'" in caplog.text
 
 
 def test_only_positional_parameters_are_injected(inject_site_client):
@@ -1193,7 +1244,7 @@ def test_unknown_parameter_error_gives_the_path_of_a_handler_file_and_not_the_na
 
     _answers_to_two_requests_at_once(app)
 
-    assert caplog.text.count(f"main() in {path} asks for the parameter 'no_such_parameter'") == 2
+    assert caplog.text.count(f"{path} asks for the parameter 'no_such_parameter'") == 2
 
 
 @pytest.mark.parametrize(("source", "status"), [('def main():\n    return "home"\n', 200), ("1 / 0\n", 500)])

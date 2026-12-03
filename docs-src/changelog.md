@@ -39,6 +39,17 @@ upgrade.
     that clock was corrected in between, as a time service corrects it, the time in the log was too long,
     too short, or less than zero. The times in the log, for each request and for each handler file, are now
     measured with `time.perf_counter()`.
+-   **An annotation that cannot be run no longer stops a handler that is not a plain function.** Since
+    Python 3.14 an annotation is run when something asks for it, and not where it is written. For a
+    `main()` or an `app_map()` that is a decorated function, a method, a partial, or an object that can be
+    called, Cylinder asked. So one with an annotation that names a type which only a type checker imports
+    got a `500` for every request. Cylinder now reads the parameters without running the annotations. A
+    plain function was not affected.
+-   **The error for [a parameter that is not there](handlers.md#asking-for-something-that-is-not-there)
+    does not need the function to have a name.** For a `main()` or an `app_map()` that is a partial or an
+    object that can be called, the message could not be built, and an `AttributeError` took its place. The
+    message now starts with the path of the handler file, or with `app_map()`, and asks the function for
+    nothing.
 
 ### Documentation since 0.8.0
 
