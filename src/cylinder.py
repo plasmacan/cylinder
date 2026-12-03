@@ -29,7 +29,7 @@ import time
 from datetime import datetime
 from types import SimpleNamespace
 import traceback
-from collections import deque
+from collections import namedtuple
 
 import werkzeug
 import werkzeug.http
@@ -62,11 +62,12 @@ page_file = re.compile(r"(.+)\.(page|tree)\.([a-z]+)\.py")
 # .pyc and .pyz, or .pyzw. No letter follows it, so it is found in handler.py~ and handler.py.bak, which
 # are copies of source, and not in summary.pypi.csv, where ".py" only begins a longer word.
 python_extension = re.compile(r"\.py(?:zw|[a-z])?(?![a-z])", re.IGNORECASE)
-# every directory read so far, as {directory: (version, kinds, names, placeholders, pages)}; see
-# load_directory()
+# what is in a directory: see list_directory(), which makes one
+Listing = namedtuple("Listing", "kinds names placeholders pages")
+# every directory read so far, as {directory: (version, listing)}; see load_directory()
 directory_listings = {}
-# what load_directory() returns for a directory that has nothing in it
-nothing_listed = ({}, frozenset(), (), {})
+# the listing of a directory that has nothing in it, or that is not there
+nothing_listed = Listing({}, frozenset(), (), {})
 # On windows, the bit that is set in the tag of every reparse point that stands for another path, as a
 # symbolic link and a junction do. Microsoft calls such a tag a name surrogate.
 name_surrogate_bit = 0x20000000
@@ -101,10 +102,8 @@ def get_app(
         global_proxy.request_id = (
             request.headers.get(request_id_header) or f"req_{secrets.randbits(52):013X}"
         )
-        # no handler file can be found until app_map() has chosen a site
-        global_proxy.search_paths = deque()
-        # what this request has read from each directory so far; see read_directory()
-        global_proxy.listings = {}
+        # no handler file can be found until app_map() has chosen a site; see get_levels()
+        global_proxy.levels = []
         params = global_proxy.param_dict = {"request": request, "abort": abort, "logger": logger}
         request_line = (
             request.remote_addr,
@@ -124,15 +123,14 @@ def get_app(
                 # there is no exception yet; set here so that handlers can always ask for "e"
                 params["e"] = None
 
-                site_root = get_site_root(site_dir, site_name)
                 # the path as the server passed it: in request.path, werkzeug has already merged the
                 # slashes at the start into one
                 url_path = werkzeug.wsgi.get_path_info(environ)
-                segments = global_proxy.url_segments = get_url_segments(url_path)
+                segments = global_proxy.segments = get_url_segments(url_path)
                 # nothing in the URL is accounted for until get_processors() matches a page handler
                 params["remainder"] = list(segments)
                 # every parameter is in params by now, so that a placeholder cannot take the name of one
-                global_proxy.search_paths = get_search_paths(site_root, segments, params)
+                global_proxy.levels = get_levels(site_dir, site_name, segments, params)
 
                 # A URL is served in one spelling only: the one that get_url_segments() had nothing to
                 # leave out of. The slash at the start is not compared, because a server may pass the
@@ -396,14 +394,14 @@ def get_processors(http_method, is_canonical):
     # No page serves a URL in another spelling than its own. The hooks still run for it, so that one that
     # turns a visitor away answers before the URL is said not to exist. A method that no file can be
     # named for is served by no page either, not even by a "default" one.
-    processor, page_depth = find_page([*methods, "default"] if methods and is_canonical else [])
+    page, remainder = find_page([*methods, "default"] if methods and is_canonical else [])
 
-    if processor:
-        global_proxy.param_dict["remainder"] = get_remainder(page_depth)
+    if page:
+        global_proxy.param_dict["remainder"] = remainder
 
     late_hooks = find_hooks("late")
 
-    return (early_hooks, processor, late_hooks, methods)
+    return (early_hooks, page, late_hooks, methods)
 
 
 def turn_down(abort, methods, is_canonical):
@@ -429,26 +427,29 @@ def allowed_methods():
     would have served the request.
     """
     methods = set()
-    for depth, path in enumerate(global_proxy.search_paths):
-        directory, name = os.path.split(path)
-        kinds = ("tree",) if get_remainder(depth) else ("page", "tree")
-        methods |= {method for kind, method in read_directory(directory)[3].get(name, ()) if kind in kinds}
+    for depth, (_, name, listing) in enumerate(global_proxy.levels):
+        kinds = ("tree",) if global_proxy.segments[depth:] else ("page", "tree")
+        methods |= {method for kind, method in listing.pages.get(name, ()) if kind in kinds}
     # a file for GET answers HEAD as well
     return sorted(method.upper() for method in methods | ({"head"} if "get" in methods else set()))
 
 
 def find_page(methods):
-    """Return (module, depth) for the most specific page handler that serves the URL.
+    """Return (module, remainder) for the most specific page handler that serves the URL.
 
-    A "page" file serves its own path. A "tree" file serves its own path and every path below it, so it
-    is the only kind looked for above the path of the URL. At one path the method counts before the
-    kind: "page.get", then "tree.get", then "page.default", then "tree.default".
+    remainder is the segments of the URL below the path of the handler. A "page" file serves its own
+    path. A "tree" file serves its own path and every path below it, so it is the only kind looked for
+    above the path of the URL. At one path the method counts before the kind: "page.get", then
+    "tree.get", then "page.default", then "tree.default".
     """
-    for depth, path in enumerate(global_proxy.search_paths):
-        kinds = ("tree",) if get_remainder(depth) else ("page", "tree")
+    for depth in reversed(range(len(global_proxy.levels))):
+        path, name, listing = global_proxy.levels[depth]
+        # a level is as deep as the number of segments that lead to it, and the rest are below it
+        remainder = global_proxy.segments[depth:]
+        kinds = ("tree",) if remainder else ("page", "tree")
         for suffix in [f"{kind}.{method}" for method in methods for kind in kinds]:
-            if is_exact_file(f"{path}.{suffix}.py"):
-                return get_module(f"{path}.{suffix}.py"), depth
+            if listing.kinds.get(f"{name}.{suffix}.py") == "file":
+                return get_module(f"{path}.{suffix}.py"), remainder
     return None, None
 
 
@@ -463,40 +464,13 @@ def find_hooks(when):
 
 
 def find_files(suffix):
-    """Yield the file with a suffix after its name, for every path that has one, the most specific first.
+    """Yield the file with a suffix after its name, for every level that has one, the most specific first.
 
     The suffix is "hook.early" or "hook.late" for a hook, and a status for an error handler.
     """
-    for path in global_proxy.search_paths:
-        if is_exact_file(f"{path}.{suffix}.py"):
+    for path, name, listing in reversed(global_proxy.levels):
+        if listing.kinds.get(f"{name}.{suffix}.py") == "file":
             yield f"{path}.{suffix}.py"
-
-
-def is_exact_file(path):
-    """Return True if path is a file that the listing of its directory names, and is not a link.
-
-    A file can often be opened by another spelling of its name: in another letter case on windows and
-    macOS, and on windows by a short name or with a dot added to the end. A listing has each name once,
-    in the spelling it has on disk, so a file that is found there answers for one URL only. The
-    filesystem is never asked about a name, so it does not matter which spellings it would accept.
-    """
-    return entry_kind(path) == "file"
-
-
-def entry_kind(path):
-    """Return "file" or "dir" if the listing of its directory says that path is one, and None if not.
-
-    The directory is one that was found the same way, or the one that holds the site: see
-    get_site_root(). So there is no link anywhere in a path that is found.
-    """
-    directory, name = os.path.split(path)
-    return read_directory(directory)[0].get(name)
-
-
-def get_remainder(depth):
-    """Return the URL segments below search_paths[depth], in URL order."""
-    matched_count = len(global_proxy.search_paths) - 1 - depth
-    return global_proxy.url_segments[matched_count:]
 
 
 def get_url_segments(url_path_str):
@@ -507,83 +481,78 @@ def get_url_segments(url_path_str):
     that it resembles.
     """
     url_path_str = url_path_str.replace("\\", "/")  # path traversal protection
-    # ".." is dropped as path traversal protection; "." because pathlib would discard it anyway
+    # ".." is dropped as path traversal protection, and "." with it: neither names anything in a site
     return [part for part in url_path_str.split("/") if part and part != ".." and part != "."]
 
 
-def get_site_root(site_dir, site_name):
-    """Return the root of a site: the path of its directory, which its files for "/" are named after.
+def get_levels(site_dir, site_name, segments, params):
+    """Return (path, name, listing) for the site, and for each segment of the URL found beneath it.
+
+    The site comes first. The handler files of a level are named after name, their paths start with
+    path, and listing is the listing of the directory they are in. Each directory is read once, here, and
+    whatever is looked up later is looked up in these listings. So a request sees one state of every
+    directory, and the filesystem is never asked about a name. A listing has each name once, in the
+    spelling it has on disk, and has no links in it: a file that could also be opened in another letter
+    case, by a short name or through a link is found by one URL only.
+
+    The file for a path is in the directory above it, so nothing can match below a directory that does
+    not exist under that exact name, and the levels stop there. The work done for a request then depends
+    on how deep the site is, and not on how long a URL the client sends.
+
+    Where a placeholder stands for a segment, name is the placeholder, and the segment is added to params
+    as the value of the parameter the placeholder names.
+    """
+    levels = [get_site_level(site_dir, site_name)]
+    for segment in segments:
+        path, name, listing = levels[-1]
+        if listing.kinds.get(name) != "dir":
+            break
+        # the level above is a directory, and the next level is whatever in it is named for the segment
+        listing = load_directory(path)
+        placeholder = find_placeholder(path, listing, segment)
+        if placeholder:
+            if placeholder[1:-1] in params:
+                raise ValueError(f"{placeholder} in {path} has the name of another parameter")
+            params[placeholder[1:-1]] = segment
+        name = placeholder or segment
+        # Not os.path.join(): on windows it reads a segment such as "D:foo" as a path on another drive.
+        levels.append((f"{path}{os.sep}{name}", name, listing))
+    return levels
+
+
+def get_site_level(site_dir, site_name):
+    """Return the level of a site, which get_levels() starts from.
 
     Every name is looked up in the listing of its directory, and nothing lists the directory that holds
     the site, where every search starts. site_dir is resolved, so it can be spelled in any way that leads
     to it: through a symlink, with a "..", or (on windows) in another letter case. A site_name that names
-    directories of its own has to spell them exactly. Where it does not, the request is shown an empty
-    directory in place of the one that holds the site, and so finds nothing.
+    directories of its own has to spell them exactly. Where it does not, the site is given an empty
+    listing in place of the one of the directory that holds it, and so nothing is found.
     """
-    # realpath() starts a path that is not absolute at the working directory. It is asked directly: a
-    # pathlib.Path that resolves itself calls it too, and takes half as long again to do so.
+    # realpath() starts a path that is not absolute at the working directory
     site_dir = pathlib.Path(os.path.realpath(site_dir))
-    site_root = site_dir / site_name
-    holder = os.path.dirname(site_root)
-    if holder != str(site_dir) and os.path.realpath(holder) != holder:
-        global_proxy.listings[holder] = nothing_listed
-    return site_root
+    path = str(site_dir / site_name)
+    holder, name = os.path.split(path)
+    is_exact = holder == str(site_dir) or os.path.realpath(holder) == holder
+    return path, name, load_directory(holder) if is_exact else nothing_listed
 
 
-def get_search_paths(site_path, url_segments, params):
-    """Return the paths that a handler file can be named after, the most specific first.
-
-    The file for a path is in the directory above it, so nothing can match below a directory that does
-    not exist under that exact name, and the paths stop there. The work done for a request then depends
-    on how deep the site is, and not on how long a URL the client sends.
-
-    Where a placeholder stands for a segment, the path has the name of the placeholder in the segment's
-    place, and the segment is added to params as the value of the parameter the placeholder names.
-    """
-    results = deque([site_path])
-    for segment in url_segments:
-        directory = str(results[0])
-        if entry_kind(directory) != "dir":
-            break
-        placeholder = find_placeholder(directory, segment)
-        if placeholder:
-            if placeholder[1:-1] in params:
-                raise ValueError(f"{placeholder} in {directory} has the name of another parameter")
-            params[placeholder[1:-1]] = segment
-        # Built from a string, not with the "/" operator. On windows the operator reads a segment
-        # such as "D:foo" as a path on another drive, and "C:foo" as plain "foo".
-        results.appendleft(pathlib.Path(f"{directory}{os.sep}{placeholder or segment}"))
-    return results
-
-
-def find_placeholder(directory, segment):
-    """Return the placeholder in directory that stands for a URL segment, or None if none does.
+def find_placeholder(directory, listing, segment):
+    """Return the placeholder in a directory that stands for a URL segment, or None if none does.
 
     A name in braces that could be the name of a parameter, such as {user_id}, stands for any one
     segment. It does not stand for a segment that something in the directory is named for, whatever that
     is: if a hook is all there is for /users/admin, the hook still has to run for that URL.
     """
-    names, placeholders = read_directory(directory)[1:3]
-    if not placeholders or (segment in names and segment not in placeholders):
+    if not listing.placeholders or (segment in listing.names and segment not in listing.placeholders):
         return None
-    if len(placeholders) > 1:
-        raise ValueError(f"{directory} has more than one placeholder: {', '.join(placeholders)}")
-    return placeholders[0]
-
-
-def read_directory(directory):
-    """Return load_directory(directory), asking the disk about each directory once in a request.
-
-    However many names a request looks up in a directory, it sees one state of it.
-    """
-    listings = global_proxy.listings
-    if directory not in listings:
-        listings[directory] = load_directory(directory)
-    return listings[directory]
+    if len(listing.placeholders) > 1:
+        raise ValueError(f"{directory} has more than one placeholder: {', '.join(listing.placeholders)}")
+    return listing.placeholders[0]
 
 
 def load_directory(directory):
-    """Return (kinds, names, placeholders, pages) for what is in a directory: see list_directory().
+    """Return the listing of a directory: see list_directory().
 
     A directory is read again only when its modification time changes, which adding, removing or
     renaming something in it does, and for as long as that time is not settled: see is_settled(). A
@@ -593,16 +562,16 @@ def load_directory(directory):
         version = os.stat(directory).st_mtime_ns
         cached = directory_listings.get(directory)
         if not cached or cached[0] != version:
-            cached = (version, *list_directory(directory))
+            cached = (version, list_directory(directory))
             if is_settled(version):
                 directory_listings[directory] = cached
     except (FileNotFoundError, NotADirectoryError):
         return nothing_listed
-    return cached[1:]
+    return cached[1]
 
 
 def list_directory(directory):
-    """Return (kinds, names, placeholders, pages), read from the disk.
+    """Return the Listing of a directory, read from the disk.
 
     kinds is {name: "file" or "dir"} for every file and directory that is not a link, so that nothing
     is found through a link. names is what the entries are named for: the file users.page.get.py, the file
@@ -633,7 +602,7 @@ def list_directory(directory):
                 if page:
                     pages.setdefault(page[1], set()).add((page[2], page[3]))
     in_braces = (name for name in names if name.startswith("{") and name.endswith("}"))
-    return kinds, names, sorted(name for name in in_braces if name[1:-1].isidentifier()), pages
+    return Listing(kinds, names, sorted(name for name in in_braces if name[1:-1].isidentifier()), pages)
 
 
 def is_windows_link(entry):
@@ -693,12 +662,15 @@ def static_file(request, response, abort):
     that it is named for if it is a "page" file, and every file beneath its path if it is a "tree" file.
     Where the URL is not the path of a file, or the file is code, hidden or a link, the answer is a 404.
     """
-    # search_paths[0] is the path of the URL only if search_paths reached the last segment. It stops
-    # above a URL that goes below something that is not a directory, and no file is at such a URL.
-    path = global_proxy.search_paths[0]
-    is_hidden = any(part.startswith(".") for part in path.relative_to(global_proxy.search_paths[-1]).parts)
-    is_python = python_extension.search(path.name)
-    if get_remainder(0) or is_hidden or is_python or not is_exact_file(str(path)):
+    levels = global_proxy.levels
+    path, name, listing = levels[-1]
+    # The last level is the path of the URL only if the levels reached the last segment. They stop above
+    # a URL that goes below something that is not a directory, and no file is at such a URL.
+    has_more_segments = len(global_proxy.segments) >= len(levels)
+    # the name of the site itself may start with a dot
+    is_hidden = any(part.startswith(".") for _, part, _ in levels[1:])
+    is_python = python_extension.search(name)
+    if has_more_segments or is_hidden or is_python or listing.kinds.get(name) != "file":
         abort(404)
     stat = os.stat(path)
     mimetype, content_encoding = mimetypes.guess_type(path, strict=False)
