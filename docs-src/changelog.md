@@ -22,6 +22,10 @@ upgrade.
     `admin.hook.early.py~`. Any other Python file is a file like any other, so a module of your own is sent
     where a handler serves the directory that it is in. See
     [What is never served](static-files.md#what-is-never-served).
+-   **The parameters of every `main()` and `app_map()` are read with `inspect.signature()`.** A plain
+    function was read in a faster way of Cylinder's own, which is gone: it was a second way to do one
+    thing. A request takes longer for it, by about a quarter on Linux and an eighth on Windows where it was
+    measured, which was 25 to 35 microseconds and 75 to 90.
 -   **A file with the name that a hook once had is a file like any other.** A file such as
     `admin.early.default.py` was an error, and every request that looked in its directory got a `500`. That
     check is gone, with the rest of what was there only for someone who comes from an older release.

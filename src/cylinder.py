@@ -567,42 +567,27 @@ def is_windows_link(entry):
     return os.name == "nt" and bool(entry.stat(follow_symlinks=False).st_reparse_tag & name_surrogate_bit)
 
 
-def injected_parameters(func):
-    """Return (name, default) for each parameter of func that is passed in by name: its positional ones.
-
-    The default is inspect.Parameter.empty where there is none. A plain function is asked itself, and
-    not through inspect.signature(), which is ten times as slow. Anything else is left to
-    inspect.signature(): it sees through decorators that use functools.wraps, and it knows a method, a
-    partial and an object that can be called. Neither way runs an annotation: see signature_options.
-    """
-    if (
-        inspect.isfunction(func)
-        and not hasattr(func, "__wrapped__")
-        and not hasattr(func, "__signature__")
-    ):
-        names = func.__code__.co_varnames[: func.__code__.co_argcount]
-        defaults = func.__defaults__ or ()
-        return zip(names, (inspect.Parameter.empty,) * (len(names) - len(defaults)) + defaults)
-    positional_kinds = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    parameters = inspect.signature(func, **signature_options).parameters.values()
-    return [(param.name, param.default) for param in parameters if param.kind in positional_kinds]
-
-
 def run_func_with_dict(input_dict, func, source):
     """Call func, passing each of its positional parameters the value of the same name in input_dict.
 
-    source says what func is: the path of a handler file, or "app_map()". The error for a parameter that
-    is not available starts with it, and asks func itself for nothing, not even its name.
+    The parameters are read with inspect.signature(). It sees through a decorator that uses
+    functools.wraps, it knows a method, a partial and an object that can be called, and it is asked not to
+    run an annotation: see signature_options. source says what func is: the path of a handler file, or
+    "app_map()". The error for a parameter that is not available starts with it, and asks func itself for
+    nothing, not even its name.
     """
     values = []
-    for name, default in injected_parameters(func):
-        if name in input_dict:
-            values.append(input_dict[name])
-        elif default is not inspect.Parameter.empty:
-            values.append(default)
+    for param in inspect.signature(func, **signature_options).parameters.values():
+        # one that takes whatever is left over, or that has to be passed by name, is passed nothing
+        if param.kind not in (param.POSITIONAL_ONLY, param.POSITIONAL_OR_KEYWORD):
+            continue
+        if param.name in input_dict:
+            values.append(input_dict[param.name])
+        elif param.default is not param.empty:
+            values.append(param.default)
         else:
             raise TypeError(
-                f"{source} asks for the parameter {name!r}, which is not available. "
+                f"{source} asks for the parameter {param.name!r}, which is not available. "
                 f"Available parameters: {', '.join(sorted(input_dict))}"
             )
     return func(*values)

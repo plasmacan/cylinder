@@ -86,9 +86,9 @@ directories down, and a late hook, in microseconds, measured in December 2026 on
 
 |                                          | Linux | Windows |
 | ---------------------------------------- | ----- | ------- |
-| As it is                                 | 101   | 405     |
-| Handler files compiled for every request | 296   | 951     |
-| Directories listed for every request     | 163   | 642     |
+| As it is                                 | 151   | 527     |
+| Handler files compiled for every request | 384   | 1182    |
+| Directories listed for every request     | 205   | 712     |
 
 **The code is not taken from Python's own bytecode cache.** That cache compares modification times in whole
 seconds, so it misses an edit that keeps the length of a file and is made within a second of the last one.
@@ -133,15 +133,16 @@ under a name. The second module is named for the path with a number after it, su
 
 Cylinder's own log lines and errors name a handler file by its `__file__`, which has no number.
 
-## Parameters are read from the function
+## Parameters are read with inspect.signature()
 
-`injected_parameters()` reads the parameters of a plain function from the function itself, and leaves
-anything else to `inspect.signature()`: a decorated function, a method, a partial, or an object that can be
-called.
+`run_func_with_dict()` reads the parameters of every `main()` and `app_map()` with `inspect.signature()`,
+whatever it is: a function, a decorated function, a method, a partial, or an object that can be called.
 
--   **The reader is there for speed.** With `inspect.signature()` for everything, the request in the table
-    above took 134 microseconds in place of 101 on Linux, and 441 in place of 405 on Windows.
--   **Neither way runs an annotation.** Since Python 3.14 an annotation is not run where it is written.
+-   **A faster reader for plain functions was taken out.** It read the parameters from the function itself.
+    With it, the request in the table above took 104 to 121 microseconds on Linux in place of 140 to 146,
+    and 611 to 633 on Windows in place of 687 to 722. It was a second way to do one thing, with a rule of
+    its own for when it applied, and one way is less to read and to get wrong.
+-   **No annotation is run.** Since Python 3.14 an annotation is not run where it is written.
     `inspect.signature()` runs it, and fails with a `NameError` on one that names a type which only a type
     checker imports, unless it is asked for the annotations as text. `signature_options` asks for that.
 -   **`signature_options` is one expression.** The module that names the format is not there before Python
