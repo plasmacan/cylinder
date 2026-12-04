@@ -764,13 +764,23 @@ async def _serve_stream(app, leave_after=None):
     return [message["body"] for message in sent[1:]]
 
 
-def test_no_more_of_a_body_is_made_than_its_content_length_asks_for(tmp_path, caplog):
-    # Chunks of three bytes reach a Content-Length of four in two, which go past it. The server is given what
-    # was made, and reports that the body is longer than it said, as Uvicorn does.
+def test_no_more_of_a_body_is_made_or_sent_than_its_content_length_asks_for(tmp_path, caplog):
+    # Chunks of three bytes reach a Content-Length of four in two, which go past it. The second is cut where the
+    # body ends, as a WSGI server cuts it. Sent whole, Uvicorn raised from send() before writing any of it, and
+    # the client was left with less of the body than it was told.
     app, made = _counting_app(tmp_path, caplog, length="4")
 
-    assert asyncio.run(_serve_stream(app)) == [b"abc", b"abc", b""]
+    assert asyncio.run(_serve_stream(app)) == [b"abc", b"a", b""]
     assert made == [1, 2, "closed"]
+
+
+def test_body_in_memory_is_sent_only_up_to_a_content_length_that_a_page_sets(tmp_path, caplog):
+    page = "def main(response):\n    response.data = b'hello world'\n    response.headers['Content-Length'] = '5'\n    return response\n"
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": page})
+
+    status, headers, body = asyncio.run(_serve(app, _scope()))
+
+    assert (status, dict(headers)[b"content-length"], body) == (200, b"5", b"hello")
 
 
 def test_streamed_body_stops_and_is_closed_when_the_client_leaves(tmp_path, caplog):

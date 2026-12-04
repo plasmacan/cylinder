@@ -83,8 +83,9 @@ would have had to be made twice. The whole suite runs against both apps, which h
 -   **Under ASGI, a body ends as soon as the client has all of it**: at its `Content-Length`, and at the
     start where HTTP has no body. A client can close the connection then, and Hypercorn logged a request
     twice where the end came a trip to a thread later. Nothing more is asked of the body, as PEP 3333 asks
-    of a WSGI server. A body that is longer than its `Content-Length` is not cut: the server is given what
-    was made, and reports it, as Uvicorn does.
+    of a WSGI server. A body that is longer than its `Content-Length` is cut there, as a WSGI server cuts
+    it. Given the chunk that went past it, Uvicorn raised from `send()` before writing any of it: the
+    client had less of the body than it was told, for a request that Cylinder had logged as a `200`.
 -   **Under ASGI, a streamed body stops when the client leaves.** Uvicorn takes what is sent to a client
     that has gone without a word, and says that it has gone only from `receive()`. So the event loop waits
     on `receive()` while the request's thread makes each chunk. What arrives of the request body meanwhile

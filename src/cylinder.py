@@ -478,9 +478,9 @@ async def send_body(request, response, body, send, received, thread, context):
     generator that reads a file, and each of its chunks is made on thread and in context, the request's own,
     while the event loop watches for the client to leave: see watch_for_disconnect() of
     ReceivedBody. send() returns False where the server says so by raising from it: see get_asgi_app(). No
-    more of a body is asked for once the client has gone, or has all of it. Then its end is sent at once,
-    before a client that has it all can close the connection: at its Content-Length, where PEP 3333 asks a
-    WSGI server to stop, and at the start where HTTP has no body.
+    more of a body is asked for or sent once the client has gone, or has all of it. Then its end is sent at
+    once, before a client that has it all can close the connection: at its Content-Length, where PEP 3333 asks
+    a WSGI server to stop, and at the start where HTTP has no body.
     """
     status = response.status_code
     has_body = request.method != "HEAD" and status >= 200 and status not in (204, 304)  # noqa: PLR2004
@@ -503,6 +503,10 @@ async def send_body(request, response, body, send, received, thread, context):
             )
             if chunk is end:
                 break
+            if length is not None:
+                # A WSGI server cuts the chunk that goes past the Content-Length (PEP 3333). Uvicorn raises from
+                # send() before writing any of it, and the client was left with less of the body than it was told.
+                chunk = chunk[: length - sent]
             sent += len(chunk)
             if not await send({"type": "http.response.body", "body": chunk, "more_body": True}):
                 return
