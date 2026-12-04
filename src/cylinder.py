@@ -107,10 +107,10 @@ def get_app(
     aborter = werkzeug.exceptions.Aborter(extra=redirects | (abort_extra or {}))
 
     def abort(status, *args, **kwargs):
-        # An error is made in error_for(). A redirect is given its URL, and a response is sent as it is.
-        if isinstance(status, int) and status in range(400, 600):
-            raise error_for(aborter.mapping, status, *args, **kwargs)
-        aborter(status, *args, **kwargs)
+        # a redirect is given its URL, and anything else its description: see abort_with_description()
+        if status in redirects:
+            aborter(status, *args, **kwargs)
+        abort_with_description(aborter, status, *args, **kwargs)
 
     def app(environ, start_response):
         # What Cylinder knows of a request is kept for the context that it runs in. An app that a handler
@@ -805,32 +805,14 @@ def read_file_in_chunks(file_path, start, length, chunk_size=16384):
             yield data
 
 
-def error_for(classes, status, description=None, **kwargs):
-    """Return what abort() raises for an error status, whose description is the argument after the status.
+def abort_with_description(aborter, status, description=None, **kwargs):
+    """Abort with the class of a status, giving it the argument after the status as its description.
 
-    The description is passed to the class of the status by name, whatever the class takes first: Werkzeug's
-    class for 405 takes the methods of an Allow header, and its class for 416 the length of a file. Anything
-    else that a class takes is passed by name as well.
-
-    Werkzeug has a class for most error statuses, and not for every one. One that has none is raised all the
-    same where an error handler file answers it, so the file is all that it needs.
+    The description is passed by name, whatever the class takes first: Werkzeug's class for 405 takes the
+    methods of an Allow header, and its class for 416 the length of a file. Anything else that a class takes
+    is passed by name as well. A status that has no class is a LookupError, and a response is sent as it is.
     """
-    if status in classes:
-        return classes[status](description=description, **kwargs)
-    if not next(find_files(status), None):
-        raise LookupError(
-            f"abort({status}): Werkzeug has no class for the status, and no error handler file for it covers "
-            "the URL"
-        )
-    return HTTPError(status, description, **kwargs)
-
-
-class HTTPError(werkzeug.exceptions.HTTPException):
-    """What abort() raises for an error status that Werkzeug has no class for: see error_for()."""
-
-    def __init__(self, code, description=None):
-        self.code = code
-        super().__init__(description)
+    aborter(status, description=description, **kwargs)
 
 
 class HTTPRedirect(werkzeug.exceptions.HTTPException):

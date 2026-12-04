@@ -1347,7 +1347,7 @@ class InsufficientStorage(werkzeug.exceptions.HTTPException):
 
 def test_status_added_with_abort_extra_is_aborted_with_and_handled_like_any_other(tmp_path, caplog):
     (tmp_path / "site.page.get.py").write_text("def main(abort):\n    abort(507)\n")
-    # without abort_extra or a file for the status, nothing answers it, and that is an error of its own
+    # without abort_extra, abort() knows of no such status, and that is an error of its own
     assert _tmp_site_client(tmp_path, caplog).get("/").status_code == 500
     client = _tmp_site_client(tmp_path, caplog, abort_extra={507: InsufficientStorage})
 
@@ -1360,41 +1360,23 @@ def test_status_added_with_abort_extra_is_aborted_with_and_handled_like_any_othe
     (tmp_path / "site.507.py").write_text('def main(e):\n    return "out of room: " + e.name\n')
     response = client.get("/")
     assert (response.status_code, response.text) == (507, "out of room: Insufficient Storage")
+    # the file answers for the class, and does not take its place: without abort_extra it is an error still
+    assert _tmp_site_client(tmp_path, caplog).get("/").status_code == 500
 
 
-def test_error_status_that_werkzeug_has_no_class_for_is_aborted_with_where_a_file_answers_it(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {
-        # a 402 handler for /shop and every path beneath it, and a 499 handler for the whole site
-        "site/shop.402.py": 'def main(e):\n    return f"{e.code} {e.name}: {e.description}"\n',
-        "site.499.py": 'def main(e):\n    return f"{e.code} {e.name}"\n',
-        "site/shop/pay.page.get.py": 'def main(abort):\n    abort(402, "Card declined")\n',
-        "site/client_left.page.get.py": "def main(abort):\n    abort(499)\n",
-        "site.hook.late.py": _hook("root-late"),
+def test_class_added_with_abort_extra_can_be_raised_where_no_abort_is_at_hand(tmp_path, caplog):
+    _site_of(tmp_path, caplog, {
+        "site.page.get.py": 'def main(abort):\n    abort(507, "Disk full")\n',
+        # as in a module that a handler calls, which is passed no abort()
+        "site/raised.page.get.py": 'def main(InsufficientStorage):\n    raise InsufficientStorage("Disk full")\n',
+        "site.507.py": 'def main(e):\n    return f"{e.code} {e.name}: {e.description}"\n',
     })
+    client = _tmp_site_client(
+        tmp_path, caplog, {"InsufficientStorage": InsufficientStorage}, abort_extra={507: InsufficientStorage}
+    )
 
-    response = client.get("/shop/pay")
-    assert (response.status_code, response.text) == (402, "402 Payment Required: Card declined")
-    # it is an error like any other, and the late hooks run on it
-    assert response.headers["Ran"] == "root-late"
-    # werkzeug has no name for a status of a server's own, such as the 499 of nginx
-    response = client.get("/client_left")
-    assert (response.status_code, response.text) == (499, "499 Unknown Error")
-
-
-def test_error_status_that_nothing_answers_is_an_error_that_says_so(tmp_path, caplog):
-    client = _site_of(tmp_path, caplog, {
-        "site/shop.402.py": 'def main():\n    return "pay first"\n',
-        "site/free.page.get.py": "def main(abort):\n    abort(402)\n",
-        # a status that is not an error is not raised, even where a file is named for it
-        "site.204.py": 'def main():\n    return "a file named for 204"\n',
-        "site/done.page.get.py": "def main(abort):\n    abort(204)\n",
-    })
-
-    # the file for 402 covers /shop, and /free is not beneath it
-    assert client.get("/free").status_code == 500
-    assert "abort(402): Werkzeug has no class for the status, and no error handler file for it" in caplog.text
-    assert client.get("/done").status_code == 500
-    assert "LookupError: no exception for 204" in caplog.text
+    # the same error either way, answered by the same file
+    assert client.get("/").text == client.get("/raised").text == "507 Insufficient Storage: Disk full"
 
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])

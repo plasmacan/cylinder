@@ -103,7 +103,7 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     `416` took it as something else. A `405` took it for the methods of its `Allow` header, so
     `abort(405, "Only POST")` sent `Allow: O, n, l, y, ...` and kept its own description, and a `416` took
     it for the length of a file, and sent it in a `Content-Range` header. `abort()` now passes the argument
-    to the class of any error status by name, as the reference said, and a class registered with
+    to the class of any status but a redirect by name, as the reference said, and a class registered with
     `abort_extra` is given it in the same way. Anything else that a class takes is passed by name too, such
     as `abort(405, "Only POST", valid_methods=["POST"])`.
 
@@ -239,12 +239,6 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     issues. Its summary is the line that the README starts with: a small WSGI web framework where the
     filesystem is the routing table.
 -   **`help(cylinder.get_app)` says what the function does**, and where the reference is.
--   **`abort()` raises any error status that an error handler file answers.** Werkzeug has no class for
-    `402`, `407`, `425`, `426`, `506`, `507`, `508`, `510`, or `511`, or for a status that no standard
-    defines, such as `499`. `abort()` raised a `LookupError` for each, so the request was a `500` even
-    where a file was named for the status, and such a status needed a class registered with `abort_extra`.
-    A file for it that covers the URL is now enough, and where there is none, the log of the `500` says so.
-    See [Custom status codes](errors.md#custom-status-codes).
 
 ### Documentation in 1.0.0
 
@@ -263,6 +257,11 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     produces, and says that `app_map()` can return a list as well as a tuple.
 -   Errors and redirects shows Werkzeug's default page for a status as Werkzeug sends it. A formatter had
     rewritten it in the page.
+-   Errors and redirects lists the error statuses that Werkzeug has no class for, which `abort()` raises
+    once a class for each is registered with `abort_extra`. It said that Werkzeug knows the standard HTTP
+    errors. It also says that such a class can be raised where no `abort()` is at hand. The skill file says
+    that "no exception for" in the log is a status with no class, where it said a status that is not an
+    error.
 -   Large applications and the skill file no longer give one file two URLs. `store` was the webapp in one
     place and a directory in it in another.
 -   Operations says how to
