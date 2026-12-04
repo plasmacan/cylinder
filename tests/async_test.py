@@ -425,6 +425,71 @@ def test_sync_pages_of_two_requests_run_at_once_on_worker_threads(tmp_path, capl
     assert _serve_two_at_once(app) == [b"done", b"done"]
 
 
+class _ThreadForEachCall(concurrent.futures.ThreadPoolExecutor):
+    """A pool that starts a thread for each call, as a pool that the requests share may give a call any of its own."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        future = concurrent.futures.Future()
+        threading.Thread(target=lambda: future.set_result(fn(*args, **kwargs))).start()
+        return future
+
+
+PAGE_THAT_SAYS_WHERE_IT_RUNS = """import threading
+import the_other_request
+
+def main(response, ran_on):
+    ran_on.append(threading.current_thread())
+    the_other_request.barrier.wait()
+    response.call_on_close(lambda: ran_on.append(threading.current_thread()))
+
+    def body():
+        ran_on.append(threading.current_thread())
+        yield "done"
+
+    response.response = body()
+    return response
+"""
+
+
+def test_plain_code_of_a_request_runs_on_one_thread_of_its_own(tmp_path, caplog, monkeypatch):
+    # A sqlite3 connection that app_map() opened worked on that thread only. The page used it on another, and the
+    # cleanup closed it on a third, where the requests shared the event loop's pool. Here that pool gives each call a
+    # thread of its own, and the pages of two requests wait for each other, so that both are answered at once.
+    monkeypatch.setitem(sys.modules, "the_other_request", SimpleNamespace(barrier=threading.Barrier(2, timeout=10)))
+    (tmp_path / "site.page.get.py").write_text(PAGE_THAT_SAYS_WHERE_IT_RUNS)
+    requests = []
+
+    def app_map():
+        requests.append([threading.current_thread()])
+        return tmp_path, "site", {"ran_on": requests[-1]}
+
+    app = cylinder.get_asgi_app(app_map, log_handler=caplog.handler)
+
+    async def serve():
+        sent = []
+
+        async def receive():
+            # the page reads no body, and the client stays until it has all of the response
+            await asyncio.Future()
+
+        async def send(message):
+            sent.append(message.get("body") or b"")
+
+        await app(_scope(), receive, send)
+        return b"".join(sent)
+
+    async def both():
+        asyncio.get_running_loop().set_default_executor(_ThreadForEachCall())
+        return await asyncio.wait_for(asyncio.gather(serve(), serve()), timeout=10)
+
+    assert asyncio.run(both()) == [b"done", b"done"]
+    # app_map(), main(), the streamed body and the cleanup, each request on a thread of its own, and not the loop's
+    assert [len(ran_on) for ran_on in requests] == [4, 4]
+    threads = [set(ran_on) for ran_on in requests]
+    assert [len(ran_on) for ran_on in threads] == [1, 1]
+    assert len(threads[0] | threads[1] | {threading.current_thread()}) == 3
+
+
 def test_async_pages_of_two_requests_run_at_once_on_the_event_loop(tmp_path, caplog, monkeypatch):
     monkeypatch.setitem(sys.modules, "the_other_request", SimpleNamespace(barrier=asyncio.Barrier(2)))
     page = "import the_other_request\n\nasync def main():\n    await the_other_request.barrier.wait()\n    return 'done'\n"
@@ -848,32 +913,20 @@ def test_client_that_the_server_says_has_gone_from_send_gets_nothing_more_and_it
     assert "| 200 OK | request completed" in caplog.text
 
 
-class _PoolThatCancelsWhatItIsGiven(concurrent.futures.ThreadPoolExecutor):
-    """A pool that cancels each piece of work that it is given, as shutdown(cancel_futures=True) cancels what waits."""
+class _ThreadThatCannotStart(concurrent.futures.ThreadPoolExecutor):
+    """The thread of a request, where the system has no more threads to give: Python raises when it starts one."""
 
     def submit(self, fn, /, *args, **kwargs):
-        future = concurrent.futures.Future()
-        future.cancel()
-        return future
+        raise RuntimeError("can't start new thread")
 
 
-def _pool_that_has_been_shut_down():
-    pool = concurrent.futures.ThreadPoolExecutor()
-    pool.shutdown()
-    return pool
-
-
-@pytest.mark.parametrize(("make_pool", "raised"), [
-    (_pool_that_has_been_shut_down, RuntimeError),
-    (_PoolThatCancelsWhatItIsGiven, asyncio.CancelledError),
-], ids=["shut down", "cancels its work"])
-def test_request_whose_code_a_worker_thread_cannot_run_ends_and_does_not_wait_for_ever(tmp_path, caplog, make_pool, raised):
-    # A task cannot be cancelled while code runs for it on a worker thread: see run_in_thread(). So it was never woken
+def test_request_whose_thread_cannot_start_ends_and_does_not_wait_for_ever(tmp_path, caplog, monkeypatch):
+    # A task cannot be cancelled while code runs for it on its thread: see run_in_thread(). So it was never woken
     # where the code never ran, and the server could not end it, nor shut down.
+    monkeypatch.setattr(cylinder, "ThreadPoolExecutor", _ThreadThatCannotStart)
     app = _asgi_app(tmp_path, caplog, {"site.page.get.py": "def main():\n    return 'home'\n"})
 
     async def serve():
-        asyncio.get_running_loop().set_default_executor(make_pool())
         task = asyncio.create_task(_serve(app, _scope()))
         await asyncio.wait({task}, timeout=10)
         return task
@@ -885,5 +938,5 @@ def test_request_whose_code_a_worker_thread_cannot_run_ends_and_does_not_wait_fo
     finally:
         loop.close()
     assert task.done()
-    with pytest.raises(raised):
+    with pytest.raises(RuntimeError, match="can't start new thread"):
         task.result()

@@ -67,8 +67,8 @@ A checklist to go through before an app faces the internet. Each line links to t
 -   The proxy or the server limits the size of a request body. Cylinder sets no limit, and under an ASGI
     server an async page is given the whole body in memory. See
     [Reading the body](async.md#reading-the-body).
--   Under Uvicorn, a proxy that buffers request bodies is in front. See
-    [Worker threads](async.md#worker-threads).
+-   Under Uvicorn, a proxy that buffers request bodies is in front, and `--limit-concurrency` is set. See
+    [Threads](async.md#threads).
 -   The body is read in page handlers, and every `request.shallow = False` in a hook or an error handler is
     meant as an exception. See
     [Only a page handler reads the request body](handlers.md#only-a-page-handler-reads-the-request-body).

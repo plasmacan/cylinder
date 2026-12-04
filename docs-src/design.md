@@ -45,26 +45,36 @@ would have had to be made twice. The whole suite runs against both apps, which h
     context that the server's thread is in. `keep_context()` sets each variable back once it returns or
     raises, so an error handler sees what a failing hook set. A token that an async file gets is good in
     that file only.
--   **Under ASGI, all sync code runs on a worker thread**: `app_map()`, the top of a handler file, a
-    `main()`, the chunks of a streamed body, and what `call_on_close()` registered. A hang there must not
-    hold up the other requests, and a sync `main()` can read the body as it arrives only from a thread,
-    where `ReceivedBody` waits while the event loop receives. A trip to a thread took about 50 microseconds
-    on Windows, so a body in memory is sent without one, and `static_file()` reads a file in chunks of 64
-    KiB: a file of 16 megabytes took 87 milliseconds to send in chunks of 16 KiB, and 32 in chunks of 64.
+-   **Under ASGI, all sync code runs on a thread**: `app_map()`, the top of a handler file, a `main()`, the
+    chunks of a streamed body, and what `call_on_close()` registered. A hang there must not hold up the
+    other requests, and a sync `main()` can read the body as it arrives only from a thread, where
+    `ReceivedBody` waits while the event loop receives. A trip to a thread took about 50 microseconds on
+    Windows, so a body in memory is sent without one, and `static_file()` reads a file in chunks of 64 KiB:
+    a file of 16 megabytes took 87 milliseconds to send in chunks of 16 KiB, and 32 in chunks of 64.
+-   **Under ASGI, each request has a thread of its own**, which runs all of its sync code, one call after
+    another, as a WSGI server's thread does. In the event loop's pool, which the requests shared, each call
+    took whichever thread was free. Then an object that works only on the thread that made it failed: a
+    `sqlite3` connection that `app_map()` opened, as the guide shows, was a `500` in the page and could not
+    be closed, in 19 of 20 requests made at once. A `threading.local`, or SQLAlchemy's `scoped_session`,
+    gave a file another value than the file before it, and an `RLock` that a hook took could not be
+    released in a late hook. Django runs the sync code of a request on a thread of its own for the same
+    reason. A thread costs about 150 microseconds a request on Windows, and one waits idle while the
+    request's async code waits. A thread for each request also means no pool to run out of, which is left
+    to the server's limit on requests at once.
 -   **Under ASGI, the walk through the directories stays on the event loop.** It reads listings that are
     kept, and makes a `stat()` for each level, which takes less than a trip to a thread.
 -   **Under ASGI, all of a request runs in one context.** `respond()` runs in a task of its own, and what
-    it runs on a worker thread runs in that same context, and not in a copy. So a token that `var.set()`
-    returns in one file can be reset in another, as OpenTelemetry's `detach()` does in a late hook. Copies
-    with each variable set back afterwards, as asgiref makes, lose the token.
--   **The task and a worker thread take turns in the context**, in `run_in_thread()`, because a context can
-    be entered by one thread at a time. The thread starts once the task has stopped to wait for it, and the
+    it runs on its thread runs in that same context, and not in a copy. So a token that `var.set()` returns
+    in one file can be reset in another, as OpenTelemetry's `detach()` does in a late hook. Copies with
+    each variable set back afterwards, as asgiref makes, lose the token.
+-   **The task and its thread take turns in the context**, in `run_in_thread()`, because a context can be
+    entered by one thread at a time. The thread starts once the task has stopped to wait for it, and the
     task is not woken until the thread is done, not even to be cancelled: woken early, it could not enter
     its context. So a cancellation, as Uvicorn's at the end of `--timeout-graceful-shutdown`, is raised
     once the thread returns, and then the body is closed and its cleanup runs. A thread that never returns
     holds the cancellation back, but Python cannot stop a thread, and does not exit until it has. The
-    future is given the error of a pool that has been shut down, and the cancellation of work that the pool
-    cancelled, so that work that never runs does not hold the task for ever.
+    future is given the error of a thread that cannot be started, so that work that never runs does not
+    hold the task for ever.
 -   **`run_in_thread()` returns the future, and does not await it.** No frame of its own then holds what
     the code raised, and a handler that fails lets go at once of what it held, such as a connection from a
     pool, and not when the garbage collector runs.
@@ -75,9 +85,9 @@ would have had to be made twice. The whole suite runs against both apps, which h
     was made, and reports it, as Uvicorn does.
 -   **Under ASGI, a streamed body stops when the client leaves.** Uvicorn takes what is sent to a client
     that has gone without a word, and says that it has gone only from `receive()`. So the event loop waits
-    on `receive()` while a worker thread makes each chunk. What arrives of the request body meanwhile is
-    thrown away, so that a large body sent with a `GET` cannot fill the memory, and a generator that reads
-    the body raises.
+    on `receive()` while the request's thread makes each chunk. What arrives of the request body meanwhile
+    is thrown away, so that a large body sent with a `GET` cannot fill the memory, and a generator that
+    reads the body raises.
 -   **Under ASGI, an `OSError` from `send()` means that the client has gone**, as the ASGI spec says. The
     request has been answered, and there is no one to tell, so it is no error.
 -   **Under ASGI, a header whose name has an underscore is dropped**, as Waitress, Gunicorn, and Werkzeug's

@@ -11,7 +11,6 @@ Read on when:
     [`async def` handler](#async-handlers) can call it, under either kind of server.
 -   **Your hosting expects an ASGI app**, or the site has to run beside something that needs one, such as a
     [WebSocket endpoint](#next-to-async-code).
--   **Many requests wait at once, for a long time**, and a thread for each would be too many.
 
 ## Async handlers
 
@@ -46,21 +45,25 @@ app = cylinder.get_asgi_app(app_map)
 ```
 
 Then point the server at it, for example `uvicorn cylinder_main:app`. The same site runs under either app.
+The app runs on asyncio: under Hypercorn's Trio worker, `-k trio`, every request fails.
 
 ### Where the code runs
 
 | Code                              | Under `get_app()` (WSGI)     | Under `get_asgi_app()` (ASGI) |
 | --------------------------------- | ---------------------------- | ----------------------------- |
-| A plain `main()` or `app_map()`   | The server's thread          | A worker thread               |
+| A plain `main()` or `app_map()`   | The server's thread          | The request's own thread      |
 | An `async def`                    | The request's own event loop | The server's event loop       |
-| The top of a handler file         | The server's thread          | A worker thread               |
-| Each piece of a streamed body     | The server's thread          | A worker thread               |
-| What `call_on_close()` registered | The server's thread          | A worker thread               |
+| The top of a handler file         | The server's thread          | The request's own thread      |
+| Each piece of a streamed body     | The server's thread          | The request's own thread      |
+| What `call_on_close()` registered | The server's thread          | The request's own thread      |
 
-Under ASGI only `async def` code runs on the event loop, so a plain function, or an import at the top of a
-file, that takes time does not hold up other requests. A request holds no thread while its async code
-waits. The plain functions of requests run at the same time on worker threads, so what they share needs the
-same care as under a threaded WSGI server: see [Thread safety](operations.md#thread-safety).
+Under ASGI each request has a thread of its own, and its plain code runs there, one call after another, as
+it does on a WSGI server's thread. So an object that works only on the thread that made it, such as a
+`sqlite3` connection that `app_map()` opens, can be used by the page, its streamed body, and the cleanup.
+Only `async def` code runs on the event loop, so a plain function, or an import at the top of a file, that
+takes time does not hold up other requests. The plain code of different requests runs at the same time, so
+what they share needs the same care as under a threaded WSGI server: see
+[Thread safety](operations.md#thread-safety).
 
 Wherever each part runs, a [`ContextVar`](https://docs.python.org/3/library/contextvars.html) that
 `app_map()`, a hook, or a handler sets is seen by the code that runs after it in the same request. So a
@@ -73,39 +76,17 @@ server's thread, and the next request that the thread takes sees it until someth
 the variable in every request, and not only in some: a hook that binds the user only for a visitor who has
 signed in would log the last one for a visitor who has not.
 
-### Worker threads
+### Threads
 
-The worker threads are the event loop's default pool, which has `min(32, os.cpu_count() + 4)` threads.
-Every request needs one, async pages too: `app_map()` and the top of each handler file run there. So when
-every thread is busy, with plain handlers that wait on a database or read a slow upload, every other
-request waits as well.
+A request has its thread until it has been answered, also while its async code waits, so there are as many
+threads as requests in progress. Uvicorn sets no limit on those: give it one with `--limit-concurrency`,
+past which it answers `503`. A waiting thread costs little, so a few hundred is reasonable, as under
+Waitress.
 
 **Put a proxy that buffers request bodies in front of Uvicorn.** A plain page that reads the body holds its
-thread until the last byte arrives, and Uvicorn sets no time limit on that, so a few clients that send
-slowly can take every thread, and stall the whole site. Waitress reads the whole body before a thread takes
-the request. nginx does the same by default.
-
-Uvicorn has no command-line option for the pool. To give it more threads, start Uvicorn from Python, with
-an event loop of your own making. In `cylinder_main.py`:
-
-```python
-import asyncio
-from concurrent.futures import ThreadPoolExecutor
-
-def new_loop():
-    loop = asyncio.new_event_loop()
-    loop.set_default_executor(ThreadPoolExecutor(100))
-    return loop
-
-if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run("cylinder_main:app", loop="cylinder_main:new_loop")
-```
-
-Run it with `python cylinder_main.py`. A waiting thread costs little, so a few hundred is reasonable, as
-under Waitress. Each process that `uvicorn.run(..., workers=4)` starts makes its loop the same way. The
-loop above is asyncio's own: where uvloop is installed, make it with `uvloop.new_event_loop()` to keep it.
+request until the last byte arrives, and Uvicorn sets no time limit on that, so a few clients that send
+slowly can take up the limit. Waitress reads the whole body before a thread takes the request. nginx does
+the same by default.
 
 ### Reading the body
 
@@ -129,10 +110,9 @@ Under WSGI, either kind of handler reads the body as the server gives it.
 
 A [streamed body](operations.md#streaming-a-response) is a plain generator. One that only `async for` can
 read, such as an async generator, or a file that aiofiles opens, is not one that a server can send. The
-file that sets it fails, and the request gets a `500`. Under ASGI each piece is made on a worker thread, so
-a generator that waits does not hold up the event loop, though it holds a thread while it waits. When the
-client leaves, or the server cancels the request, the generator is closed once it has made the piece that
-it is making.
+file that sets it fails, and the request gets a `500`. Under ASGI each piece is made on the request's
+thread, so a generator that waits does not hold up the event loop. When the client leaves, or the server
+cancels the request, the generator is closed once it has made the piece that it is making.
 
 ### Cleaning up
 

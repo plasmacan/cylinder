@@ -26,6 +26,7 @@ from types import SimpleNamespace
 import traceback
 from collections import deque, namedtuple
 from collections.abc import AsyncIterable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 
 import werkzeug.exceptions
 import werkzeug.test
@@ -156,9 +157,9 @@ def get_asgi_app(
     """Return the ASGI application: the one that get_app() returns, for an ASGI server.
 
     It answers each request as that one does, and takes the same parameters. Here a sync function of the
-    webapp runs on a worker thread, so that it cannot hold up the event loop, and a coroutine that it returns,
-    as an async def main() does, is awaited on the event loop. All of a request runs in one context of its
-    own: see run_in_thread().
+    webapp runs on a thread of the request's own, so that it cannot hold up the event loop, and a coroutine
+    that it returns, as an async def main() does, is awaited on the event loop. All of a request runs in one
+    context of its own: see run_in_thread().
     """
     respond, logger = get_responder(app_map, log_level, log_handler, request_id_header, abort_extra)
 
@@ -183,7 +184,12 @@ def get_asgi_app(
         await asyncio.create_task(answer(scope, receive, send, context), context=context)
 
     async def answer(scope, receive, send, context):
-        """Answer an HTTP request, in a task that runs in context."""
+        """Answer an HTTP request, in a task that runs in context, with a thread of its own for its sync code."""
+        # One thread runs all of the sync code of the request, one call after another, as a WSGI server's thread
+        # does. So an object that works only on the thread that made it, such as a sqlite3 connection that
+        # app_map() opens, works in the page, its streamed body, and the cleanup. In a pool that the requests
+        # shared, each call was given whichever thread was free.
+        thread = ThreadPoolExecutor(max_workers=1)
         body = ReceivedBody(receive)
         request = werkzeug.wrappers.Request(environ_of(scope, body), shallow=True)
         is_there = True
@@ -212,7 +218,7 @@ def get_asgi_app(
             await send_to_client({"type": "http.response.start", "status": code, "headers": headers})
 
         async def call(func, *args):
-            returned = await run_in_thread(context, func, *args)
+            returned = await run_in_thread(thread, context, func, *args)
             if not inspect.iscoroutine(returned):
                 return returned
             # A coroutine runs on the event loop, where reading the body cannot wait for it to arrive. One that
@@ -224,17 +230,22 @@ def get_asgi_app(
                     await body.receive_all(request.max_content_length)
                 return await returned
 
-        response, chunks = await respond(request, start, call)
         try:
-            if is_there:
-                await send_body(request, response, chunks, send_to_client, body, context)
+            response, chunks = await respond(request, start, call)
+            try:
+                if is_there:
+                    await send_body(request, response, chunks, send_to_client, body, thread, context)
+            finally:
+                # ASGI has no step in which the server closes the response, so what was registered with
+                # call_on_close() runs once the body has been sent. A body that has no close(), as a list that
+                # direct_passthrough hands on as it is, has nothing to run (PEP 3333).
+                close = getattr(chunks, "close", None)
+                if close:
+                    await run_in_thread(thread, context, close)
         finally:
-            # ASGI has no step in which the server closes the response, so what was registered with
-            # call_on_close() runs once the body has been sent. A body that has no close(), as a list that
-            # direct_passthrough hands on as it is, has nothing to run (PEP 3333).
-            close = getattr(chunks, "close", None)
-            if close:
-                await run_in_thread(context, close)
+            # Nothing is left for the thread to run: each call was awaited until it was done. It ends at once,
+            # without the event loop waiting for it.
+            thread.shutdown(wait=False)
 
     app.logger = logger
     return app
@@ -412,7 +423,7 @@ def keep_context(context):
 
 
 class ThreadDone(asyncio.Future):
-    """What a task awaits while code runs in the task's context on a worker thread: see run_in_thread().
+    """What a task awaits while code runs in the task's context on the request's thread: see run_in_thread().
 
     It cannot be cancelled. A task that is cancelled while it waits for one is woken once it is done, and the
     cancellation is raised then.
@@ -422,16 +433,16 @@ class ThreadDone(asyncio.Future):
         return False
 
 
-def run_in_thread(context, func, *args):
-    """Return a ThreadDone for func(*args), which runs on a worker thread in context, the awaiting task's.
+def run_in_thread(thread, context, func, *args):
+    """Return a ThreadDone for func(*args), which runs on the request's thread in context, the awaiting task's.
 
-    Under ASGI, all of a request runs in one context: the task that answers it, and its code on worker
-    threads. So what one file sets in a ContextVar is seen by the files after it, and a token that var.set()
-    returns in one can be reset in another, as where they all run in one thread. A context can be entered by
-    one thread at a time, so the task and the thread take turns. The thread starts once the task has stopped
-    to wait for it, and the task is not woken before the thread is done, not even to be cancelled. Started
-    at once, the thread could find the task still in the context; woken early, the task could not enter it,
-    and was never woken again.
+    Under ASGI, all of a request runs in one context: the task that answers it, and its code on its thread. So
+    what one file sets in a ContextVar is seen by the files after it, and a token that var.set() returns in
+    one can be reset in another, as where they all run in one thread. A context can be entered by one thread
+    at a time, so the task and the thread take turns. The work starts once the task has stopped to wait for
+    it, and the task is not woken before the work is done, not even to be cancelled. Started at once, the
+    work could find the task still in the context; woken early, the task could not enter it, and was never
+    woken again.
 
     It is not a coroutine, so that no frame holds the future while the task awaits it. The future holds what
     func raised, whose traceback holds the frame that raises it again: until the garbage collector ran, a
@@ -441,19 +452,17 @@ def run_in_thread(context, func, *args):
     done = ThreadDone(loop=loop)
 
     # The task cannot be cancelled until done is, so done is given whatever the work comes to, or the task
-    # waited for ever: here work that the pool cancelled, as its shutdown(cancel_futures=True) does, and below
-    # a pool that has been shut down. Nothing is raised here: the frame would be in the traceback, and hold it.
+    # waited for ever: below, a thread that cannot be started, as where the system has no more to give.
+    # Nothing is raised here: the frame would be in the traceback, and hold it.
     def finish(running):
-        if running.cancelled():
-            done.set_exception(asyncio.CancelledError())
-        elif running.exception() is None:
+        if running.exception() is None:
             done.set_result(running.result())
         else:
             done.set_exception(running.exception())
 
     def start():
         try:
-            loop.run_in_executor(None, context.run, func, *args).add_done_callback(finish)
+            loop.run_in_executor(thread, context.run, func, *args).add_done_callback(finish)
         except Exception as error:
             done.set_exception(error)
 
@@ -461,12 +470,12 @@ def run_in_thread(context, func, *args):
     return done
 
 
-async def send_body(request, response, body, send, received, context):
+async def send_body(request, response, body, send, received, thread, context):
     """Send the body of a response to an ASGI server, a chunk at a time.
 
     A body that is in memory is sent from the event loop. Any other is made by code of the webapp, such as a
-    generator that reads a file, and each of its chunks is made on a worker thread in context, the context of
-    the request, while the event loop watches for the client to leave: see watch_for_disconnect() of
+    generator that reads a file, and each of its chunks is made on thread and in context, the request's own,
+    while the event loop watches for the client to leave: see watch_for_disconnect() of
     ReceivedBody. send() returns False where the server says so by raising from it: see get_asgi_app(). No
     more of a body is asked for once the client has gone, or has all of it. Then its end is sent at once,
     before a client that has it all can close the connection: at its Content-Length, where PEP 3333 asks a
@@ -484,7 +493,9 @@ async def send_body(request, response, body, send, received, context):
                 # nothing more is sent to a client that has gone; a watch that failed raises here
                 return gone.result()
             chunk = (
-                next(chunks, None) if gone is None else await run_in_thread(context, next, chunks, None)
+                next(chunks, None)
+                if gone is None
+                else await run_in_thread(thread, context, next, chunks, None)
             )
             if chunk is None:
                 break
@@ -500,7 +511,7 @@ async def send_body(request, response, body, send, received, context):
 class ReceivedBody(io.RawIOBase):
     """The body of an ASGI request, as the file that werkzeug reads a body from.
 
-    Code on a worker thread reads the body as it arrives: a read that finds nothing left waits while the
+    Code on the request's thread reads the body as it arrives: a read that finds nothing left waits while the
     event loop receives the next part. Code on the event loop cannot wait for it, so it reads only what
     receive_all() received before it ran. Once a streamed response is being sent, nothing more can be read.
     """
@@ -1217,9 +1228,9 @@ def read_file_in_chunks(file_path, start, length, chunk_size=65536):
     """Yield b"" once the file is open, then length bytes of it, from the byte at start.
 
     The file is closed when the last byte has been read, or when the generator is closed or thrown away, as
-    it is where none of the file is sent. Under ASGI each chunk is made on a worker thread, and the trip there
-    and back costs more than reading the chunk: a file sent in chunks of 64 KiB took a third of the time that
-    it took in chunks of 16 KiB.
+    it is where none of the file is sent. Under ASGI each chunk is made on the request's thread, and the trip
+    there and back costs more than reading the chunk: a file sent in chunks of 64 KiB took a third of the time
+    that it took in chunks of 16 KiB.
     """
     with open(file_path, "rb") as f:
         yield b""
