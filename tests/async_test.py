@@ -262,6 +262,27 @@ def test_wsgi_app_leaves_the_event_loop_of_the_servers_thread_as_it_was(tmp_path
         loop.close()
 
 
+def test_wsgi_app_inside_a_running_event_loop_answers_an_async_page_with_a_500_and_closes_it(tmp_path, caplog, monkeypatch):
+    # As where an async def test calls the test client: the request's own event loop cannot run inside another, so
+    # the page never runs. Its coroutine was dropped, and Python warned that it was never awaited.
+    async def main():
+        # here, and not in the handler file, where a line that never runs fails the coverage of the suite
+        return "home"
+
+    monkeypatch.setitem(sys.modules, "the_test", SimpleNamespace(main=main))
+    client = _app(tmp_path, caplog, {"site.page.get.py": "from the_test import main\n"}).test_client()
+
+    async def get():
+        return client.get("/").status_code
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert asyncio.run(get()) == 500
+        gc.collect()
+    assert [str(warning.message) for warning in caught] == []
+    assert "cannot be called from a running event loop" in caplog.text
+
+
 @pytest.mark.usefixtures("protocol")
 def test_body_can_be_read_a_line_at_a_time_as_a_file(tmp_path, caplog):
     page = "import io\n\ndef main(request):\n    return io.BufferedReader(request.stream).readline()\n"

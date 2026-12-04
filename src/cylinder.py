@@ -139,8 +139,11 @@ def get_app(
             if not inspect.iscoroutine(returned):
                 return returned
             context = contextvars.copy_context()
+            # A coroutine that the runner cannot run, as inside another event loop, is closed, so that it is not
+            # reported as never awaited.
             try:
-                return runner.run(returned, context=context)
+                with contextlib.closing(returned):
+                    return runner.run(returned, context=context)
             finally:
                 keep_context(context)
 
