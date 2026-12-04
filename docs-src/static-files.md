@@ -147,6 +147,8 @@ A file with a compression suffix is described as what is inside it, with the com
 | `site.css.gz`   | `text/css`          | `gzip`             |
 | `backup.tar.gz` | `application/x-tar` | `gzip`             |
 
+Before Python 3.12, `script.js.br` is `application/javascript`, which a browser runs all the same.
+
 A browser decompresses such a response before using it. That lets you compress an asset once, ahead of
 time, and link to the compressed copy directly:
 

@@ -128,6 +128,8 @@ def get_app(
         logger.debug("INCOMING_REQUEST: %s %s %s %s", *request_line)
 
         response = params["response"] = werkzeug.wrappers.Response()
+        # set when the server is given the response: see the except below
+        is_started = False
         try:
             try:
                 site_dir, site_name, extras = unpack_app_map(
@@ -176,14 +178,29 @@ def get_app(
             # that cannot be sent fails here: werkzeug reads a Location as a URL when it writes the
             # headers, and refuses one that is not.
             body, status, headers = response.get_wsgi_response(environ)
+            # A server writes the status and the headers in latin-1 once app() has returned, and fails there,
+            # where nothing can answer, on a character that latin-1 does not have.
+            for line in [status, *(f"{name}: {value}" for name, value in headers)]:
+                if max(line) > "\xff":  # the last character in latin-1
+                    raise ValueError(
+                        f"no server can send a character that latin-1 does not have: {line!r}"
+                    )
+            # A server checks the headers when it is given them, and raises for one that it refuses, as
+            # waitress and wsgiref do for one that only a server may send, such as Connection.
+            is_started = True
+            start_response(status, headers)
 
         except Exception as error:
-            # Not even handle_error() could answer, as when the headers of the response cannot be read.
-            # Nothing of the response is kept but what it was told to do when it is closed.
+            # Not even handle_error() could answer, as when the headers of the response cannot be read, or
+            # the server refused them. Nothing of the response is kept but what it was told to do when it
+            # is closed.
             logger.error("".join(traceback.format_exception(error)))
             unanswered, response = response, werkzeug.exceptions.InternalServerError().get_response()
             response.call_on_close(unanswered.close)
             body, status, headers = response.get_wsgi_response(environ)
+            # A server that has refused a response takes another only with the exception that it raised
+            # (PEP 3333). One that was given none is not given it: werkzeug's test client raises it.
+            start_response(status, headers, sys.exc_info() if is_started else None)
 
         finally:
             # params holds the exception, and its frames hold params. Emptied, it lets go at once of what
@@ -194,7 +211,6 @@ def get_app(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
 
-        start_response(status, headers)
         return body
 
     app.logger = logger
@@ -569,8 +585,8 @@ def find_levels(site_dir, site_name, segments, params):
     name. A listing has each name once, in the spelling it has on disk, and has no links in it. So a file
     that could also be opened in another letter case, by a short name or through a link is found by one
     URL only. That goes for the site too: site_name is looked up as it is in the listing of site_dir, so
-    one that is a path finds nothing. Nothing lists site_dir itself, so it is resolved, and can be spelled
-    in any way that leads to it.
+    one that is a path names nothing there. Nothing lists site_dir itself, so it is resolved, and can be
+    spelled in any way that leads to it.
 
     The levels stop at the first segment that is not a directory under that exact name, so the work done
     for a request depends on how deep the site is, and not on how long a URL the client sends. Where a
@@ -585,6 +601,9 @@ def find_levels(site_dir, site_name, segments, params):
     # once found nothing: every URL was a 404, with nothing in the log to say why.
     if site_listing is nothing_listed:
         raise ValueError(f"app_map() returns a site_dir that is not a directory: {site_dir}")
+    # So did a site_name that names nothing in it, as one that is misspelled or a path does.
+    if site_name not in site_listing.names:
+        raise ValueError(f"app_map() returns a site_name that names nothing in {site_dir}: {site_name!r}")
     # The levels are on global_proxy while they are found. So a placeholder that is refused below is
     # answered by the error handler and the late hooks of the levels above it.
     site = (f"{site_dir}{os.sep}{site_name}", site_name, site_listing)

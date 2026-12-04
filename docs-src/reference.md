@@ -9,6 +9,11 @@ promises: a release that changes any of it in a way that an app could notice has
 other name in `cylinder.py` is part of how Cylinder works, and can change in any release. So can the words
 of Cylinder's own log lines and error pages.
 
+The `request` and `response` that a handler is passed are Werkzeug's own, and what they offer is Werkzeug's
+to change. A Werkzeug with a new minor number can take away what an earlier one deprecated. A release of
+Cylinder that allows such a Werkzeug has a new minor number, and its changelog says so. Werkzeug warns
+about a call for a release or more before it takes the call away. See [Requirements](#requirements).
+
 ## Filenames
 
 A webapp named `webapp1` in the directory `my_webapps` consists of the directory `my_webapps/webapp1` and
@@ -36,8 +41,8 @@ the files beside it whose names start with `webapp1.`
     `foo` serves `/foo` and every path beneath it that has no closer match.
 -   A hook named `foo` covers `/foo` and every path beneath it, together with the hooks above and below it.
     It is not named for a method, and runs [for every one](hooks.md#hooks-and-http-methods).
--   Every handler file ends in three parts, of which the middle one says what the file is: `page`, `tree`,
-    or `hook`. An error handler ends in its status. So a filename can be read in one way only.
+-   Every page handler and hook ends in three parts, of which the middle one says what the file is: `page`,
+    `tree`, or `hook`. An error handler ends in its status. So a filename can be read in one way only.
 -   An error handler named `foo` covers errors raised for `/foo` and every path beneath it.
 
 ## How a request is matched
@@ -136,7 +141,8 @@ of what it returned.
     directory. A `str` or a `pathlib.Path`. One that is not a directory is a `ValueError`, which becomes a
     `500`, and its line in the log names the path.
 -   `site_name` is the name of the webapp: one name, and not a path. It is looked up in `site_dir` as it
-    is, so a path finds nothing. The directories on the way to the webapp go into `site_dir`.
+    is. One that names nothing there, such as a misspelled name or a path, is a `ValueError`, which becomes
+    a `500`, and its line in the log names it. The directories on the way to the webapp go into `site_dir`.
 -   `extras` is a dictionary of [extra parameters](composition.md#extra-parameters-on-main), or `None`.
 
 ## get_app options
@@ -187,6 +193,7 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 | `500`                      | Two placeholders in one directory, or one with the name of a parameter      |
 | `500`                      | An extra from `app_map()` with the name of a built-in parameter             |
 | `500`                      | A `site_dir` from `app_map()` that is not a directory                       |
+| `500`                      | A `site_name` from `app_map()` that names nothing in `site_dir`             |
 | `500`                      | `app_map()`, a hook, or an error handler reads the body without opting in   |
 | `404`                      | The URL has no page handler for any method, or `static_file` has no file    |
 | `405`                      | The URL has one, but not for the method of the request                      |
