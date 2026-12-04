@@ -1,19 +1,19 @@
 ---
 name: cylinder
 description: >-
-    Build, modify, and debug web applications that use Cylinder, the Python WSGI framework from Plasma with
-    file-based routing on top of Werkzeug. Use whenever a project imports `cylinder`, calls
-    `cylinder.get_app()`, has an `app_map()` function, or contains handler files named like
-    `name.page.get.py`, `name.tree.get.py`, `name.hook.early.py`, `name.hook.late.py`, or `name.404.py`.
-    Read it before starting a Cylinder project, and before adding or changing a page, a URL, a hook, an
-    error page, or a static file in one, even when the request does not name Cylinder.
+    Build, modify, and debug web applications that use Cylinder, the Python WSGI and ASGI framework from
+    Plasma with file-based routing on top of Werkzeug. Use whenever a project imports `cylinder`, calls
+    `cylinder.get_app()` or `cylinder.get_asgi_app()`, has an `app_map()` function, or contains handler
+    files named like `name.page.get.py`, `name.tree.get.py`, `name.hook.early.py`, `name.hook.late.py`, or
+    `name.404.py`. Read it before starting a Cylinder project, and before adding or changing a page, a URL,
+    a hook, an error page, or a static file in one, even when the request does not name Cylinder.
 ---
 
 # Cylinder
 
-Cylinder is a small WSGI framework built on Werkzeug. A URL is handled by the file whose path matches it.
-There is no route table and there are no decorators. To add a page, add a file. To find the code for a URL,
-open the file at that path.
+Cylinder is a small WSGI and ASGI framework built on Werkzeug. A URL is handled by the file whose path
+matches it. There is no route table and there are no decorators. To add a page, add a file. To find the
+code for a URL, open the file at that path.
 
 This file holds what most tasks need. The [references](#references) at the end are the pages of the
 framework's documentation as raw Markdown. Fetch one only when a task needs that detail.
@@ -21,7 +21,8 @@ framework's documentation as raw Markdown. Fetch one only when a task needs that
 ## Project layout
 
 Install with `pip install cylinder waitress`. Cylinder needs Python 3.11 or newer, and runs under any WSGI
-server.
+server. For an ASGI server such as Uvicorn, make the app with `cylinder.get_asgi_app()`, which takes the
+same arguments as `get_app()`.
 
 ```text
 my_project
@@ -80,7 +81,8 @@ if __name__ == "__main__":
     request. A key cannot be the name of a parameter in the table under [Handlers](#handlers), such as
     `request` or `logger`.
 -   An object that is made once and passed to every request is shared by requests that run at the same time
-    on threads, so guard one that is not thread-safe with a lock.
+    on threads, so guard one that is not thread-safe with a lock. Under `get_asgi_app()`, async code of
+    requests shares the event loop too.
 -   `app` is at module level so that a server can import it, as in `gunicorn cylinder_main:app`.
 -   Without `log_level`, every step of every request is logged to stderr at `DEBUG`.
 
@@ -130,6 +132,10 @@ def main(request, response, abort, logger):
 | `request_id` | The ID that the request's log records carry, as a `str`                          |
 | extras       | Any key of the dictionary that `app_map()` returns as its third value            |
 
+-   `main()` can be an `async def`, and so can `app_map()`. Under `get_asgi_app()` an async `main()` runs
+    on the event loop and a plain one on a worker thread. An async page handler is given the whole body,
+    received into memory; one that streams a large upload is a plain function. An async hook or error
+    handler cannot wait for the body, so one that reads it is a plain function.
 -   `request` and `response` are Werkzeug's own objects, with nothing wrapped. `request.args`,
     `request.form`, `request.get_json()`, `request.cookies`, `response.headers`, `response.status_code`,
     and `response.set_cookie()` work as Werkzeug documents them.
@@ -156,7 +162,8 @@ def main(request, response, abort, logger):
     An exception that nothing caught is a `500`, and Cylinder logs its traceback. A redirect runs no error
     handler.
 5.  The late hooks run, from the URL back up to the root of the site, on errors and redirects too.
-6.  The response is sent, and then the functions registered with `response.call_on_close()` run.
+6.  The response is sent, and then the functions registered with `response.call_on_close()` run: under WSGI
+    when the server closes the response, and under ASGI once the body has been sent.
 
 Hooks run whether or not a page is found, and for every HTTP method. So a hook that asks for a login
 answers before the `404` does, and a header set in a hook is on that `404` too.
@@ -242,7 +249,8 @@ Cylinder routes requests and nothing more. Do not look for these in it:
 -   **Protection against cross-site request forgery.** A site that signs users in with a cookie and accepts
     form posts needs its own check, in an early hook.
 -   **A function that builds URLs.** A URL is the path of its file, so write the link out.
--   **Async handlers and WebSockets.** A handler is an ordinary function, never `async def`.
+-   **WebSockets.** Cylinder answers HTTP requests. Under an ASGI server, mount it in an async framework
+    such as Starlette, beside the WebSocket endpoints.
 
 ## Common tasks
 

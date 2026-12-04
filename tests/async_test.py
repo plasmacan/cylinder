@@ -1,0 +1,365 @@
+"""Tests of async code in a webapp, under either app, and of the app of get_asgi_app() as an ASGI server calls it.
+
+The rest of the suite runs against both apps too: see the protocol fixture in conftest.py.
+"""
+
+import asyncio
+import sys
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+import cylinder
+
+
+def _app(tmp_path, caplog, files, app_map=None):
+    """Return the app of cylinder.get_app() for a site made of files, as {path below tmp_path: source}.
+
+    The protocol fixture puts get_asgi_app() in the place of get_app() for the tests that ask for it.
+    """
+    for name, source in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    return cylinder.get_app(app_map or (lambda: (tmp_path, "site")), log_handler=caplog.handler)
+
+
+def _scope(path="/", **fields):
+    """Return the scope of a GET request for path, as an ASGI server passes it, with fields in place of its own."""
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "query_string": b"",
+        "headers": [(b"host", b"example.com")],
+        **fields,
+    }
+
+
+async def _serve(app, scope, parts=(b"",), received=None):
+    """Answer a request with an ASGI app as a server does, and return (status, headers, body) of the response.
+
+    The body of the request arrives in parts, and the client is gone once all have been received. received, if
+    given, is a list that each part is appended to when the app receives it.
+    """
+    messages = [{"type": "http.request", "body": part, "more_body": n < len(parts)} for n, part in enumerate(parts, 1)]
+    sent = []
+
+    async def receive():
+        if not messages:
+            return {"type": "http.disconnect"}
+        message = messages.pop(0)
+        if received is not None:
+            received.append(message["body"])
+        return message
+
+    async def send(message):
+        sent.append(message)
+
+    await app(scope, receive, send)
+    start, *body = sent
+    assert [message["type"] for message in sent] == ["http.response.start"] + ["http.response.body"] * len(body)
+    assert [message["more_body"] for message in body] == [True] * (len(body) - 1) + [False]
+    return start["status"], start["headers"], b"".join(message["body"] for message in body)
+
+
+def _asgi_app(tmp_path, caplog, files):
+    """Return the app of get_asgi_app() for a site made of files, to call as an ASGI server does."""
+    for name, source in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    return cylinder.get_asgi_app(lambda: (tmp_path, "site"), log_handler=caplog.handler)
+
+
+def _ran(name):
+    """Return the source of an async hook that appends its name to the Ran header."""
+    return f'async def main(response):\n    await asyncio.sleep(0)\n    response.headers.add("Ran", "{name}")\n    return response\n'
+
+
+ASYNC_SITE = {
+    "site.hook.early.py": "import asyncio\n" + _ran("early"),
+    "site.hook.late.py": "import asyncio\n" + _ran("late"),
+    "site.page.get.py": 'import asyncio\n\nasync def main(response, greeting):\n    await asyncio.sleep(0)\n    return greeting\n',
+    "site.404.py": 'async def main(e):\n    return f"no page: {e.code}"\n',
+    "site/failing.page.get.py": 'async def main():\n    raise RuntimeError("the query failed")\n',
+    "site.500.py": 'async def main(e):\n    return f"sorry: {e.original_exception}"\n',
+}
+
+
+@pytest.mark.usefixtures("protocol")
+def test_app_map_hooks_pages_and_error_handlers_can_each_be_async(tmp_path, caplog):
+    async def app_map():
+        await asyncio.sleep(0)
+        return tmp_path, "site", {"greeting": "hello"}
+
+    client = _app(tmp_path, caplog, ASYNC_SITE, app_map).test_client()
+
+    page, missing, failing = client.get("/"), client.get("/missing"), client.get("/failing")
+
+    assert (page.status_code, page.text, page.headers.getlist("Ran")) == (200, "hello", ["early", "late"])
+    assert (missing.status_code, missing.text, missing.headers.getlist("Ran")) == (404, "no page: 404", ["early", "late"])
+    assert (failing.status_code, failing.text) == (500, "sorry: the query failed")
+    assert "RuntimeError: the query failed" in caplog.text
+
+
+def test_coroutines_of_a_request_run_in_one_event_loop(tmp_path, caplog, protocol):
+    loops = []
+
+    async def app_map():
+        loops.append(asyncio.get_running_loop())
+        return tmp_path, "site", {"loops": loops}
+
+    page = "import asyncio\n\nasync def main(loops):\n    return str(asyncio.get_running_loop() is loops[0])\n"
+    client = _app(tmp_path, caplog, {"site.page.get.py": page}, app_map).test_client()
+
+    # so something made in app_map(), such as a connection from an async pool, can be used by the page
+    assert client.get("/").text == "True"
+    # Under WSGI the loop is the request's own, and is closed once it has been answered. Under ASGI it is the
+    # server's, and the test client runs one for each request.
+    assert loops[0].is_closed()
+
+
+FORM_AND_JSON_PAGES = {
+    "site.page.post.py": 'async def main(request):\n    return request.form["name"]\n',
+    "site/api.page.post.py": 'async def main(request):\n    return request.get_json()["name"]\n',
+}
+
+
+@pytest.mark.usefixtures("protocol")
+def test_async_page_reads_the_body_as_a_sync_one_does(tmp_path, caplog):
+    client = _app(tmp_path, caplog, FORM_AND_JSON_PAGES).test_client()
+
+    assert client.post("/", data={"name": "Ada"}).text == "Ada"
+    assert client.post("/api", json={"name": "Grace"}).text == "Grace"
+
+
+HOOK_THAT_READS_THE_BODY = "async def main(request):\n    request.shallow = False\n    return request.get_data()\n"
+
+
+def test_async_hook_reads_the_body_under_wsgi_only(tmp_path, caplog, protocol):
+    files = {"site.hook.early.py": HOOK_THAT_READS_THE_BODY, "site.page.post.py": "def main(request):\n    return request.data\n"}
+    client = _app(tmp_path, caplog, files).test_client()
+
+    response = client.post("/", data=b"the body")
+
+    # Under ASGI an async hook runs on the event loop, which cannot wait for the body to arrive. The log says why.
+    if protocol == "wsgi":
+        assert (response.status_code, response.text) == (200, "the body")
+    else:
+        assert response.status_code == 500
+        assert "a hook or an error handler that reads it must be sync" in caplog.text
+
+
+@pytest.mark.usefixtures("protocol")
+def test_body_can_be_read_a_line_at_a_time_as_a_file(tmp_path, caplog):
+    page = "import io\n\ndef main(request):\n    return io.BufferedReader(request.stream).readline()\n"
+    client = _app(tmp_path, caplog, {"site.page.post.py": page}).test_client()
+
+    assert client.post("/", data=b"first line\nsecond line\n").text == "first line\n"
+
+
+@pytest.mark.usefixtures("protocol")
+def test_test_client_gives_either_app_the_address_that_a_test_sets(tmp_path, caplog):
+    client = _app(tmp_path, caplog, {"site.page.get.py": "def main(request):\n    return str(request.remote_addr)\n"}).test_client()
+
+    assert client.get("/", environ_base={"REMOTE_ADDR": "203.0.113.9"}).text == "203.0.113.9"
+    assert client.get("/").text == "None"
+
+
+@pytest.mark.parametrize("scope_type", ["lifespan", "websocket"])
+def test_asgi_app_answers_http_requests_only(caplog, scope_type):
+    app = cylinder.get_asgi_app(lambda: ("test_sites", "minimum_site"), log_handler=caplog.handler)
+
+    # a server carries on without the lifespan of an app that raises for it
+    with pytest.raises(ValueError, match=f"Cylinder answers HTTP requests, and not '{scope_type}'"):
+        asyncio.run(app({"type": scope_type}, None, None))
+
+
+def test_asgi_app_sends_the_status_as_a_number_and_the_names_of_headers_in_lowercase(tmp_path, caplog):
+    page = 'def main(response):\n    response.headers["X-Answer"] = "42"\n    return "home"\n'
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": page})
+
+    status, headers, body = asyncio.run(_serve(app, _scope()))
+
+    assert (status, body) == (200, b"home")
+    assert (b"x-answer", b"42") in headers
+
+
+def test_sync_page_reads_the_body_as_it_arrives(tmp_path, caplog):
+    # a read gives what has arrived, up to the size asked for, and waits only when nothing has
+    page = "def main(request):\n    first = request.stream.read(1)\n    return first + b'|' + request.stream.read()\n"
+    app = _asgi_app(tmp_path, caplog, {"site.page.post.py": page})
+    received = []
+
+    status, _, body = asyncio.run(_serve(app, _scope(method="POST"), [b"ab", b"", b"cdef"], received))
+
+    assert (status, body) == (200, b"a|bcdef")
+    assert received == [b"ab", b"", b"cdef"]
+
+
+def test_body_of_a_request_that_an_early_hook_turns_away_is_never_received(tmp_path, caplog):
+    files = {"site.hook.early.py": "def main(abort):\n    abort(401)\n", "site.page.post.py": "def main(request):\n    return request.data\n"}
+    app = _asgi_app(tmp_path, caplog, files)
+    received = []
+
+    status, _, _ = asyncio.run(_serve(app, _scope(method="POST"), [b"a large upload"], received))
+
+    assert (status, received) == (401, [])
+
+
+@pytest.mark.parametrize("page", [
+    "def main(request):\n    return request.get_data()\n",
+    "async def main(request):\n    return request.get_data()\n",
+], ids=["sync", "async"])
+def test_request_whose_client_leaves_before_its_body_has_arrived_is_a_400(tmp_path, caplog, page):
+    app = _asgi_app(tmp_path, caplog, {"site.page.post.py": page})
+
+    # the first client stays until the body has arrived, and the second is gone before any of it does
+    assert asyncio.run(_serve(app, _scope(method="POST"), [b"the body"]))[::2] == (200, b"the body")
+    status, _, _ = asyncio.run(_serve(app, _scope(method="POST"), parts=()))
+
+    # an async page then never runs, and is not reported as never awaited, which would fail this test
+    assert status == 400
+
+
+PAGE_THAT_TELLS_WHAT_IT_SAW = """def main(request):
+    return "|".join([
+        str(request.remote_addr), request.host, request.root_path, request.path, request.headers["Accept"],
+        request.cookies["a"] + request.cookies["b"],
+    ])
+"""
+
+
+@pytest.mark.parametrize("path", ["/app/page", "/page"], ids=["root path in the path", "root path left out"])
+def test_asgi_scope_is_read_as_a_wsgi_server_reads_a_request(tmp_path, caplog, path):
+    app = _asgi_app(tmp_path, caplog, {"site/page.page.get.py": PAGE_THAT_TELLS_WHAT_IT_SAW})
+    headers = [(b"host", b"example.com"), (b"accept", b"text/html"), (b"accept", b"*/*"), (b"cookie", b"a=1"), (b"cookie", b"b=2")]
+    scope = _scope(path, root_path="/app", headers=headers, client=("203.0.113.9", 4321), server=None)
+
+    status, _, body = asyncio.run(_serve(app, scope))
+
+    # a header that comes twice is one value, and cookies that come in two headers are both read
+    assert (status, body) == (200, b"203.0.113.9|example.com|/app|/page|text/html,*/*|12")
+
+
+def _serve_two_at_once(app):
+    async def both():
+        return await asyncio.wait_for(asyncio.gather(_serve(app, _scope()), _serve(app, _scope())), timeout=10)
+
+    return [body for _, _, body in asyncio.run(both())]
+
+
+def test_sync_pages_of_two_requests_run_at_once_on_worker_threads(tmp_path, caplog, monkeypatch):
+    # each page waits for the other: on the event loop, the first would wait there for ever
+    monkeypatch.setitem(sys.modules, "the_other_request", SimpleNamespace(barrier=threading.Barrier(2, timeout=10)))
+    page = "import the_other_request\n\ndef main():\n    the_other_request.barrier.wait()\n    return 'done'\n"
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": page})
+
+    assert _serve_two_at_once(app) == [b"done", b"done"]
+
+
+def test_async_pages_of_two_requests_run_at_once_on_the_event_loop(tmp_path, caplog, monkeypatch):
+    monkeypatch.setitem(sys.modules, "the_other_request", SimpleNamespace(barrier=asyncio.Barrier(2)))
+    page = "import the_other_request\n\nasync def main():\n    await the_other_request.barrier.wait()\n    return 'done'\n"
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": page})
+
+    assert _serve_two_at_once(app) == [b"done", b"done"]
+
+
+STREAMING_PAGE = """import threading
+
+def main(request, response, events):
+    def body():
+        events.append(("chunk made on", threading.get_ident()))
+        yield "first "
+        if request.args.get("fail"):
+            raise RuntimeError("the stream broke")
+        yield "second"
+    response.call_on_close(lambda: events.append(("closed", None)))
+    response.response = body()
+    return response
+"""
+
+
+def test_streamed_body_is_made_on_a_worker_thread_and_closed_once_it_has_been_sent(tmp_path, caplog):
+    (tmp_path / "site.page.get.py").write_text(STREAMING_PAGE)
+    events = []
+    app = cylinder.get_asgi_app(lambda: (tmp_path, "site", {"events": events}), log_handler=caplog.handler)
+
+    async def receive():
+        raise AssertionError("the page reads no body")
+
+    async def send(message):
+        events.append(("sent", message.get("body")))
+
+    async def serve(query_string):
+        events.clear()
+        await app(_scope(query_string=query_string), receive, send)
+
+    def sent_and_made_on_another_thread():
+        made_on = {thread for event, thread in events if event == "chunk made on"}
+        return [body for event, body in events if event == "sent"], made_on and threading.get_ident() not in made_on
+
+    asyncio.run(serve(b""))
+    assert sent_and_made_on_another_thread() == ([None, b"first ", b"second", b""], True)
+    assert events[-1] == ("closed", None)
+
+    # the server is told, as a WSGI server is when the body that it iterates raises
+    with pytest.raises(RuntimeError, match="the stream broke"):
+        asyncio.run(serve(b"fail=yes"))
+    assert sent_and_made_on_another_thread() == ([None, b"first "], True)
+    assert events[-1] == ("closed", None)
+
+
+async def _serve_counting_turns(app, scope):
+    """Answer a GET or a HEAD as an ASGI server does, and return [(turns, message)] for what the app sent.
+
+    turns is how many times the event loop had run another task before the message was sent.
+    """
+    turns, sent = 0, []
+
+    async def take_turns():
+        nonlocal turns
+        while True:
+            await asyncio.sleep(0)
+            turns += 1
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append((turns, message))
+
+    other_task = asyncio.create_task(take_turns())
+    await app(scope, receive, send)
+    other_task.cancel()
+    return sent
+
+
+@pytest.mark.parametrize(("method", "header", "status", "length"), [
+    ("GET", None, 200, 102400),
+    ("GET", (b"range", b"bytes=100-199"), 206, 100),
+    ("GET", (b"if-modified-since", b"Fri, 01 Jan 2100 00:00:00 GMT"), 304, 0),
+    ("HEAD", None, 200, 0),
+], ids=["whole", "range", "not modified", "HEAD"])
+def test_body_ends_as_soon_as_the_client_has_all_of_it(tmp_path, caplog, method, header, status, length):
+    # A client can close the connection once it has what it was told to expect: as much as the Content-Length
+    # says, or no body at all. Hypercorn logged a request twice where the client did that before the end of
+    # the body was sent. Sent before the event loop runs anything else, the end is never too late.
+    app = _asgi_app(tmp_path, caplog, {"site.tree.get.py": "from cylinder import static_file as main\n"})
+    (tmp_path / "site").mkdir()
+    # read in several chunks
+    (tmp_path / "site" / "file.bin").write_bytes(bytes(range(256)) * 400)
+    headers = [(b"host", b"example.com"), *([header] if header else [])]
+
+    sent = asyncio.run(_serve_counting_turns(app, _scope("/file.bin", method=method, headers=headers)))
+
+    (_, start), *body = sent
+    assert (start["status"], len(b"".join(message["body"] for _, message in body))) == (status, length)
+    (turns_before_end, _), (turns_at_end, end) = sent[-2:]
+    assert (end["more_body"], turns_at_end) == (False, turns_before_end)

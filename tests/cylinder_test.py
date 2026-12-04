@@ -27,7 +27,10 @@ import werkzeug.test
 import cylinder
 from types import SimpleNamespace
 
-HOME_PAGE = 'def main():\n    return "home"\n'
+# every test runs against the app of get_app() and against the app of get_asgi_app(): see conftest.py
+pytestmark = pytest.mark.usefixtures("protocol")
+
+HOME_PAGE ='def main():\n    return "home"\n'
 PAGE_THAT_SHOWS_REMAINDER = 'def main(remainder):\n    return "saw " + "/".join(remainder)\n'
 PAGE_THAT_FAILS = "def main():\n    return 1 / 0\n"
 SORRY_500_HANDLER = 'def main():\n    return "sorry"\n'
@@ -63,6 +66,12 @@ def _hook(name, body="return response"):
 
 def _status_and_allow(response):
     return response.status_code, response.headers.get("Allow")
+
+
+def _wsgi_app_of(app):
+    """Return what a WSGI server calls for an app: the app of get_app() itself, or what drives the app of
+    get_asgi_app() in its test client."""
+    return app.test_client().application
 
 
 def _logged_request_ids(caplog):
@@ -186,17 +195,19 @@ def test_what_app_map_returns_is_passed_to_every_hook_and_handler_of_the_request
 
 
 class _LinesAndTheirThreads(logging.Handler):
-    """A log handler that keeps each line it is given, with the thread that gave it."""
+    """A log handler that keeps each line it is given, with the thread that gave it, and the thread that logged it."""
 
     def __init__(self):
         super().__init__()
         self.written = []
+        self.logged_by = []
 
     def emit(self, record):
         self.written.append((threading.get_ident(), self.format(record)))
+        self.logged_by.append(record.thread)
 
 
-def test_log_lines_of_a_request_are_written_by_the_request():
+def test_log_lines_of_a_request_are_written_by_the_request(protocol):
     def app_map_func(request):
         return "test_sites", "minimum_site"
 
@@ -205,9 +216,14 @@ def test_log_lines_of_a_request_are_written_by_the_request():
 
     client.get("/")
 
-    # nothing is waited for: the lines are there, and the thread that wrote them is the one that asked
-    assert {thread for thread, line in handler.written} == {threading.get_ident()}
+    # nothing is waited for: the lines are there, and each was written by the thread that logged it
+    assert [thread for thread, line in handler.written] == handler.logged_by
     assert "request completed" in handler.written[-1][1]
+    # Cylinder's own lines are logged by the thread that asked, and so is the line of the page under WSGI.
+    # Under ASGI a sync page runs on a worker thread, and logs from there.
+    page_threads = {thread for thread, line in handler.written if "it worked!" in line}
+    assert {thread for thread, line in handler.written if "it worked!" not in line} == {threading.get_ident()}
+    assert (page_threads == {threading.get_ident()}) == (protocol == "wsgi")
 
 
 def test_log_goes_to_standard_error_by_default(capsys):
@@ -285,7 +301,7 @@ def test_request_with_a_host_that_is_not_one_is_answered_and_logged(host):
 
     # The app is called as a server calls it, and the exception that request.url raises does not reach
     # the caller. Werkzeug's test client reads the URL itself before it calls the app, and raises.
-    body, status, headers = werkzeug.test.run_wsgi_app(app, environ)
+    body, status, headers = werkzeug.test.run_wsgi_app(_wsgi_app_of(app), environ)
 
     assert status == "200 OK"
     assert "| 200 OK | request completed" in handler.written[-1][1]
@@ -503,7 +519,10 @@ def test_head_static_file(head_site_client):
 
 def _get_and_close(close_site, path):
     response = close_site.client.get(path)
-    assert close_site.closed == []  # the callback must wait for the WSGI server to close the response
+    # A WSGI server closes the response once it has sent it, and the callback waits for that. ASGI has no such
+    # step: the callback runs once the body has been sent, which the test client of an ASGI app does before it
+    # returns.
+    assert close_site.closed == ([] if close_site.protocol == "wsgi" else [path])
     response.close()
     return response
 
@@ -2429,7 +2448,7 @@ def test_header_that_the_server_refuses_gets_a_bare_500_and_still_has_its_cleanu
     app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
     sent, server_errors = io.BytesIO(), io.StringIO()
     environ = werkzeug.test.EnvironBuilder(path="/").get_environ()
-    wsgiref.handlers.SimpleHandler(io.BytesIO(), sent, server_errors, environ).run(app)
+    wsgiref.handlers.SimpleHandler(io.BytesIO(), sent, server_errors, environ).run(_wsgi_app_of(app))
 
     # the server takes the 500 in place of the response that it refused, and has nothing to report
     assert sent.getvalue().startswith(b"HTTP/1.0 500 INTERNAL SERVER ERROR\r\n")

@@ -147,6 +147,46 @@ def main(request: Request, response: Response):
     return response
 ```
 
+## Async handlers
+
+`main()` can be an `async def`, and so can [`app_map()`](composition.md#extra-parameters-on-main). Cylinder
+awaits it, and everything else is as it is for a plain function: the parameters, what it returns, and the
+rules on this page.
+
+```python
+# users/{user_id}.page.get.py
+async def main(user_id, db, abort):
+    user = await db.fetch_user(user_id)
+    if user is None:
+        abort(404)
+    return f"Hello {user.name}"
+```
+
+Plain and async files mix freely, in one site and in one request, and both apps run both. What differs is
+where the code runs:
+
+| Code                            | Under `get_app()` (WSGI)     | Under `get_asgi_app()` (ASGI) |
+| ------------------------------- | ---------------------------- | ----------------------------- |
+| A plain `main()` or `app_map()` | The server's thread          | A worker thread               |
+| An `async def`                  | The request's own event loop | The server's event loop       |
+| The top of a handler file       | The server's thread          | A worker thread               |
+
+-   **Under ASGI, only the `async def` code of a webapp runs on the event loop.** The rest runs on a worker
+    thread from the loop's default pool, which has `min(32, os.cpu_count() + 4)` threads, so a plain
+    function, or an import at the top of a file, that takes time does not hold up other requests. A request
+    holds no thread while its async code waits.
+-   **Under WSGI, `async def` is a way to call async libraries.** A request makes an event loop the first
+    time that it awaits something, and closes it once the request has been answered. A request whose code
+    is all plain functions makes none. What a request awaits runs in its own loop, so a connection that an
+    async `app_map()` opens can be used by the page, but not by another request. A task that a handler
+    starts and does not await is cancelled when the loop closes.
+-   **Under ASGI, an async page handler is given a body that has arrived in full.** Werkzeug reads a body
+    as a file, and code on the event loop cannot wait for more of it to arrive. So Cylinder receives the
+    whole body, into memory, before an async page handler runs. A page that reads a large upload a piece at
+    a time is better as a plain function, which reads the body
+    [as it arrives](operations.md#streaming-a-request). An async hook or error handler cannot wait for the
+    body: see [below](#when-a-hook-or-an-error-handler-needs-the-body).
+
 ## What belongs at the top of a handler file
 
 A handler file is an ordinary Python module, so it can contain imports, constants, and helper functions
@@ -269,7 +309,8 @@ The rule does two things:
 
 The rule is about what your code does with a body, not about receiving it. A WSGI server may take in the
 whole body before it calls the app, as Waitress does, so a limit on its size belongs in the server or the
-proxy. See [Request size](security.md#request-size).
+proxy. See [Request size](security.md#request-size). Under ASGI, Cylinder receives the body only as code
+reads it, and all of it before an [async page handler](#async-handlers) runs.
 
 #### When a hook or an error handler needs the body
 
@@ -301,6 +342,9 @@ is one that the site put there when it built the form. A few details:
 -   **The opt-in lasts for one file.** Cylinder puts the request back into shallow mode before each hook
     and each error handler runs, so every file that reads the body says so itself. An error handler or a
     late hook opts in with the same line.
+-   **Under ASGI, a hook or an error handler that reads the body is a plain function.** An `async def` one
+    runs on the event loop, which cannot wait for the body to arrive. Reading a body there that has not
+    arrived raises a `RuntimeError`, and the request gets a `500`. Under WSGI either kind can read it.
 -   **What was read is kept.** Werkzeug keeps what `request.form`, `request.get_json()`, and
     `request.get_data()` returned. Code that runs later is given the same values without opting in, because
     nothing is read again. That covers the page handler after a hook that opted in, and an error handler or

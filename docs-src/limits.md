@@ -4,10 +4,8 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
 
 ## What Cylinder leaves to other software
 
--   **Async handlers and WebSockets.** Cylinder is a WSGI framework. A handler is synchronous, and Cylinder
-    does not handle WebSockets itself. It can
-    [run under an ASGI server](deployment.md#running-under-an-asgi-server), mounted beside async code that
-    does. If you want async handlers throughout, a different framework will serve you better.
+-   **WebSockets.** Cylinder answers HTTP requests. Under an ASGI server it can be
+    [mounted in an async framework](deployment.md#next-to-async-code) that handles WebSockets beside it.
 -   **Templates, databases, and sessions.** Cylinder includes none of them, and it brings no ORM, forms, or
     admin interface. You choose those libraries and pass them in.
     [Composing an application](composition.md) shows how with Jinja2, SQLAlchemy, and a session.
@@ -19,7 +17,7 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
 -   **Protection against cross-site request forgery.** A site that uses cookies for authentication and
     accepts form posts [needs its own](security.md#sessions-and-cookies).
 -   **TLS, and a limit on the size of a request.** Both belong to the
-    [proxy or the WSGI server](security.md#behind-a-proxy). Cylinder does keep a hook from
+    [proxy or the server](security.md#behind-a-proxy). Cylinder does keep a hook from
     [reading the body](security.md#request-size) of a request that it has not let in.
 
 ## What follows from the routing

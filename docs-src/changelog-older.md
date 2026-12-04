@@ -1,6 +1,73 @@
 # Changelog: older releases
 
-What changed in each release before 0.7.0. The [changelog](changelog.md) has the releases since.
+What changed in each release before 0.8.0. The [changelog](changelog.md) has the releases since.
+
+## 0.7.0
+
+### Changed in 0.7.0
+
+-   **A hook is named `.hook.early` or `.hook.late`, and no longer for a method.** A hook was named for a
+    method, as a page handler is: `admin.early.get.py` ran for `GET`, and `admin.early.default.py` for
+    every method that had no hook of its own at that path. So a check in a hook could miss a method, in
+    three ways. A hook named `.get` did not run for a `POST`. A hook for one method, put beside a
+    `.default` hook, ran in its place: adding `admin.early.post.py` took the login check in
+    `admin.early.default.py` away from every `POST`. And a method that no file can be named for ran only
+    the `.default` hooks. A hook now runs for every request beneath its path, whatever the method, and is
+    named for what it is: `admin.hook.early.py`, `admin.hook.late.py`. One that treats a method differently
+    checks `request.method`. The word `hook` in the middle keeps every filename to one reading:
+    `book.page.early.py` is the page that answers a method called `EARLY`, and cannot be taken for a hook.
+    **Rename every hook file when you upgrade. A `.default` hook is renamed as it is. A hook that was named
+    for a method now runs for every method, so give it a check on `request.method` first, and remember that
+    a `.get` hook ran for `HEAD` too. Where a path had both, put the two into one file. A file that keeps
+    its old name is an error, and is not passed over: every request that looks in its directory gets a
+    `500`, and the log says what to name the file.** This script renames the `.default` hooks beneath the
+    directory it is run in, and lists the others for you to do by hand:
+
+    ```python
+    # rename_hooks.py: run it once, in the directory that holds your webapps
+    import pathlib
+    import re
+
+    for path in sorted(pathlib.Path(".").rglob("*.py")):
+        old = re.fullmatch(r"(.+)\.(early|late)\.([a-z]+)\.py", path.name)
+        if old and old[3] == "default":
+            path.rename(path.with_name(f"{old[1]}.hook.{old[2]}.py"))
+        elif old:
+            print(f"by hand: {path} was for {old[3].upper()} only")
+    ```
+
+    See [Hooks and HTTP methods](hooks.md#hooks-and-http-methods).
+
+-   **`__name__` in a handler file can have a number after the path.** It was always the path of the file.
+    It still is, except while another request is running the top-level code of the same file: for that long
+    it is the path with a number after it, such as `users.page.get.py#2`. Each request runs a handler file
+    as a module of its own, and the fix below needs each of those modules to have a name that no other has.
+    The second request is given another name, and does not wait for the first. **If a handler file uses
+    `__name__` as its path, use `__file__` there.** See
+    [What belongs at the top of a handler file](handlers.md#what-belongs-at-the-top-of-a-handler-file).
+
+### Fixed in 0.7.0
+
+-   **A dataclass in a handler file can have annotations that are strings.** A handler file that defined a
+    `@dataclass` under `from __future__ import annotations`, or with any annotation written as a string,
+    answered every request with a `500`. The traceback ended inside `dataclasses`, with
+    `AttributeError: 'NoneType' object has no attribute '__dict__'`. To read an annotation that is a
+    string, `dataclasses` looks up the module of the class in `sys.modules`, and Cylinder ran a handler
+    file as a module that was not there. A handler file is now in `sys.modules` under its `__name__` while
+    its top-level code runs, as a module that is being imported is, so any other library that looks up the
+    module of a class as the class is built finds it too. It is taken out again once that code has run, so
+    that nothing is kept from one request to the next. Code in `main()` that looks up the module of a
+    class, as `pickle` does, therefore still fails: define such a class in a module that the file imports.
+
+### Improved in 0.7.0
+
+-   **Requests are faster.** Three things that Cylinder did for every request took longer than they had to.
+    It resolved the directory that holds the webapps through `pathlib`, which takes half as long again as
+    asking the operating system. It read the parameters of `app_map()` and of every `main()` with
+    `inspect.signature()`, where a plain function can be asked itself. And it made the import spec of each
+    handler file anew, which it now keeps with the compiled code of the file. In a benchmark of small
+    pages, a request took 35% to 37% less time on Linux and 23% less on Windows. How a request is answered
+    has not changed, and a handler file still runs for every request.
 
 ## 0.6.0
 

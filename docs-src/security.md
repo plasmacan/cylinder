@@ -180,19 +180,21 @@ The same goes for the header named in `request_id_header`. Name one only if your
 [replaces what a client sends in it](operations.md#request-ids), or a client chooses the ID that its
 requests are logged under.
 
-Terminate HTTPS at the proxy or the WSGI server. Cylinder does not handle TLS.
+Terminate HTTPS at the proxy or the server. Cylinder does not handle TLS.
 
 A rule in the proxy that names a path, such as one that keeps `/admin` to an office network, holds only if
 the proxy and the app agree on what the path is. Cylinder serves a URL in
 [one spelling only](routing.md#one-spelling-for-each-url), so `//admin`, `/admin/`, and `/./admin` are not
-other ways to reach `/admin`. One thing is settled before Cylinder sees a request: the WSGI server decodes
-a percent-encoded slash, `%2F`, so Cylinder cannot tell it from a plain one. Check that the proxy treats it
+other ways to reach `/admin`. One thing is settled before Cylinder sees a request: the server decodes a
+percent-encoded slash, `%2F`, so Cylinder cannot tell it from a plain one. Check that the proxy treats it
 as a slash too, or put the check in a [hook](hooks.md#example-protecting-a-section-of-a-site), which is
 matched the same way as the page it protects.
 
 ## Request size
 
-Cylinder does not limit the size of a request body. Set a limit in your proxy or WSGI server.
+Cylinder does not limit the size of a request body. Set a limit in your proxy or server. Under ASGI it
+matters more: an [async page handler](handlers.md#async-handlers) is given the whole body, received into
+memory.
 
 What Cylinder does is keep everything but a page handler from
 [reading the body](handlers.md#only-a-page-handler-reads-the-request-body) unless it says so. A request

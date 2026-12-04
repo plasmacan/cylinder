@@ -94,7 +94,8 @@ the files beside it whose names start with `webapp1.`
     and its traceback is logged first. A redirect and `abort(response)` have no error handler.
 5.  The late hooks run, from the URL back up to the site root.
 6.  The response is sent.
-7.  Functions registered with `response.call_on_close()` run.
+7.  Functions registered with `response.call_on_close()` run: under WSGI when the server closes the
+    response, and under ASGI once its body has been sent.
 
 A file is run from its first line when its turn comes, and not before. So none of the code in a page
 handler's file runs for a request that an early hook turned away. Each request runs a handler file as a new
@@ -103,7 +104,8 @@ module, so nothing at the top of one is shared between requests: see
 
 ## Handler parameters
 
-A handler, hook, or error handler is a function named `main()`. It receives the parameters it names.
+A handler, hook, or error handler is a function named `main()`. It receives the parameters it names. It can
+be a plain function or an [`async def`](handlers.md#async-handlers), and so can `app_map()`.
 
 | Parameter    | Value                                                                                  |
 | ------------ | -------------------------------------------------------------------------------------- |
@@ -135,7 +137,8 @@ A handler, hook, or error handler is a function named `main()`. It receives the 
 -   `app_map()` can ask for `request`, `response`, `logger`, `abort`, and `request_id`.
 -   Only a page handler can
     [read the request body](handlers.md#only-a-page-handler-reads-the-request-body). `app_map()`, a hook,
-    or an error handler has to set `request.shallow = False` first.
+    or an error handler has to set `request.shallow = False` first. Under ASGI, one that is an `async def`
+    cannot wait for the body to arrive.
 
 See [Handlers](handlers.md#handler-parameters).
 
@@ -172,6 +175,8 @@ cylinder.get_app(
 )
 ```
 
+`cylinder.get_asgi_app()` takes the same options.
+
 | Option              | Default          | Purpose                                                           |
 | ------------------- | ---------------- | ----------------------------------------------------------------- |
 | `app_map`           | required         | Function that chooses the webapp for each request                 |
@@ -185,7 +190,9 @@ Every option but `app_map` is passed by name.
 Every app logs through the logger named `cylinder`. Its records carry two fields beside the standard ones,
 which a formatter can use: `request_id` and `timestamp`. See [Where logs go][fmt].
 
-`get_app()` returns the WSGI application. It has these attributes:
+`get_app()` returns the WSGI application, and `get_asgi_app()` returns the ASGI application. Each answers a
+request as the other does, but for [where its code runs](handlers.md#async-handlers) and when what
+`call_on_close()` registered runs. Each has these attributes:
 
 | Attribute           | Purpose                                      |
 | ------------------- | -------------------------------------------- |
@@ -209,6 +216,8 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 | `500`                      | A `site_dir` from `app_map()` that is not a directory                       |
 | `500`                      | A `site_name` from `app_map()` that names nothing in `site_dir`             |
 | `500`                      | `app_map()`, a hook, or an error handler reads the body without opting in   |
+| `500`                      | Under ASGI, async code waits for a body that has not arrived                |
+| `400`                      | Under ASGI, the client left before the body that was being read arrived     |
 | `500`                      | A response that [cannot be sent](errors.md#cylinder-always-answers)         |
 | `404`                      | The URL has no page handler for any method, or `static_file` has no file    |
 | `405`                      | The URL has one, but not for the method of the request                      |
@@ -225,4 +234,4 @@ in it, the redirect is a `500`.
 -   Python 3.11 or newer
 -   [Werkzeug](https://werkzeug.palletsprojects.com/) 3.1.7 or newer, and older than 3.2, which is
     installed with Cylinder
--   A WSGI server of your choice
+-   A WSGI or an ASGI server of your choice

@@ -11,8 +11,9 @@ Cylinder needs Python 3.11 or newer. Install it together with a WSGI server:
 pip install cylinder waitress
 ```
 
-Cylinder works with any WSGI server. These pages use [Waitress](https://pypi.org/project/waitress/) because
-it runs on every platform.
+Cylinder works with any WSGI server, and with any ASGI server through
+[`get_asgi_app()`](deployment.md#running-under-an-asgi-server). These pages use
+[Waitress](https://pypi.org/project/waitress/) because it runs on every platform.
 
 ## Step 1: a page
 

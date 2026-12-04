@@ -6,6 +6,17 @@ import pytest
 import cylinder
 
 
+@pytest.fixture(params=["wsgi", "asgi"])
+def protocol(request, monkeypatch):
+    """Run a test against the app of get_app(), and again against the app of get_asgi_app() in its place.
+
+    The test client of either is werkzeug's, so a test reads the same for both.
+    """
+    if request.param == "asgi":
+        monkeypatch.setattr(cylinder, "get_app", cylinder.get_asgi_app)
+    return request.param
+
+
 def _client_for(site_name):
     """Return a client for one of the sites kept in test_sites."""
 
@@ -46,7 +57,7 @@ def carry_site_client():
 
 
 @pytest.fixture()
-def close_site(caplog):
+def close_site(caplog, protocol):
     """A client whose app_map registers a call_on_close callback, plus the list that callback appends to."""
     closed = []
 
@@ -55,4 +66,4 @@ def close_site(caplog):
         return "test_sites", "close_site"
 
     app = cylinder.get_app(app_map_func, log_level=logging.DEBUG, log_handler=caplog.handler)
-    return SimpleNamespace(client=app.test_client(), closed=closed)
+    return SimpleNamespace(client=app.test_client(), closed=closed, protocol=protocol)

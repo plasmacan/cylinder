@@ -6,13 +6,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cylinder"
 dynamic = ["version"]
-description = "A small WSGI web framework where the filesystem is the routing table"
+description = "A small web framework for WSGI and ASGI, where the filesystem is the routing table"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = "Apache-2.0"
 requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Operating System :: OS Independent",
+    "Framework :: AsyncIO",
     "Topic :: Internet :: WWW/HTTP :: WSGI :: Application",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",

@@ -10,7 +10,8 @@ How to use Cylinder is in the guide, and what it promises is in the
 
 ## A request from start to finish
 
-`get_app()` returns the function `app()`, which a WSGI server calls for every request. It:
+`get_app()` returns a WSGI app, and `get_asgi_app()` an ASGI app. For every request, either one runs
+`respond()`, which:
 
 1.  calls `app_map()`, which chooses the site
 2.  walks from the site down the URL, in `find_levels()`
@@ -19,9 +20,51 @@ How to use Cylinder is in the guide, and what it promises is in the
 4.  runs the early hooks and then the page, each through `process_module()`
 5.  turns whatever was raised into a response, in `handle_error()`
 6.  runs the late hooks of every level that the walk reached
-7.  logs the request and returns the response
+7.  gives the response to the server, logs the request, and returns the body for the server to send
 
 [The order a request runs in](reference.md#the-order-a-request-runs-in) says the same from the outside.
+
+## One core for WSGI and ASGI
+
+`respond()` is a coroutine that answers a request, and `get_app()` and `get_asgi_app()` each wrap it for
+the protocol of a server. It is given `start_response`, which it awaits where a WSGI app calls it, and
+`call()`, which it awaits to run code of the webapp. Each wrapper has a `call()` of its own, and that is
+where the two differ. A copy of the core for ASGI was not written: every fix to how a request is answered
+would have had to be made twice. The whole suite runs against both apps, which holds them to one behaviour.
+
+-   **Under WSGI, `respond()` runs without an event loop.** Its `call()` runs a function where it is, so
+    nothing that `respond()` awaits ever waits, and `run_in_one_step()` takes it to the end in one step.
+    That costs nothing that could be measured. `asyncio.run()` for each request took about 270 microseconds
+    on Windows, about as long as a small page takes to serve, and `asyncio.Runner.run()` took 14. It also
+    runs in the server's own context, where what `respond()` puts on `global_proxy` is still there while
+    the server sends the body. A task has a context of its own.
+-   **Under WSGI, an event loop is made for a coroutine only.** The first coroutine of a request makes the
+    loop of a runner, and the rest of the request's run in it, so that what one opens another can use. A
+    runner in a `with` statement makes its loop at the start, which made every request in a benchmark take
+    twice as long, so it is closed in a `finally`.
+-   **Under ASGI, all sync code runs on a worker thread**: `app_map()`, the top of a handler file, a
+    `main()`, the chunks of a streamed body, and what `call_on_close()` registered. A hang there must not
+    hold up the other requests, as a [lock](#a-handler-file-as-a-module) must not. And a sync `main()` can
+    read the body as it arrives only from a thread: `ReceivedBody` waits there while the event loop
+    receives. A request whose code is all sync makes three hops to a thread, for `app_map()`, the page, and
+    the cleanup, and each took about 50 microseconds on Windows. A body that is in memory is sent without
+    one.
+-   **Under ASGI, the walk through the directories stays on the event loop.** It reads listings that are
+    kept, and makes a `stat()` for each level, which takes less than a hop to a thread.
+-   **Under ASGI, a body ends as soon as the client has all of it**: at its `Content-Length`, and at the
+    start for a `HEAD`, a 1xx, a `204`, or a `304`. A client can close the connection then, and the end of
+    the body was sent a hop to a thread later, once the body had been asked for a chunk that it did not
+    have. Hypercorn logged such a request twice, once with no status: 12 times in five runs of a check of
+    static files. Now nothing is asked for once the client has it all, as PEP 3333 asks of a WSGI server,
+    and the end is sent before the event loop runs anything else. Which statuses have no body is HTTP's
+    rule, which Werkzeug applies as well when it makes the body. Asking for each chunk before the one
+    before it was sent would also have sent the end in time, but would have held back every chunk of a
+    stream until the next was made.
+-   **An async page handler is given the whole body.** Werkzeug reads a body as a file, with no `await`, so
+    code on the event loop cannot wait for it. Before a page is the one place where Cylinder knows that the
+    body may be read.
+-   **The test client of the ASGI app is Werkzeug's**, given a WSGI app that runs the ASGI app to the end
+    for each request. So a test reads the same for either app.
 
 ## A request is kept for the context that it runs in
 
@@ -29,7 +72,7 @@ What Cylinder knows of a request is on `global_proxy`, a Werkzeug `Local`, which
 that the request runs in. So `find_files()` and `static_file()` read the levels of the request without
 being passed them, and a log record carries its ID.
 
-**What is known of a request stays when `app()` returns**, so that a streamed body and what
+**What is known of a request stays when `respond()` returns**, so that a streamed body and what
 `call_on_close()` runs log under its ID.
 
 ## A name is looked up in a listing
@@ -326,8 +369,9 @@ promises, once the tests pass on the new Werkzeug: the
 
 -   **It stays small.** A test counts the lines of code in `src/cylinder.py` and fails when they reach the
     number that the README gives.
--   **The tests call `get_app()` and nothing else in the module.** Everything inside can be rearranged
-    without touching a test, and a change that a client could see fails one.
+-   **The tests call `get_app()` and `get_asgi_app()`, and nothing else in the module.** Everything inside
+    can be rearranged without touching a test, and a change that a client could see fails one. Every test
+    of `get_app()` runs against `get_asgi_app()` as well.
 -   **CI runs on Linux, Windows, and macOS**, because what a name matches is decided by the filesystem.
 -   **A warning fails a test.** `pytest.ini` turns every warning into an error. So a call that Werkzeug or
     Python has marked for removal fails a test while it still works for a user. The job for Windows and

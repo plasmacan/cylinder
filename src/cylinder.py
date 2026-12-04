@@ -1,37 +1,43 @@
 """
-Cylinder is a small WSGI web framework built on werkzeug, in which the filesystem is the routing table: a
-URL is handled by the file whose path matches it.
+Cylinder is a small web framework for WSGI and ASGI, built on werkzeug, in which the filesystem is the
+routing table: a URL is handled by the file whose path matches it.
 
 This file is the whole framework. Its comments say what the code does. Where the reason for it is longer
 than a comment should be, it is in the design notes: https://plasmacan.github.io/cylinder/design/
 """
 
+import asyncio
+import contextlib
 import importlib.util
 import inspect
+import io
 import logging
 import mimetypes
 import os
 import re
 import secrets
 import sys
+import threading
 import time
 import urllib.parse
 from datetime import datetime
 from types import SimpleNamespace
 import traceback
-from collections import namedtuple
+from collections import deque, namedtuple
 
 import werkzeug
 import werkzeug.exceptions
+import werkzeug.http
 import werkzeug.local
 import werkzeug.test
 import werkzeug.urls
 import werkzeug.wrappers
+import werkzeug.wsgi
 
 # Copyright 2026, The Plasma Foundation Inc. Licensed under the Apache License 2.0.
 __version__ = "1.0.0"
 # the names that the reference promises: every other name in this file can change in any release
-__all__ = ["get_app", "static_file"]
+__all__ = ["get_app", "get_asgi_app", "static_file"]
 
 
 werkzeug_local = werkzeug.local.Local()
@@ -100,6 +106,92 @@ def get_app(
     site_name, extras). The options after it are passed by name. The reference says what each one does, and
     what a handler is passed: https://plasmacan.github.io/cylinder/reference/
     """
+    respond, logger = get_responder(app_map, log_level, log_handler, request_id_header, abort_extra)
+
+    def app(environ, start_response):
+        async def start(status, headers, exc_info=None):
+            start_response(status, headers, exc_info)
+
+        # The code of the webapp runs in the server's thread, as it is called. A coroutine runs to the end in
+        # an event loop of the request's own, which the runner makes when it is first given one, so a request
+        # whose code is all sync makes none. The loop is closed once the request has been answered. (Used in
+        # a with statement, a runner makes its loop at the start.)
+        runner = asyncio.Runner()
+
+        async def call(func, *args):
+            returned = func(*args)
+            return runner.run(returned) if inspect.iscoroutine(returned) else returned
+
+        try:
+            request = werkzeug.wrappers.Request(environ, shallow=True)
+            _, body = run_in_one_step(respond(request, start, call))
+        finally:
+            runner.close()
+        return body
+
+    app.logger = logger
+    app.test_client = lambda: werkzeug.test.Client(app)
+    return app
+
+
+def get_asgi_app(
+    app_map,
+    *,
+    log_level=logging.DEBUG,
+    log_handler=None,
+    request_id_header=None,
+    abort_extra=None,
+):
+    """Return the ASGI application: the one that get_app() returns, for an ASGI server.
+
+    It answers each request as that one does, and takes the same parameters. Here a sync function of the
+    webapp runs on a worker thread, so that it cannot hold up the event loop, and a coroutine that it returns,
+    as an async def main() does, is awaited on the event loop.
+    """
+    respond, logger = get_responder(app_map, log_level, log_handler, request_id_header, abort_extra)
+
+    async def app(scope, receive, send):
+        # A server that asks about its lifespan carries on without it, and a WebSocket belongs to an async
+        # framework that a Cylinder app is mounted in.
+        if scope["type"] != "http":
+            raise ValueError(f"Cylinder answers HTTP requests, and not {scope['type']!r}")
+        body = ReceivedBody(receive)
+        request = werkzeug.wrappers.Request(environ_of(scope, body), shallow=True)
+
+        async def start(status, headers, exc_info=None):
+            # ASGI sends a status without its reason, and the names of headers in lowercase
+            code = int(status.split()[0])
+            headers = [(name.lower().encode("latin1"), value.encode("latin1")) for name, value in headers]
+            await send({"type": "http.response.start", "status": code, "headers": headers})
+
+        async def call(func, *args):
+            returned = await asyncio.to_thread(func, *args)
+            if not inspect.iscoroutine(returned):
+                return returned
+            # A coroutine runs on the event loop, where reading the body cannot wait for it to arrive. One that
+            # is given a request that it can read, as a page handler is, is given one that has arrived in full.
+            # It is closed if it never runs, as when the client has gone, so that it is not reported as never
+            # awaited.
+            with contextlib.closing(returned):
+                if not request.shallow:
+                    await body.receive_all()
+                return await returned
+
+        response, chunks = await respond(request, start, call)
+        try:
+            await send_body(request, response, chunks, send)
+        finally:
+            # ASGI has no step in which the server closes the response, so what was registered with
+            # call_on_close() runs once the body has been sent
+            await asyncio.to_thread(chunks.close)
+
+    app.logger = logger
+    app.test_client = lambda: werkzeug.test.Client(served_as_wsgi(app))
+    return app
+
+
+def get_responder(app_map, log_level, log_handler, request_id_header, abort_extra):
+    """Return (respond, logger): what get_app() and get_asgi_app() each wrap for the protocol of a server."""
     if not callable(app_map):
         raise ValueError("app_map must be a function")
 
@@ -112,8 +204,14 @@ def get_app(
             aborter(status, *args, **kwargs)
         abort_with_description(aborter, status, *args, **kwargs)
 
-    def app(environ, start_response):
-        request = werkzeug.wrappers.Request(environ, shallow=True)
+    async def respond(request, start_response, call):
+        """Answer a request, and return (response, body): what was given to the server, and its body.
+
+        start_response is awaited where a WSGI app calls it. call(func, *args) is awaited to run code of the
+        webapp: it calls func, which calls that code, and awaits a coroutine that it returns. get_app() and
+        get_asgi_app() each say where that code runs.
+        """
+        environ = request.environ
         # perf_counter() only goes forward, where the system clock can be set while a request runs
         start_time = time.perf_counter()
         werkzeug_local.global_proxy = SimpleNamespace()
@@ -141,7 +239,7 @@ def get_app(
         try:
             try:
                 site_dir, site_name, extras = unpack_app_map(
-                    run_func_with_dict(params, app_map, "app_map()")
+                    await call(run_func_with_dict, params, app_map, "app_map()")
                 )
                 # there is no exception yet; set here so that handlers can always ask for "e"
                 params["e"] = None
@@ -165,28 +263,30 @@ def get_app(
                 is_canonical = url_path.removeprefix("/") == "/".join(segments)
                 early_hooks, page, methods = get_processors(request.method, is_canonical, params)
                 for early_hook in early_hooks:
-                    response = process_module(early_hook, response, params, logger)
+                    response = await process_module(early_hook, response, params, logger, call)
                 if not page:
                     turn_down(abort, methods, is_canonical)
-                response = process_module(page, response, params, logger, shallow_request=False)
+                response = await process_module(
+                    page, response, params, logger, call, shallow_request=False
+                )
             except Exception as error:
-                response = handle_error(error, response, params, logger)
+                response = await handle_error(error, response, params, logger, call)
 
             # The late hooks of every level that was found, from the URL back up. They are looked for here,
             # so that they also run for an error that was raised before the last level was found.
             for late_hook in find_hooks("late"):
                 try:
-                    response = process_module(late_hook, response, params, logger)
+                    response = await process_module(late_hook, response, params, logger, call)
                 except Exception as error:
                     # A late hook that fails is answered with its own error, and is not run a second
                     # time. The late hooks above it still run, on that error.
-                    response = handle_error(error, response, params, logger)
+                    response = await handle_error(error, response, params, logger, call)
 
             # What the server is given is made here, and not by calling the response, so that a response
             # that cannot be sent fails here: werkzeug reads a Location as a URL when it writes the
             # headers, and refuses one that is not.
             body, status, headers = response.get_wsgi_response(environ)
-            # A server writes the status and the headers in latin-1 once app() has returned, and fails there,
+            # A server writes the status and the headers in latin-1 once it has them, and fails there,
             # where nothing can answer, on a character that latin-1 does not have.
             for line in [status, *(f"{name}: {value}" for name, value in headers)]:
                 if max(line) > "\xff":  # the last character in latin-1
@@ -196,7 +296,7 @@ def get_app(
             # A server checks the headers when it is given them, and raises for one that it refuses, as
             # waitress and wsgiref do for one that only a server may send, such as Connection.
             is_started = True
-            start_response(status, headers)
+            await start_response(status, headers)
 
         except Exception as error:
             # Not even handle_error() could answer, as when the headers of the response cannot be read, or
@@ -208,7 +308,7 @@ def get_app(
             body, status, headers = response.get_wsgi_response(environ)
             # A server that has refused a response takes another only with the exception that it raised
             # (PEP 3333). One that was given none is not given it: werkzeug's test client raises it.
-            start_response(status, headers, sys.exc_info() if is_started else None)
+            await start_response(status, headers, sys.exc_info() if is_started else None)
 
         finally:
             # params holds the exception, and its frames hold params. Emptied, it lets go at once of what
@@ -219,14 +319,190 @@ def get_app(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
 
-        return body
-
-    app.logger = logger
-    app.test_client = lambda: werkzeug.test.Client(app)
+        return response, body
 
     logger.debug("Plasma cylinder energized. Awaiting requests.")
 
-    return app
+    return respond, logger
+
+
+def run_in_one_step(coroutine):
+    """Return what a coroutine returns that never waits for anything, running it without an event loop.
+
+    Under WSGI, respond() is such a coroutine: nothing that it awaits there waits, as get_app() says. So it
+    ends in its first step, and does so here, in the server's thread and in its context, where what it sets
+    on global_proxy is still set while the server sends the body and closes it.
+    """
+    try:
+        coroutine.send(None)
+    except StopIteration as finished:
+        return finished.value
+    raise AssertionError("respond() waited for something under WSGI")
+
+
+async def send_body(request, response, chunks, send):
+    """Send the body of a response to an ASGI server, a chunk at a time.
+
+    A body that is in memory is sent from the event loop. Any other is made by code of the webapp, such as a
+    generator that reads a file, and each of its chunks is made on a worker thread. No more of a body is
+    asked for once the client has all of it, and its end is sent at once, before a client that has it all
+    can close the connection: at its Content-Length, where PEP 3333 asks a WSGI server to stop, and at the
+    start where HTTP has no body.
+    """
+    status = response.status_code
+    has_body = request.method != "HEAD" and status >= 200 and status not in (204, 304)  # noqa: PLR2004
+    length, sent = response.content_length if has_body else 0, 0
+    while sent != length:
+        chunk = next(chunks, None) if response.is_sequence else await asyncio.to_thread(next, chunks, None)
+        if chunk is None:
+            break
+        sent += len(chunk)
+        await send({"type": "http.response.body", "body": chunk, "more_body": True})
+    await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+
+class ReceivedBody(io.RawIOBase):
+    """The body of an ASGI request, as the file that werkzeug reads a body from.
+
+    Code on a worker thread reads the body as it arrives: a read that finds nothing left waits while the
+    event loop receives the next part. Code on the event loop cannot wait for it, so it reads only what
+    receive_all() received before it ran.
+    """
+
+    def __init__(self, receive):
+        super().__init__()
+        self.receive = receive
+        self.loop, self.loop_thread = asyncio.get_running_loop(), threading.get_ident()
+        # what has arrived and has not been read, in the parts that it arrived in
+        self.parts = deque()
+        self.more_body = True
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        while not self.parts and self.more_body:
+            if threading.get_ident() == self.loop_thread:
+                raise RuntimeError(
+                    "async code cannot wait for the body of a request to arrive. Cylinder receives all of it "
+                    "before an async page handler runs; a hook or an error handler that reads it must be sync"
+                )
+            asyncio.run_coroutine_threadsafe(self.receive_part(), self.loop).result()
+        if not self.parts:
+            return 0
+        part = self.parts.popleft()
+        size = min(len(buffer), len(part))
+        buffer[:size] = part[:size]
+        if size < len(part):
+            self.parts.appendleft(part[size:])
+        return size
+
+    async def receive_part(self):
+        message = await self.receive()
+        if message["type"] == "http.disconnect":
+            raise werkzeug.exceptions.ClientDisconnected()
+        if message.get("body"):
+            self.parts.append(memoryview(message["body"]))
+        self.more_body = message.get("more_body", False)
+
+    async def receive_all(self):
+        while self.more_body:
+            await self.receive_part()
+
+
+def environ_of(scope, body):
+    """Return the WSGI environment of an ASGI request, which werkzeug's Request reads it from.
+
+    The bytes of the URL are given in latin-1, as a WSGI server gives them, where ASGI decodes them as
+    UTF-8. The server ends the body where the request does, so werkzeug reads it to the end, also when it
+    came without a Content-Length.
+    """
+    root_path, path = scope.get("root_path", ""), scope["path"]
+    # The ASGI spec now asks for the root path at the start of the path, which older servers left out.
+    if (path + "/").startswith(root_path + "/"):
+        path = path[len(root_path) :]
+    environ = {
+        "REQUEST_METHOD": scope["method"],
+        "SCRIPT_NAME": root_path.encode().decode("latin1"),
+        "PATH_INFO": path.encode().decode("latin1"),
+        "QUERY_STRING": scope["query_string"].decode("latin1"),
+        "SERVER_PROTOCOL": f"HTTP/{scope['http_version']}",
+        "wsgi.url_scheme": scope.get("scheme", "http"),
+        "wsgi.input": body,
+        "wsgi.input_terminated": True,
+    }
+    if scope.get("client"):
+        environ["REMOTE_ADDR"], environ["REMOTE_PORT"] = scope["client"][0], str(scope["client"][1])
+    if scope.get("server"):
+        environ["SERVER_NAME"], environ["SERVER_PORT"] = scope["server"][0], str(scope["server"][1])
+    for name, raw_value in scope["headers"]:
+        key = name.decode("latin1").upper().replace("-", "_")
+        key = key if key in ("CONTENT_TYPE", "CONTENT_LENGTH") else f"HTTP_{key}"
+        value = raw_value.decode("latin1")
+        # A header that comes more than once is joined into one, as a WSGI server joins it. Cookies are
+        # joined as a browser sends them in one header.
+        if key in environ:
+            value = environ[key] + ("; " if key == "HTTP_COOKIE" else ",") + value
+        environ[key] = value
+    return environ
+
+
+def served_as_wsgi(asgi_app):
+    """Return a WSGI app that answers each request with an ASGI app, run to the end in an event loop of its own.
+
+    It is what the test client of get_asgi_app() calls, as werkzeug's test client calls a WSGI app. The
+    whole response is sent before it returns, so what was registered with call_on_close() has run by then.
+    """
+
+    def wsgi_app(environ, start_response):
+        stream = werkzeug.wsgi.get_input_stream(environ)
+        chunks, is_started = [], False
+
+        async def receive():
+            body = stream.read(65536)
+            return {"type": "http.request", "body": body, "more_body": bool(body)}
+
+        async def send(message):
+            nonlocal is_started
+            if message["type"] == "http.response.body":
+                chunks.append(message["body"])
+                return
+            reason = werkzeug.http.HTTP_STATUS_CODES.get(message["status"], "unknown")
+            headers = [
+                (name.decode("latin1"), value.decode("latin1")) for name, value in message["headers"]
+            ]
+            # as respond() does: a WSGI server that refused the headers takes others only with its exception
+            exc_info = sys.exc_info() if is_started else None
+            is_started = True
+            start_response(f"{message['status']} {reason.upper()}", headers, exc_info)
+
+        asyncio.run(asgi_app(scope_of(environ), receive, send))
+        return chunks
+
+    return wsgi_app
+
+
+def scope_of(environ):
+    """Return the ASGI scope of a request that a WSGI server gives in environ: see served_as_wsgi()."""
+    root_path, client = environ.get("SCRIPT_NAME", ""), environ.get("REMOTE_ADDR")
+    headers = [
+        (name.removeprefix("HTTP_").replace("_", "-").lower().encode("latin1"), value.encode("latin1"))
+        for name, value in environ.items()
+        if name.startswith("HTTP_") or name in ("CONTENT_TYPE", "CONTENT_LENGTH")
+    ]
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": environ["SERVER_PROTOCOL"].removeprefix("HTTP/"),
+        "method": environ["REQUEST_METHOD"],
+        "scheme": environ["wsgi.url_scheme"],
+        "path": (root_path + environ.get("PATH_INFO", "")).encode("latin1").decode(errors="replace"),
+        "root_path": root_path.encode("latin1").decode(errors="replace"),
+        "query_string": environ.get("QUERY_STRING", "").encode("latin1"),
+        "headers": headers,
+        "client": (client, int(environ.get("REMOTE_PORT", 0))) if client else None,
+        "server": (environ["SERVER_NAME"], int(environ["SERVER_PORT"])),
+    }
 
 
 def logged_url(request):
@@ -308,24 +584,24 @@ def add_request_fields(record):
     return True
 
 
-def handle_error(error, response, params, logger):
+async def handle_error(error, response, params, logger, call):
     """Return the response for an exception raised by app_map(), a hook or a handler.
 
     Where the error cannot be answered either, as when the 500 handler raises, the answer is werkzeug's
     page for a 500. It takes the place of the response as any error does: the headers that were set are
-    kept, what was registered with call_on_close() still runs, and app() runs the late hooks on it. That
+    kept, what was registered with call_on_close() still runs, and respond() runs the late hooks on it. That
     goes for what the handler that failed had set up as well: the response that is replaced is the last
     one that a file was given, which process_module() keeps in params.
     """
     try:
-        return answer_error(error, response, params, logger)
+        return await answer_error(error, response, params, logger, call)
     except Exception as failure:
         logger.error("".join(traceback.format_exception(failure)))
         params["e"] = werkzeug.exceptions.InternalServerError(original_exception=failure)
         return replace_response(params["response"], params["e"].get_response())
 
 
-def answer_error(error, response, params, logger):
+async def answer_error(error, response, params, logger, call):
     """Return the response for an exception, from the error handler file for its status if there is one."""
     if not isinstance(error, werkzeug.exceptions.HTTPException):
         original, error = error, werkzeug.exceptions.InternalServerError(original_exception=error)
@@ -344,14 +620,14 @@ def answer_error(error, response, params, logger):
         logger.error("".join(traceback.format_exception(error)))
     handler = None if is_answered else next(find_files(response.status_code), None)
     try:
-        return process_module(handler, response, params, logger)
+        return await process_module(handler, response, params, logger, call)
     except werkzeug.exceptions.InternalServerError as handler_error:
         if is_server_error:
             # The handler that failed is the 500 handler. It is not asked to answer for its own failure,
             # so that whatever it does, such as raising an alert, happens once. handle_error() answers.
             raise
         # an exception in any other error handler is a 500 error, and is handled like any other one
-        return handle_error(handler_error, response, params, logger)
+        return await handle_error(handler_error, response, params, logger, call)
     except werkzeug.exceptions.HTTPException as handler_error:
         # An error handler that aborts or redirects has the last word. No other error handler runs for
         # it, so that two handlers can never send a request back and forth.
@@ -359,7 +635,7 @@ def answer_error(error, response, params, logger):
         return replace_response(response, handler_error.get_response())
 
 
-def process_module(path, response, params, logger, shallow_request=True):
+async def process_module(path, response, params, logger, call, shallow_request=True):
     """Return the response after a hook, a page handler or an error handler has run on it.
 
     path is the path of its file, or None where there is no file to run. The file is run here, from its
@@ -381,8 +657,7 @@ def process_module(path, response, params, logger, shallow_request=True):
     logger.debug("passing request to %s", path)
     start_time = time.perf_counter()
     try:
-        main = get_module(path).main
-        response = validate_response(response, run_func_with_dict(params, main, path))
+        response = validate_response(response, await call(run_main, path, params))
     except werkzeug.exceptions.HTTPException:
         raise
     except Exception as e:
@@ -390,6 +665,11 @@ def process_module(path, response, params, logger, shallow_request=True):
     ms = round((time.perf_counter() - start_time) * 1000)
     logger.debug("%s completed in %s ms", path, ms)
     return response
+
+
+def run_main(path, params):
+    """Return what main() of a handler file returns, once the file has been run from its first line."""
+    return run_func_with_dict(params, get_module(path).main, path)
 
 
 def replace_response(old_response, new_response):
@@ -490,7 +770,7 @@ def get_processors(http_method, is_canonical, params):
     if http_method == "DEFAULT" or not http_method.isalpha():
         methods = []
 
-    # early hooks run from the site root down to the URL; app() finds the late hooks, which run back up
+    # early hooks run from the site root down to the URL; respond() finds the late hooks, which run back up
     early_hooks = find_hooks("early")[::-1]
 
     # No page serves a URL in another spelling than its own. The hooks still run for it, so that one that
@@ -575,7 +855,7 @@ def find_files(suffix):
 def get_url_segments(url_path_str):
     """Return the segments of a URL path, leaving out the ones that do not name anything in the site.
 
-    A path that anything is left out of is not served: app() compares it with the path that the segments
+    A path that anything is left out of is not served: respond() compares it with the path that the segments
     spell. Its segments are still used, to find the hooks and the error handlers on the way to the page
     that it resembles.
     """

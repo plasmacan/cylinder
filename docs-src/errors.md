@@ -214,9 +214,9 @@ failure you expect, use the most specific status that fits, such as `503`.
 ### Cylinder always answers
 
 Whatever goes wrong while handling a request, Cylinder returns a response and logs the traceback of the
-cause. An exception never reaches your WSGI server while Cylinder has the request, except one that Python
-raises to stop a program, such as the `SystemExit` of `sys.exit()`. These are the cases beyond a failing
-page handler:
+cause. An exception never reaches your server while Cylinder has the request, except one that Python raises
+to stop a program, such as the `SystemExit` of `sys.exit()`. These are the cases beyond a failing page
+handler:
 
 | What fails                           | What the client gets                                      |
 | ------------------------------------ | --------------------------------------------------------- |
