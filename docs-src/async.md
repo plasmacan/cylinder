@@ -125,9 +125,10 @@ the same by default.
 
 -   **An async page handler is given a body that has arrived in full.** Code on the event loop cannot wait
     for more of a body to arrive, so Cylinder receives all of it, into memory, before an async page handler
-    runs, whether or not the handler reads it. A body that grows past 16 MiB is a `413`. An early hook that
-    sets Werkzeug's `request.max_content_length` sets another limit, higher or lower. A page that takes
-    large uploads is a plain function, which reads the body as it arrives through
+    runs, whether or not the handler reads it. A body that grows past 16 MiB is a `413`, and so is one
+    whose `Content-Length` is larger, before any of it is received. An early hook that sets Werkzeug's
+    `request.max_content_length` sets another limit, higher or lower. A page that takes large uploads is a
+    plain function, which reads the body as it arrives through
     [`request.stream`](operations.md#streaming-a-request). Uvicorn has no limit on the size of a request,
     so set one in the proxy too: see [Request size](security.md#request-size).
 -   **`app_map()`, a hook, or an error handler that reads the body is a plain function.** An async one runs
