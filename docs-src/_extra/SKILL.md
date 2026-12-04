@@ -140,8 +140,6 @@ def main(request, response, abort, logger):
     error status that Werkzeug has no class for, such as `402` or `507`, needs a class registered with
     `abort_extra`, or it is a `500` too. To send another status with a body of your own, set
     `response.status_code` and return the response. No error handler runs for that.
--   A handler never makes a request to an app, not even through its test client: the app refuses, and the
-    handler fails. Call the module that the other page calls.
 
 ## The order of a request
 
@@ -350,7 +348,6 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
 | `500` with "shallow=True"                       | The body was read outside a page handler; see rule 5        |
 | `500` with "no exception for"                   | A status with no class in Werkzeug or in `abort_extra`      |
-| `500` with "called from inside a request"       | A handler made a request to an app; call the module instead |
 | An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
 
 Every `500` is logged with its traceback, so read the log before guessing.

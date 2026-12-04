@@ -209,7 +209,6 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 | `500`                      | A `site_dir` from `app_map()` that is not a directory                       |
 | `500`                      | A `site_name` from `app_map()` that names nothing in `site_dir`             |
 | `500`                      | `app_map()`, a hook, or an error handler reads the body without opting in   |
-| `500`                      | A handler calls an app, which refuses while a request runs                  |
 | `500`                      | A response that [cannot be sent](errors.md#cylinder-always-answers)         |
 | `404`                      | The URL has no page handler for any method, or `static_file` has no file    |
 | `405`                      | The URL has one, but not for the method of the request                      |

@@ -2460,30 +2460,6 @@ def test_request_that_nothing_can_answer_gets_a_bare_500_and_still_has_its_clean
     assert "ValueError" in caplog.text
 
 
-def test_app_called_from_inside_a_request_refuses_and_the_handler_that_called_it_fails(tmp_path, caplog):
-    other = _site_of(tmp_path / "other", caplog, {
-        "site.page.get.py": HOME_PAGE,
-        "site.hook.late.py": _hook("other-late"),
-    })
-    client = _site_of(tmp_path, caplog, {
-        # a page that asks another app for a page, through the client that app_map() passes it
-        "site.page.get.py": 'def main(other):\n    return other.get("/").text\n',
-        "site.hook.late.py": _hook("root-late"),
-        "site.500.py": SORRY_500_HANDLER,
-    }, extras={"other": other})
-
-    response = client.get("/")
-
-    # The request that the page made would have taken the place of its own, so that the hooks and the error
-    # handlers of the other site answered for it. It is refused instead, and the page fails, so that the
-    # request is answered by its own 500 handler and late hook.
-    assert (response.status_code, response.text) == (500, "sorry")
-    assert response.headers.getlist("Ran") == ["root-late"]
-    assert "RuntimeError: an app was called from inside a request" in caplog.text
-    # the refusal changed nothing, and a request that is not made from inside another is answered
-    assert other.get("/").text == "home"
-
-
 @pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "DELETE", "MOVE"])
 def test_hooks_run_for_every_method(tmp_path, caplog, method):
     # a hook is not named for a method, so no method is left out of a check that a hook makes

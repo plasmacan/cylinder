@@ -92,13 +92,6 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     The line in the log now names the path or the name.
 -   **`from cylinder import *` imports `get_app` and `static_file`.** `__all__` lists the names that the
     reference promises. Every other name in the module can change in any release.
--   **A handler cannot make a request to an app.** What Cylinder knows of a request is kept for the context
-    that it runs in. A handler that made a request to an app, its own or another, as through the test
-    client of one, ran that request in the same context, and it took the place of the handler's own: the
-    error handlers, the late hooks, and the request ID of the request that it made answered for the rest of
-    its own. So the late hooks of its own site did not run, and those of the other did. An app now refuses
-    while a request runs in its context, before it changes anything, and the handler fails, so the request
-    is answered by its own `500` handler and late hooks. See [Limits](limits.md).
 -   **The argument after the status of an error is its description.** Werkzeug's classes for `405` and
     `416` took it as something else. A `405` took it for the methods of its `Allow` header, so
     `abort(405, "Only POST")` sent `Allow: O, n, l, y, ...` and kept its own description, and a `416` took

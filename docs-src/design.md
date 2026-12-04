@@ -29,16 +29,8 @@ What Cylinder knows of a request is on `global_proxy`, a Werkzeug `Local`, which
 that the request runs in. So `find_files()` and `static_file()` read the levels of the request without
 being passed them, and a log record carries its ID.
 
-**An app refuses while a request runs in its context.** A handler that made a request to an app, through
-the test client of one, ran that request in the same context, and it took the place of the handler's own:
-the hooks, the error handlers, and the request ID of the one answered for the rest of the other. Putting
-the outer request back when the inner one ends was tried too, and is as short. It was not chosen, because
-nothing needs a request made from inside a request: code that two pages share goes in a module. A refusal
-can be lifted in a later release without breaking an app, and the other way round could not.
-
 **What is known of a request stays when `app()` returns**, so that a streamed body and what
-`call_on_close()` runs log under its ID. That is why the check reads `is_running`, and not whether anything
-is known.
+`call_on_close()` runs log under its ID.
 
 ## A name is looked up in a listing
 

@@ -113,18 +113,10 @@ def get_app(
         abort_with_description(aborter, status, *args, **kwargs)
 
     def app(environ, start_response):
-        # What Cylinder knows of a request is kept for the context that it runs in. An app that a handler
-        # called would run in that context too, and take the place of the request that the handler runs in:
-        # its hooks, its error handlers and its request ID would answer for the rest of that request. So an
-        # app refuses while a request runs in its context, before it changes anything. No server calls an
-        # app from inside a request, so the exception goes to the handler that called it, which fails.
-        current = getattr(werkzeug_local, "global_proxy", None)
-        if current and current.is_running:
-            raise RuntimeError("an app was called from inside a request, which Cylinder does not allow")
         request = werkzeug.wrappers.Request(environ, shallow=True)
         # perf_counter() only goes forward, where the system clock can be set while a request runs
         start_time = time.perf_counter()
-        werkzeug_local.global_proxy = SimpleNamespace(is_running=True)
+        werkzeug_local.global_proxy = SimpleNamespace()
         # Random, not taken from the clock: requests in other threads and worker processes can start in
         # the same instant, and each needs an ID of its own.
         request_id = global_proxy.request_id = (
@@ -226,9 +218,6 @@ def get_app(
             logger.info(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
-            # What is known of the request stays, so that a streamed body and what call_on_close() runs
-            # log under its ID. The request no longer runs, so another can be made in its context.
-            global_proxy.is_running = False
 
         return body
 
