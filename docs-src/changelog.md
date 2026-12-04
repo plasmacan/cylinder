@@ -92,6 +92,13 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     The line in the log now names the path or the name.
 -   **`from cylinder import *` imports `get_app` and `static_file`.** `__all__` lists the names that the
     reference promises. Every other name in the module can change in any release.
+-   **A handler cannot make a request to an app.** What Cylinder knows of a request is kept for the context
+    that it runs in. A handler that made a request to an app, its own or another, as through the test
+    client of one, ran that request in the same context, and it took the place of the handler's own: the
+    error handlers, the late hooks, and the request ID of the request that it made answered for the rest of
+    its own. So the late hooks of its own site did not run, and those of the other did. An app now refuses
+    while a request runs in its context, before it changes anything, and the handler fails, so the request
+    is answered by its own `500` handler and late hooks. See [Limits](limits.md).
 
 ### Fixed in 1.0.0
 
@@ -135,6 +142,11 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     in Cylinder's log and no hook run. The URL in the log is now put together without it, in ASCII with
     everything else percent-encoded, so `/é` is logged as `/%C3%A9`. A log file in an encoding that could
     not hold a character of a URL lost the line for that request, and no longer does.
+-   **The method of a request is logged in ASCII, as its URL is.** A client can put any characters in the
+    method, and Werkzeug's development server and wsgiref pass them on. They were written to the log as
+    they came: an escape sequence that a terminal acts on, and a character that a log file in another
+    encoding could not hold, so that it lost the line. The method is now percent-encoded as the URL is, all
+    but the characters that HTTP allows in one.
 -   **A record from a logger beneath the app's own is written.** A record logged through
     `logger.getChild("billing")`, or through `logging.getLogger("cylinder.billing")`, had no `request_id`
     and no `timestamp`, so it could not be formatted, and was lost with an error on standard error.
@@ -220,6 +232,12 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     issues. Its summary is the line that the README starts with: a small WSGI web framework where the
     filesystem is the routing table.
 -   **`help(cylinder.get_app)` says what the function does**, and where the reference is.
+-   **`abort()` raises any error status that an error handler file answers.** Werkzeug has no class for
+    `402`, `407`, `425`, `426`, `506`, `507`, `508`, `510`, or `511`, or for a status that no standard
+    defines, such as `499`. `abort()` raised a `LookupError` for each, so the request was a `500` even
+    where a file was named for the status, and such a status needed a class registered with `abort_extra`.
+    A file for it that covers the URL is now enough, and where there is none, the log of the `500` says so.
+    See [Custom status codes](errors.md#custom-status-codes).
 
 ### Documentation in 1.0.0
 
@@ -230,7 +248,19 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     earlier one deprecated, has a new minor number itself. The security policy says that a security problem
     is fixed in a new release, and not in older ones. The reference also promises two things that only the
     guide said: a handler file runs as a new module for every request, and the headers and cookies that
-    were set before an abort stay on the error, except the ones that describe its body.
+    were set before an abort stay on the error, except the ones that describe its body. A release that
+    needs a newer Python or Werkzeug has a new minor number, and so does one that allows a newer Werkzeug.
+    A parameter is added only in a release with a new major number, because no extra or placeholder may
+    have the name of one.
+-   The reference and Errors and redirects pass a description to `abort()` by name. They passed it as the
+    second argument, which Werkzeug's classes for `405` and `416` take as the methods of an `Allow` header
+    and the length of a file: `abort(405, "Only POST")` sent an `Allow` header of single letters. The
+    reference also lists the plain `500` for a response that cannot be sent among the statuses that
+    Cylinder produces, and says that `app_map()` can return a list as well as a tuple.
+-   Errors and redirects shows Werkzeug's default page for a status as Werkzeug sends it. A formatter had
+    rewritten it in the page.
+-   Large applications and the skill file no longer give one file two URLs. `store` was the webapp in one
+    place and a directory in it in another.
 -   Operations says how to
     [send Cylinder's records to the root logger](operations.md#sending-the-records-to-the-root-logger).
     `get_app()` takes off the handlers that were on its logger and keeps its records from going on, so that

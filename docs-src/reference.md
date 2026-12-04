@@ -9,10 +9,18 @@ promises: a release that changes any of it in a way that an app could notice has
 other name in `cylinder.py` is part of how Cylinder works, and can change in any release. So can the words
 of Cylinder's own log lines and error pages.
 
+Adding a [parameter](#handler-parameters) that Cylinder passes is a change too. No extra or placeholder may
+have the name of one, so a new parameter could take a name that an app already uses. A parameter is added
+only in a release with a new major number.
+
 The `request` and `response` that a handler is passed are Werkzeug's own, and what they offer is Werkzeug's
 to change. A Werkzeug with a new minor number can take away what an earlier one deprecated. A release of
 Cylinder that allows such a Werkzeug has a new minor number, and its changelog says so. Werkzeug warns
 about a call for a release or more before it takes the call away. See [Requirements](#requirements).
+
+A release that needs a newer Python or a newer Werkzeug than the one before it has a new minor number too,
+and its changelog says so. pip does not install a release where what it needs is missing, so no app that is
+installed stops working for it.
 
 ## Filenames
 
@@ -97,23 +105,29 @@ module, so nothing at the top of one is shared between requests: see
 
 A handler, hook, or error handler is a function named `main()`. It receives the parameters it names.
 
-| Parameter    | Value                                                                                  |
-| ------------ | -------------------------------------------------------------------------------------- |
-| `request`    | The Werkzeug `Request`                                                                 |
-| `response`   | The Werkzeug `Response` to fill in and return                                          |
-| `logger`     | A logger whose records carry the request ID                                            |
-| `abort`      | `abort(status)`, `abort(status, description)`, or `abort(redirect_status, location)`   |
-| `remainder`  | List of URL path segments after the page handler's own path                            |
-| `e`          | The exception being handled, or `None`                                                 |
-| `request_id` | The [ID of the request](operations.md#request-ids) that its log records carry, a `str` |
-| placeholder  | The URL segment that a placeholder on the path stands for, as a `str`                  |
-| extras       | Any key of the dictionary returned as the third value from `app_map()`                 |
+| Parameter    | Value                                                                                    |
+| ------------ | ---------------------------------------------------------------------------------------- |
+| `request`    | The Werkzeug `Request`                                                                   |
+| `response`   | The Werkzeug `Response` to fill in and return                                            |
+| `logger`     | A logger whose records carry the request ID                                              |
+| `abort`      | `abort(status)`, `abort(status, description=...)`, or `abort(redirect_status, location)` |
+| `remainder`  | List of URL path segments after the page handler's own path                              |
+| `e`          | The exception being handled, or `None`                                                   |
+| `request_id` | The [ID of the request](operations.md#request-ids) that its log records carry, a `str`   |
+| placeholder  | The URL segment that a placeholder on the path stands for, as a `str`                    |
+| extras       | Any key of the dictionary returned as the third value from `app_map()`                   |
 
 -   Parameters are matched by name, in any order. None is required. A parameter after a `*` is passed by
     name, and `*args` and `**kwargs` are passed nothing.
 -   `abort(response)`
     [ends the request with the response](errors.md#ending-a-request-with-the-response-itself) as it is: no
     error handler runs for it.
+-   `abort()` takes a status that Werkzeug has a class for, a redirect, a status added with `abort_extra`,
+    or any other status from `400` to `599` that an
+    [error handler file answers for the URL](errors.md#custom-status-codes). Anything else is a
+    `LookupError`, which becomes a `500`.
+-   A description is passed to `abort()` by name. Werkzeug's classes for `405` and `416` take something
+    else first: the methods of an `Allow` header, and the length of a file.
 -   An error or a redirect keeps the headers and cookies that were set before it, except the ones that
     describe the body that it replaces: see [What survives an abort](errors.md#what-survives-an-abort).
 -   No parameter affects routing. `remainder` is `[]` for a `.page.` handler.
@@ -133,9 +147,9 @@ See [Handlers](handlers.md#handler-parameters).
 | A `str` or `bytes`          | Becomes the body of the `response`; everything else kept |
 | Anything else               | `ValueError`, which becomes a `500`                      |
 
-`app_map()` returns `(site_dir, site_name)` or `(site_dir, site_name, extras)`. Anything else is a
-`ValueError`, which becomes a `500`. Its line in the log says what `app_map()` must return, and the types
-of what it returned.
+`app_map()` returns `(site_dir, site_name)` or `(site_dir, site_name, extras)`, as a tuple or a list.
+Anything else is a `ValueError`, which becomes a `500`. Its line in the log says what `app_map()` must
+return, and the types of what it returned.
 
 -   `site_dir` is the directory that holds the webapps: an absolute path, or one relative to the working
     directory. A `str` or a `pathlib.Path`. One that is not a directory is a `ValueError`, which becomes a
@@ -195,6 +209,8 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 | `500`                      | A `site_dir` from `app_map()` that is not a directory                       |
 | `500`                      | A `site_name` from `app_map()` that names nothing in `site_dir`             |
 | `500`                      | `app_map()`, a hook, or an error handler reads the body without opting in   |
+| `500`                      | A handler calls an app, which refuses while a request runs                  |
+| `500`                      | A response that [cannot be sent](errors.md#cylinder-always-answers)         |
 | `404`                      | The URL has no page handler for any method, or `static_file` has no file    |
 | `405`                      | The URL has one, but not for the method of the request                      |
 | `501`                      | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |

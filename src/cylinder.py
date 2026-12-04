@@ -104,13 +104,33 @@ def get_app(
         raise ValueError("app_map must be a function")
 
     logger = configure_logging(log_level, log_handler or logging.StreamHandler(sys.stderr))
-    abort = werkzeug.exceptions.Aborter(extra=redirects | (abort_extra or {}))
+    aborter = werkzeug.exceptions.Aborter(extra=redirects | (abort_extra or {}))
+
+    def abort(status, *args, **kwargs):
+        # Werkzeug has a class for most error statuses, and not for every one. An error status that has
+        # none is raised all the same where an error handler file answers it, so the file is all it needs.
+        if isinstance(status, int) and status in range(400, 600) and status not in aborter.mapping:
+            if not next(find_files(status), None):
+                raise LookupError(
+                    f"abort({status}): Werkzeug has no class for the status, and no error handler file "
+                    "for it covers the URL"
+                )
+            raise HTTPError(status, *args, **kwargs)
+        aborter(status, *args, **kwargs)
 
     def app(environ, start_response):
+        # What Cylinder knows of a request is kept for the context that it runs in. An app that a handler
+        # called would run in that context too, and take the place of the request that the handler runs in:
+        # its hooks, its error handlers and its request ID would answer for the rest of that request. So an
+        # app refuses while a request runs in its context, before it changes anything. No server calls an
+        # app from inside a request, so the exception goes to the handler that called it, which fails.
+        current = getattr(werkzeug_local, "global_proxy", None)
+        if current and current.is_running:
+            raise RuntimeError("an app was called from inside a request, which Cylinder does not allow")
         request = werkzeug.wrappers.Request(environ, shallow=True)
         # perf_counter() only goes forward, where the system clock can be set while a request runs
         start_time = time.perf_counter()
-        werkzeug_local.global_proxy = SimpleNamespace()
+        werkzeug_local.global_proxy = SimpleNamespace(is_running=True)
         # Random, not taken from the clock: requests in other threads and worker processes can start in
         # the same instant, and each needs an ID of its own.
         request_id = global_proxy.request_id = (
@@ -121,7 +141,9 @@ def get_app(
         params = {"request": request, "abort": abort, "logger": logger, "request_id": request_id}
         request_line = (
             request.remote_addr,
-            request.method,
+            # A client can put any characters in the method, and a development server passes them on. They
+            # are percent-encoded as logged_url() encodes a URL, all but the ones that HTTP allows in it.
+            urllib.parse.quote(request.method, safe="!#$&'*+^`|"),
             logged_url(request),
             environ.get("SERVER_PROTOCOL", ""),
         )
@@ -210,6 +232,9 @@ def get_app(
             logger.info(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
             )
+            # What is known of the request stays, so that a streamed body and what call_on_close() runs
+            # log under its ID. The request no longer runs, so another can be made in its context.
+            global_proxy.is_running = False
 
         return body
 
@@ -784,6 +809,14 @@ def read_file_in_chunks(file_path, start, length, chunk_size=16384):
         while length and (data := f.read(min(chunk_size, length))):
             length -= len(data)
             yield data
+
+
+class HTTPError(werkzeug.exceptions.HTTPException):
+    """What abort() raises for an error status that Werkzeug has no class for: see get_app()."""
+
+    def __init__(self, code, description=None):
+        self.code = code
+        super().__init__(description)
 
 
 class HTTPRedirect(werkzeug.exceptions.HTTPException):

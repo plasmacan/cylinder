@@ -122,6 +122,28 @@ def test_request_id_is_passed_to_app_map_and_to_each_file_that_asks_for_it(tmp_p
     assert response.headers.getlist("Saw") == [request_id] * 4
 
 
+def test_streamed_body_and_cleanup_log_under_the_id_of_their_request(tmp_path, caplog):
+    page = (
+        "def main(response, logger):\n"
+        "    def body():\n"
+        '        logger.info("streaming")\n'
+        '        yield "streamed"\n'
+        '    response.call_on_close(lambda: logger.info("cleaning up"))\n'
+        "    response.response = body()\n"
+        "    return response\n"
+    )
+    client = _site_of(tmp_path, caplog, {"site.page.get.py": page})
+
+    # both run after app() has returned, as a server sends the body and then closes it
+    response = client.get("/")
+    assert response.text == "streamed"
+    response.close()
+
+    (request_id,) = _logged_request_ids(caplog)
+    ids = {record.getMessage(): record.request_id for record in caplog.records}
+    assert ids["streaming"] == ids["cleaning up"] == request_id
+
+
 def test_500_handler_from_the_operations_guide_tells_the_visitor_the_request_id(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
         "site.page.get.py": PAGE_THAT_FAILS,
@@ -283,6 +305,24 @@ def test_url_of_a_request_is_logged_in_ascii():
     # a log file may be in an encoding that cannot hold what a client chose, and would lose the line
     assert line.isascii()
     assert " GET http://localhost/%C3%A9/%E2%80%A8?q=%E2%98%83&next=/a%20b " in line
+
+
+def test_method_of_a_request_is_logged_in_ascii():
+    def app_map_func(request):
+        return "test_sites", "minimum_site"
+
+    handler = _LinesAndTheirThreads()
+    client = cylinder.get_app(app_map_func, log_handler=handler).test_client()
+
+    # an escape sequence that a terminal acts on, and a letter that is not ASCII: a development server, and
+    # wsgiref, pass either on as the client sent it
+    client.open("/", method="GET\x1b[2J")
+    client.open("/", method="G\xc9T")
+
+    lines = [line for _, line in handler.written if "request completed" in line]
+    assert all(line.isascii() for line in lines)
+    assert " GET%1B%5B2J http://localhost/ " in lines[0]
+    assert " G%C3%89T http://localhost/ " in lines[1]
 
 
 def test_log_handler_of_the_latest_get_app_takes_the_place_of_the_one_before():
@@ -1284,7 +1324,7 @@ class InsufficientStorage(werkzeug.exceptions.HTTPException):
 
 def test_status_added_with_abort_extra_is_aborted_with_and_handled_like_any_other(tmp_path, caplog):
     (tmp_path / "site.page.get.py").write_text("def main(abort):\n    abort(507)\n")
-    # without abort_extra, abort() knows of no such status, and that is an error of its own
+    # without abort_extra or a file for the status, nothing answers it, and that is an error of its own
     assert _tmp_site_client(tmp_path, caplog).get("/").status_code == 500
     client = _tmp_site_client(tmp_path, caplog, abort_extra={507: InsufficientStorage})
 
@@ -1297,6 +1337,41 @@ def test_status_added_with_abort_extra_is_aborted_with_and_handled_like_any_othe
     (tmp_path / "site.507.py").write_text('def main(e):\n    return "out of room: " + e.name\n')
     response = client.get("/")
     assert (response.status_code, response.text) == (507, "out of room: Insufficient Storage")
+
+
+def test_error_status_that_werkzeug_has_no_class_for_is_aborted_with_where_a_file_answers_it(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        # a 402 handler for /shop and every path beneath it, and a 499 handler for the whole site
+        "site/shop.402.py": 'def main(e):\n    return f"{e.code} {e.name}: {e.description}"\n',
+        "site.499.py": 'def main(e):\n    return f"{e.code} {e.name}"\n',
+        "site/shop/pay.page.get.py": 'def main(abort):\n    abort(402, "Card declined")\n',
+        "site/client_left.page.get.py": "def main(abort):\n    abort(499)\n",
+        "site.hook.late.py": _hook("root-late"),
+    })
+
+    response = client.get("/shop/pay")
+    assert (response.status_code, response.text) == (402, "402 Payment Required: Card declined")
+    # it is an error like any other, and the late hooks run on it
+    assert response.headers["Ran"] == "root-late"
+    # werkzeug has no name for a status of a server's own, such as the 499 of nginx
+    response = client.get("/client_left")
+    assert (response.status_code, response.text) == (499, "499 Unknown Error")
+
+
+def test_error_status_that_nothing_answers_is_an_error_that_says_so(tmp_path, caplog):
+    client = _site_of(tmp_path, caplog, {
+        "site/shop.402.py": 'def main():\n    return "pay first"\n',
+        "site/free.page.get.py": "def main(abort):\n    abort(402)\n",
+        # a status that is not an error is not raised, even where a file is named for it
+        "site.204.py": 'def main():\n    return "a file named for 204"\n',
+        "site/done.page.get.py": "def main(abort):\n    abort(204)\n",
+    })
+
+    # the file for 402 covers /shop, and /free is not beneath it
+    assert client.get("/free").status_code == 500
+    assert "abort(402): Werkzeug has no class for the status, and no error handler file for it" in caplog.text
+    assert client.get("/done").status_code == 500
+    assert "LookupError: no exception for 204" in caplog.text
 
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
@@ -2380,6 +2455,30 @@ def test_request_that_nothing_can_answer_gets_a_bare_500_and_still_has_its_clean
     assert "ValueError" in caplog.text
 
 
+def test_app_called_from_inside_a_request_refuses_and_the_handler_that_called_it_fails(tmp_path, caplog):
+    other = _site_of(tmp_path / "other", caplog, {
+        "site.page.get.py": HOME_PAGE,
+        "site.hook.late.py": _hook("other-late"),
+    })
+    client = _site_of(tmp_path, caplog, {
+        # a page that asks another app for a page, through the client that app_map() passes it
+        "site.page.get.py": 'def main(other):\n    return other.get("/").text\n',
+        "site.hook.late.py": _hook("root-late"),
+        "site.500.py": SORRY_500_HANDLER,
+    }, extras={"other": other})
+
+    response = client.get("/")
+
+    # The request that the page made would have taken the place of its own, so that the hooks and the error
+    # handlers of the other site answered for it. It is refused instead, and the page fails, so that the
+    # request is answered by its own 500 handler and late hook.
+    assert (response.status_code, response.text) == (500, "sorry")
+    assert response.headers.getlist("Ran") == ["root-late"]
+    assert "RuntimeError: an app was called from inside a request" in caplog.text
+    # the refusal changed nothing, and a request that is not made from inside another is answered
+    assert other.get("/").text == "home"
+
+
 @pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "DELETE", "MOVE"])
 def test_hooks_run_for_every_method(tmp_path, caplog, method):
     # a hook is not named for a method, so no method is left out of a check that a hook makes
@@ -3391,7 +3490,7 @@ JSON_API_FROM_THE_GUIDE = {
         "import json\n\ndef main(request, response, abort, users):\n"
         "    body = request.get_json(silent=True)\n"
         '    if not isinstance(body, dict) or "name" not in body:\n'
-        '        abort(400, "A JSON object with a name is required")\n\n'
+        '        abort(400, description="A JSON object with a name is required")\n\n'
         "    user_id = str(len(users) + 1)\n"
         '    users[user_id] = {"id": user_id, "name": body["name"]}\n\n'
         "    response.status_code = 201\n"
