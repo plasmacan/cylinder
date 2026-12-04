@@ -201,6 +201,23 @@ jobs:
         run: |
           pytest --deselect tests/_docs_build_test.py::test_docs
 
+  # Branch protection asks for this job, and auto-merge waits only for the checks that it asks for. The job
+  # passes only when every job in needs has passed, so that a failure in any of them holds up a merge: a
+  # test checks that needs has every job but the deploy. It runs whatever happened to them, because a
+  # required check that is skipped counts as passed.
+  all_tests_job:
+    name: all tests job
+    if: always()
+    needs: [code_testing_job, oldest_versions_job, other_systems_job, other_pythons_job]
+    runs-on: ubuntu-latest
+    steps:
+      - name: check that every job it needs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
+
   deploy_site_job:
     name: deploy site job
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

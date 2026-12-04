@@ -232,8 +232,9 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
 -   The contributing guide describes a third job in CI, which runs the tests on Windows and on macOS. The
     tests for junctions and for names in another letter case ran only on the machine of whoever ran them. A
     fourth job runs them on Python 3.12, 3.13, and 3.14, which the package is listed for and CI had not
-    tested. The guide no longer asks for Java: the linters for HTML, CSS, and JavaScript had nothing to
-    check but placeholder files, and are gone.
+    tested. A failure in any of the jobs holds up a merge, where only one in the first job did. The guide
+    no longer asks for Java: the linters for HTML, CSS, and JavaScript had nothing to check but placeholder
+    files, and are gone.
 -   Hooks and the security checklist say which response a late hook does not reach: the plain `500` that
     takes the place of a response that cannot be sent at all. Hooks said that a header set in a late hook
     is never skipped.
