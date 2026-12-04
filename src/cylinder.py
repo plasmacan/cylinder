@@ -169,22 +169,9 @@ def get_asgi_app(
     respond, logger = get_responder(app_map, log_level, log_handler, request_id_header, abort_extra)
 
     async def app(scope, receive, send):
-        if scope["type"] == "lifespan":
-            # Told that the server starts and then that it stops, the app has nothing to do at either. One
-            # that does not answer is logged as not taking part, at each start, and Uvicorn started with
-            # --lifespan on refuses to start.
-            while (await receive())["type"] == "lifespan.startup":
-                await send({"type": "lifespan.startup.complete"})
-            await send({"type": "lifespan.shutdown.complete"})
-            return
-        if scope["type"] == "websocket":
-            # A WebSocket belongs to an async framework that a Cylinder app is mounted in. Closed before it is
-            # accepted, it is refused with a 403. Raised, it was an error with a traceback in the server's log,
-            # for a request that any client can send.
-            await send({"type": "websocket.close"})
-            return
         if scope["type"] != "http":
-            raise ValueError(f"Cylinder answers HTTP requests, and not {scope['type']!r}")
+            await answer_other_than_http(scope, receive, send)
+            return
         context = contextvars.copy_context()
         await asyncio.create_task(answer(scope, receive, send, context), context=context)
 
@@ -254,6 +241,25 @@ def get_asgi_app(
 
     app.logger = logger
     return app
+
+
+async def answer_other_than_http(scope, receive, send):
+    """Answer an ASGI connection that is not an HTTP request: the lifespan of the server, or a WebSocket."""
+    if scope["type"] == "lifespan":
+        # Told that the server starts and then that it stops, the app has nothing to do at either. One that
+        # does not answer is logged as not taking part, at each start, and Uvicorn started with --lifespan on
+        # refuses to start.
+        while (await receive())["type"] == "lifespan.startup":
+            await send({"type": "lifespan.startup.complete"})
+        await send({"type": "lifespan.shutdown.complete"})
+        return
+    if scope["type"] == "websocket":
+        # A WebSocket belongs to an async framework that a Cylinder app is mounted in. Closed before it is
+        # accepted, it is refused with a 403. Raised, it was an error with a traceback in the server's log, for
+        # a request that any client can send.
+        await send({"type": "websocket.close"})
+        return
+    raise ValueError(f"Cylinder answers HTTP requests, and not {scope['type']!r}")
 
 
 def get_responder(app_map, log_level, log_handler, request_id_header, abort_extra):
