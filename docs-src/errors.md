@@ -241,7 +241,8 @@ or hook runs for a failure in `app_map()`, because the webapp is not known yet.
 
 A response that cannot be sent is found last, after the late hooks, when its headers are written: a header
 that HTTP does not allow, such as one with a line break, a control character, or a character outside
-Latin-1, and a header that only a server may send, such as `Connection`. Its plain `500` keeps nothing but
+Latin-1, a status that is not from `200` to `599`, a `Content-Length` that is not one number, and a header
+that only a server may send, such as `Connection` or `Transfer-Encoding`. Its plain `500` keeps nothing but
 the cleanup. To send a filename with such a character in `Content-Disposition`, percent-encode it after
 `filename*=UTF-8''`, as `urllib.parse.quote()` does.
 

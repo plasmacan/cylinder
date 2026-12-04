@@ -27,6 +27,7 @@ import traceback
 from collections import deque, namedtuple
 from collections.abc import AsyncIterable, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from wsgiref.util import is_hop_by_hop
 
 import werkzeug.exceptions
 import werkzeug.test
@@ -86,11 +87,14 @@ headers_left_behind = frozenset(
     "repr-digest digest x-accel-redirect x-sendfile".split()
 )
 
-# What HTTP allows in the head of a response (RFC 9110): see unsendable_line(). The name of a header is a
-# token. Its value, like the status, has no control character but the tab, and ends at the last character of
-# latin-1, in which a server writes it.
+# What HTTP allows in the head of a response (RFC 9110): see unsendable_line(). The status is that of a final
+# response: three digits from 200 to 599, a space, and the reason. The name of a header is a token. Its value,
+# like the reason, has no control character but the tab, and ends at the last character of latin-1, in which a
+# server writes it. A Content-Length is one number, with the spaces and tabs that HTTP allows around a value.
+status_line = re.compile(r"[2-5][0-9]{2} [\t\x20-\x7e\x80-\xff]*")
 header_name = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 header_value = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
+content_length = re.compile(r"[\t ]*[0-9]+[\t ]*")
 
 # The format of a log handler that has no formatter of its own: see configure_logging().
 log_formatter = logging.Formatter(
@@ -306,9 +310,9 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
             body, status, headers = response.get_wsgi_response(environ)
             line = unsendable_line(status, headers)
             if line is not None:
-                raise ValueError(f"HTTP does not allow this line in the head of a response: {line!r}")
-            # A server checks the headers when it is given them, and raises for one that it refuses, as
-            # waitress and wsgiref do for one that only a server may send, such as Connection.
+                raise ValueError(f"a response cannot be sent with this line in its head: {line!r}")
+            # A server can check the headers by rules of its own when it is given them, and raise for one that
+            # it refuses.
             is_started = True
             await start_response(status, headers)
             is_answered = True
@@ -661,18 +665,23 @@ def environ_of(scope, body):
 
 
 def unsendable_line(status, headers):
-    """Return the first line in the head of a response that HTTP does not allow, or None if there is none.
+    """Return the first line in the head of a response that cannot be sent, or None if there is none.
 
     A server writes the status and the headers once it has them, where nothing can answer. Given one that it
     cannot write, as a character that latin-1 does not have, it fails there. Given one that HTTP does not
-    allow, one server sends it as it is, and another refuses it: Uvicorn then sends nothing at all. Refused
-    here, it is answered with a 500 under every server.
+    allow, one server sends it as it is, and another refuses it: Uvicorn then sends nothing at all. A header
+    that only a server may send, which PEP 3333 keeps from an app, is refused by Waitress, and Uvicorn sends
+    a Connection but nothing at all for a Transfer-Encoding. Refused here, each is answered with a 500 under
+    every server.
     """
-    if not header_value.fullmatch(status):
+    if not status_line.fullmatch(status):
         return status
     for name, value in headers:
-        if not header_name.fullmatch(name) or not header_value.fullmatch(value):
+        if not header_name.fullmatch(name) or not header_value.fullmatch(value) or is_hop_by_hop(name):
             return f"{name}: {value}"
+    lengths = [value for name, value in headers if name.lower() == "content-length"]
+    if len(lengths) > 1 or not all(content_length.fullmatch(length) for length in lengths):
+        return f"Content-Length: {', '.join(lengths)}"
     return None
 
 

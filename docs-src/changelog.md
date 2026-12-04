@@ -10,9 +10,10 @@ what that asks of an app.
 -   **New: async handlers and ASGI.** A handler, a hook, an error handler, or `app_map()` can be an
     `async def`, and `get_asgi_app()` serves a site under an ASGI server. Most sites need neither: see
     [Async and ASGI](async.md).
--   **A header that HTTP does not allow is a `500` under every server**: a control character in its value
-    or in the status, or a name that is not a token, such as one with a space. Waitress sent it as it was.
-    Correct the code that sets it.
+-   **A response that cannot be sent is a `500` under every server**: a control character in a header or in
+    the status, a header name that is not a token, such as one with a space, a status that is not from
+    `200` to `599`, a `Content-Length` that is not one number, or a header that only a server may send,
+    such as `Connection`. Some servers sent it as it was. Correct the code that sets it.
 
 ## 1.0.0
 

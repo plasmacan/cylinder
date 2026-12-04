@@ -52,6 +52,9 @@ def server(tmp_path_factory):
         "app/upload.page.post.py": "def main(request):\n    return str(len(request.get_data()))\n",
         "app/async_upload.page.post.py": "async def main(request):\n    return str(len(request.get_data()))\n",
         "app/bad_header.page.get.py": "def main(response):\n    response.headers['X-Bad'] = 'a\\x01b'\n    return response\n",
+        "app/bad_status.page.get.py": "def main(response):\n    response.status_code = 600\n    return response\n",
+        "app/bad_length.page.get.py": "def main(response):\n    response.headers['Content-Length'] = 'abc'\n    return response\n",
+        "app/bad_coding.page.get.py": "def main(response):\n    response.headers['Transfer-Encoding'] = 'gzip'\n    return response\n",
         "app/files.tree.get.py": "from cylinder import static_file as main\n",
         "app/stream.page.get.py": STREAM_PAGE.format(marker=str(marker)),
         "cylinder_main.py": f"import cylinder\n\napp = cylinder.get_asgi_app(lambda: ({str(root)!r}, 'app'))\n",
@@ -119,9 +122,10 @@ def test_static_file_answers_whole_range_and_conditional_requests(server):
     assert _request(server, "GET", "/files/data.bin", headers={"If-None-Match": headers["ETag"]})[::2] == (304, b"")
 
 
-def test_header_that_http_does_not_allow_is_a_500(server):
+@pytest.mark.parametrize("page", ["/bad_header", "/bad_status", "/bad_length", "/bad_coding"])
+def test_head_that_uvicorn_refuses_is_a_500(server, page):
     # Given it, Uvicorn sent nothing at all, and closed the connection.
-    assert _request(server, "GET", "/bad_header")[0] == 500
+    assert _request(server, "GET", page)[0] == 500
 
 
 def test_stream_stops_and_is_cleaned_up_when_the_client_leaves(server):

@@ -2449,11 +2449,21 @@ def test_response_that_cannot_be_sent_gets_a_bare_500_and_still_has_its_cleanup(
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 
+class _HandlerThatRefusesAHeader(wsgiref.handlers.SimpleHandler):
+    """wsgiref, with a rule of its own: it refuses X-Refused when it is given the headers, before app() returns."""
+
+    def start_response(self, status, headers, exc_info=None):
+        # in any letter case: the app of get_asgi_app() gives a server the names in lowercase
+        if any(name.lower() == "x-refused" for name, _ in headers):
+            raise AssertionError("X-Refused is refused here")
+        return super().start_response(status, headers, exc_info)
+
+
 def test_header_that_the_server_refuses_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog):
-    # wsgiref refuses a header that only a server may send when it is given the headers, before app() returns,
-    # and so does waitress. The server once sent a 500 of its own for it: the log said 200, and nothing that
-    # was registered with call_on_close() ran.
-    page = 'def main(response):\n    response.headers["Connection"] = "close"\n    return "page"\n'
+    # A server can refuse what Cylinder lets through: wsgiref and waitress once refused a header that only a server
+    # may send, which Cylinder now refuses itself. The server once sent a 500 of its own for it: the log said 200,
+    # and nothing that was registered with call_on_close() ran.
+    page = 'def main(response):\n    response.headers["X-Refused"] = "yes"\n    return "page"\n'
     (tmp_path / "site.page.get.py").write_text(page)
     closed = []
 
@@ -2464,15 +2474,15 @@ def test_header_that_the_server_refuses_gets_a_bare_500_and_still_has_its_cleanu
     app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
     sent, server_errors = io.BytesIO(), io.StringIO()
     environ = werkzeug.test.EnvironBuilder(path="/").get_environ()
-    wsgiref.handlers.SimpleHandler(io.BytesIO(), sent, server_errors, environ).run(_wsgi_app_of(app))
+    _HandlerThatRefusesAHeader(io.BytesIO(), sent, server_errors, environ).run(_wsgi_app_of(app))
 
     # the server takes the 500 in place of the response that it refused, and has nothing to report
     assert sent.getvalue().startswith(b"HTTP/1.0 500 INTERNAL SERVER ERROR\r\n")
     assert b"<h1>Internal Server Error</h1>" in sent.getvalue()
-    assert b"Connection" not in sent.getvalue()
+    assert b"x-refused" not in sent.getvalue().lower()
     assert server_errors.getvalue() == ""
     assert closed == ["closed"]
-    assert "Hop-by-hop header" in caplog.text
+    assert "X-Refused is refused here" in caplog.text
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 
@@ -2494,8 +2504,8 @@ def test_handler_that_stops_the_program_is_not_answered_and_still_has_its_cleanu
     assert "| no response | request completed" in caplog.text
 
 
-# What a handler can set that HTTP does not allow, or that a server cannot write, as it writes the status and the
-# headers in latin-1. Each is written with escapes, so the handler file is ASCII.
+# What a handler can set that HTTP does not allow, that only a server may send, or that a server cannot write, as it
+# writes the status and the headers in latin-1. Each is written with escapes, so the handler file is ASCII.
 SETTINGS_THAT_HTTP_DOES_NOT_ALLOW = {
     "a filename in a header": 'response.headers["Content-Disposition"] = "attachment; filename=\\u65e5\\u672c.pdf"',
     "a status": 'response.status = "200 \\u65e5\\u672c"',
@@ -2503,6 +2513,13 @@ SETTINGS_THAT_HTTP_DOES_NOT_ALLOW = {
     "a control character in the status": 'response.status = "200 O\\x7fK"',
     "a space in a name": 'response.headers["X Note"] = "a"',
     "a name that is not ASCII": 'response.headers["X-\\xe9"] = "a"',
+    "an interim status": "response.status_code = 103",
+    "a status past 599": "response.status_code = 600",
+    "a status code that is not three digits": 'response.status = "+200 OK"',
+    "a Content-Length that is not a number": 'response.headers["Content-Length"] = "abc"',
+    "two Content-Lengths": 'response.headers.extend([("Content-Length", "0"), ("Content-Length", "0")])',
+    "a header that only a server may send": 'response.headers["Connection"] = "close"',
+    "a transfer coding": 'response.headers["Transfer-Encoding"] = "gzip"',
 }
 
 
@@ -2511,6 +2528,8 @@ def test_response_that_http_does_not_allow_gets_a_bare_500_and_still_has_its_cle
     # A server finds what it cannot send only when it writes the headers, where nothing can answer. Given a
     # character that latin-1 does not have, the client got a broken response, the log said 200, and the test client
     # saw nothing wrong. Given one that HTTP does not allow, Waitress sent it, and Uvicorn sent nothing at all.
+    # Uvicorn sent nothing either for a status that is not a final one from 200 to 599, a Content-Length that is not
+    # one number, or a Transfer-Encoding. Waitress and wsgiref refused a Connection, which Uvicorn sent.
     (tmp_path / "site.page.get.py").write_text(f"def main(response):\n    {line}\n    return response\n")
     closed = []
 
@@ -2524,7 +2543,7 @@ def test_response_that_http_does_not_allow_gets_a_bare_500_and_still_has_its_cle
     assert (response.status_code, "<h1>Internal Server Error</h1>" in response.text) == (500, True)
     assert {name.lower() for name in response.headers.keys()} == {"content-type", "content-length"}
     assert closed == ["closed"]
-    assert "HTTP does not allow this line in the head of a response" in caplog.text
+    assert "a response cannot be sent with this line in its head" in caplog.text
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 

@@ -344,7 +344,7 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 | `405` for one method                            | No file for that method; `Allow` lists the ones with a file |
 | `500` with "site_dir that is not a directory"   | A wrong `site_dir`, or a relative one; use an absolute path |
 | `500` with "site_name that names nothing"       | A misspelled webapp name, or a path in it                   |
-| `500` with "does not allow" or "hop-by-hop"     | A character HTTP disallows in a header, or `Connection`     |
+| `500` with "cannot be sent with this line"      | A bad header, status, or `Content-Length`, or `Connection`  |
 | `500` with "more than one placeholder"          | Two different `{names}` in one directory                    |
 | `500` with "has the name of another parameter"  | A placeholder or an `app_map()` extra with a name in use    |
 | `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |

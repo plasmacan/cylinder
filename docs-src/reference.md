@@ -111,6 +111,13 @@ handler's file runs for a request that an early hook turned away. Each request r
 module, so nothing at the top of one is shared between requests: see
 [What belongs at the top of a handler file](handlers.md#what-belongs-at-the-top-of-a-handler-file).
 
+Under the ASGI app, the plain code of a request, from `app_map()` to its cleanup, runs on one thread of the
+request's own, one call after another, and its `async def` code on the server's event loop. All of a
+request runs in one context, so what one file sets in a `ContextVar` is seen by the files after it. So an
+object that works only on the thread that made it, such as a `sqlite3` connection that `app_map()` opens,
+works in the page, its streamed body, and its cleanup: see
+[Where the code runs](async.md#where-the-code-runs).
+
 ## Handler parameters
 
 A handler, hook, or error handler is a function named `main()`. It receives the parameters it names. It can

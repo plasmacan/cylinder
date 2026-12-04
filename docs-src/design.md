@@ -231,10 +231,13 @@ kept, the late hooks run, and what was registered with `call_on_close()` runs.
 **`respond()` still has an `except` of its own**, for a response that cannot be read or cannot be sent.
 What the server is given is made inside it, with `get_wsgi_response()`, because Werkzeug reads a `Location`
 as a URL only when it writes the headers. `unsendable_line()` looks there for what HTTP does not allow in
-the status or a header, because a server writes them after `app()` has returned, where nothing can answer,
-and servers differ in what they do with it: Waitress sent a control character as it was, and Uvicorn sent
-nothing at all. A server that has refused a response takes the `500` only with the exception that it
-raised, as PEP 3333 asks.
+the status or a header, and for a header that only a server may send, because a server writes them after
+`app()` has returned, where nothing can answer, and servers differ in what they do with it: Waitress sent a
+control character as it was, and refused a `Connection`, which Uvicorn sent. Uvicorn sent nothing at all
+for a control character, a status that is not from `200` to `599`, a `Content-Length` that is not a number,
+or a `Transfer-Encoding`. A server that has refused a response takes the `500` only with the exception that
+it raised, as PEP 3333 asks. An ASGI server takes no second start: once Uvicorn has refused one, it sends
+nothing, which is why the head is checked before any server sees it.
 
 **`respond()` closes a response that no server takes**, in its `finally`, which closes the ones that it
 took the place of too, so that what was registered with `call_on_close()` runs. That is where an exception
