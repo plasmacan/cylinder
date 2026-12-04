@@ -121,8 +121,9 @@ def get_app(
         # The code of the webapp runs in the server's thread, as it is called. A coroutine runs to the end in
         # an event loop of the request's own, which the runner makes when it is first given one, so a request
         # whose code is all sync makes none. The loop is closed once the request has been answered. (Used in
-        # a with statement, a runner makes its loop at the start.)
-        runner = asyncio.Runner()
+        # a with statement, a runner makes its loop at the start.) Given a factory, the runner does not set its
+        # loop as the thread's, and so does not unset the one that was there when it closes.
+        runner = asyncio.Runner(loop_factory=asyncio.new_event_loop)
 
         async def call(func, *args):
             returned = func(*args)
@@ -533,7 +534,8 @@ class ReceivedBody(io.RawIOBase):
             if threading.get_ident() == self.loop_thread:
                 raise RuntimeError(
                     "async code cannot wait for the body of a request to arrive. Cylinder receives all of it "
-                    "before an async page handler runs; a hook or an error handler that reads it must be sync"
+                    "before an async page handler runs; app_map(), a hook or an error handler that reads it must "
+                    "be sync"
                 )
             if self.is_watched:
                 raise RuntimeError(

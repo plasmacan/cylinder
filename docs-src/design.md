@@ -40,7 +40,9 @@ would have had to be made twice. The whole suite runs against both apps, which h
     `respond()` sets in `request_state` is still set while the server sends the body.
 -   **Under WSGI, an event loop is made for a coroutine only**, by the runner of the request, and the rest
     of the request's coroutines run in it, so that what one opens another can use. A runner in a `with`
-    statement makes its loop at the start, which made every request in a benchmark take twice as long.
+    statement makes its loop at the start, which made every request in a benchmark take twice as long. It
+    is given a loop factory: without one, a runner sets its loop as the thread's, and unsets it when it
+    closes, which took away a loop that the server or a test had set there.
 -   **Under WSGI, a coroutine runs in a copy of the context**, because a runner cannot run it in the
     context that the server's thread is in. `keep_context()` sets each variable back once it returns or
     raises, so an error handler sees what a failing hook set. A token that an async file gets is good in

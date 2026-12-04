@@ -224,18 +224,40 @@ def test_async_page_reads_the_body_as_a_sync_one_does(tmp_path, caplog):
 HOOK_THAT_READS_THE_BODY = "async def main(request):\n    request.shallow = False\n    return request.get_data()\n"
 
 
-def test_async_hook_reads_the_body_under_wsgi_only(tmp_path, caplog, protocol):
-    files = {"site.hook.early.py": HOOK_THAT_READS_THE_BODY, "site.page.post.py": "def main(request):\n    return request.data\n"}
-    client = _app(tmp_path, caplog, files).test_client()
+@pytest.mark.parametrize("reader", ["app_map", "hook"])
+def test_async_app_map_or_hook_reads_the_body_under_wsgi_only(tmp_path, caplog, protocol, reader):
+    async def app_map(request):
+        request.shallow = False
+        request.get_data()
+        return tmp_path, "site"
+
+    files = {"site.page.post.py": "def main(request):\n    return request.data\n"}
+    if reader == "hook":
+        files["site.hook.early.py"] = HOOK_THAT_READS_THE_BODY
+    client = _app(tmp_path, caplog, files, app_map if reader == "app_map" else None).test_client()
 
     response = client.post("/", data=b"the body")
 
-    # Under ASGI an async hook runs on the event loop, which cannot wait for the body to arrive. The log says why.
+    # Under ASGI async code runs on the event loop, which cannot wait for the body to arrive. The log says why.
     if protocol == "wsgi":
         assert (response.status_code, response.text) == (200, "the body")
     else:
         assert response.status_code == 500
-        assert "a hook or an error handler that reads it must be sync" in caplog.text
+        assert "app_map(), a hook or an error handler that reads it must be sync" in caplog.text
+
+
+def test_wsgi_app_leaves_the_event_loop_of_the_servers_thread_as_it_was(tmp_path, caplog):
+    # The runner of a request makes a loop of its own. Had it set that one as the thread's, it would have unset it
+    # once the request was answered, and taken away the loop that the server or a test had set there.
+    client = _app(tmp_path, caplog, {"site.page.get.py": "async def main():\n    return 'hello'\n"}).test_client()
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        assert client.get("/").text == "hello"
+        assert asyncio.get_event_loop() is loop
+    finally:
+        asyncio.set_event_loop(None)
+        loop.close()
 
 
 @pytest.mark.usefixtures("protocol")

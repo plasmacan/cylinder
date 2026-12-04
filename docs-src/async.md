@@ -97,8 +97,8 @@ the same by default.
     no limit on the size of a request, so set one in the proxy: see
     [Request size](security.md#request-size). An early hook can also set Werkzeug's
     `request.max_content_length`, and a body that grows past it is a `413`.
--   **A hook or an error handler that reads the body is a plain function.** An async one runs on the event
-    loop, which cannot wait for the body. Reading a body there that has not arrived raises a
+-   **`app_map()`, a hook, or an error handler that reads the body is a plain function.** An async one runs
+    on the event loop, which cannot wait for the body. Reading a body there that has not arrived raises a
     `RuntimeError`, and the request gets a `500`. See
     [When a hook or an error handler needs the body](handlers.md#when-a-hook-or-an-error-handler-needs-the-body).
 -   **The body is read in `main()`, and not in a streamed response.** Once the response has started, a read
