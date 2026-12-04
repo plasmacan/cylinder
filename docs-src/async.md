@@ -30,10 +30,15 @@ Plain and async files mix freely, in one site and in one request, under either k
 
 Under a WSGI server, `get_app()` runs the coroutines of a request in an event loop of the request's own. It
 makes the loop the first time the request awaits something, and closes it once the request has been
-answered. So a connection that an async `app_map()` opens can be used by the page of the same request, but
-not by another request, and a task that a handler starts and does not await is cancelled when the loop
-closes. That is how a sync site calls an async library. It brings no extra concurrency: the request holds
-its server thread from start to finish.
+answered. So a task that a handler starts and does not await is cancelled when the loop closes. That is how
+a sync site calls an async library. It brings no extra concurrency: the request holds its server thread
+from start to finish.
+
+An async client or pool works only on the event loop that it was made on, so under `get_app()` it lasts for
+one request. Make it in an async `app_map()`, and the page of the same request can use it. One that is made
+once and kept, such as an asyncpg pool or an `httpx.AsyncClient`, fails from the second request on. A kept
+one works under [`get_asgi_app()`](#running-under-an-asgi-server), where the async code of every request
+runs on the server's event loop.
 
 ## Running under an ASGI server
 
@@ -172,3 +177,7 @@ Test the site with the [test client](testing.md) of `get_app()`, whichever app s
 answer in the same way under either app, apart from what this page lists, such as a streamed body that
 reads the request, which only the ASGI app refuses. Call the client from a plain test function, and not
 from an `async def` one: inside a running event loop, an async handler is a `500`.
+
+A site that keeps an async client between requests fails under `get_app()`, as
+[Async handlers](#async-handlers) says. Test it under `get_asgi_app()` instead, with a client that sends
+every request of the tests from one event loop, such as `httpx.ASGITransport`.

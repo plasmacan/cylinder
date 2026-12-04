@@ -85,6 +85,8 @@ the files beside it whose names start with `webapp1.`
 [scoped]: errors.md#different-error-pages-for-different-sections
 [nomatch]: routing.md#when-nothing-matches
 [async-body]: async.md#streamed-responses
+[async-read]: async.md#reading-the-body
+[asgi-other]: async.md#what-else-differs-under-asgi
 
 ## The order a request runs in
 
@@ -204,21 +206,24 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 
 ## Status codes Cylinder produces itself
 
-| Status                     | When                                                                        |
-| -------------------------- | --------------------------------------------------------------------------- |
-| `500`                      | An uncaught exception, an invalid return value, or an unavailable parameter |
-| `500`                      | A [streamed body][async-body] that only `async for` can read                |
-| `500`                      | Two placeholders in one directory, or one with the name of a parameter      |
-| `500`                      | An extra from `app_map()` with the name of a built-in parameter             |
-| `500`                      | A `site_dir` from `app_map()` that is not a directory                       |
-| `500`                      | A `site_name` from `app_map()` that names nothing in `site_dir`             |
-| `500`                      | `app_map()`, a hook, or an error handler reads the body without opting in   |
-| `500`                      | A response that [cannot be sent](errors.md#cylinder-always-answers)         |
-| `404`                      | The URL has no page handler for any method, or `static_file` has no file    |
-| `405`                      | The URL has one, but not for the method of the request                      |
-| `501`                      | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |
-| `304`, `206`, `416`, `412` | `static_file`, for a [conditional or a range request][partial]              |
-| others                     | Whatever a handler passes to `abort()`                                      |
+| Status                     | When                                                                                  |
+| -------------------------- | ------------------------------------------------------------------------------------- |
+| `500`                      | An uncaught exception, an invalid return value, or an unavailable parameter           |
+| `500`                      | A [streamed body][async-body] that only `async for` can read                          |
+| `500`                      | Two placeholders in one directory, or one with the name of a parameter                |
+| `500`                      | An extra from `app_map()` with the name of a built-in parameter                       |
+| `500`                      | A `site_dir` from `app_map()` that is not a directory                                 |
+| `500`                      | A `site_name` from `app_map()` that names nothing in `site_dir`                       |
+| `500`                      | `app_map()`, a hook, or an error handler reads the body without opting in             |
+| `500`                      | Under ASGI, an async `app_map()`, hook, or error handler [reads the body][async-read] |
+| `500`                      | A response that [cannot be sent](errors.md#cylinder-always-answers)                   |
+| `404`                      | The URL has no page handler for any method, or `static_file` has no file              |
+| `405`                      | The URL has one, but not for the method of the request                                |
+| `501`                      | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`               |
+| `413`                      | A body past `request.max_content_length`, before an [async page][async-read]          |
+| `403`                      | A WebSocket, which the [ASGI app refuses][asgi-other]                                 |
+| `304`, `206`, `416`, `412` | `static_file`, for a [conditional or a range request][partial]                        |
+| others                     | Whatever a handler passes to `abort()`                                                |
 
 Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`. Each needs the URL to send the
 client to, as a `str`: without one, with one that Werkzeug cannot read, such as `//[`, or with a line break

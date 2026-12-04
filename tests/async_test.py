@@ -641,6 +641,17 @@ def test_body_that_is_handed_on_as_it_was_set_can_be_any_iterable(tmp_path, capl
     assert client.get("/").data == b"first second"
 
 
+@pytest.mark.usefixtures("protocol")
+def test_none_among_the_chunks_of_a_streamed_body_is_an_error_in_the_server_and_not_its_end(tmp_path, caplog):
+    # A WSGI server fails on it. Under ASGI it once ended the body, and the client was sent part of it with a 200.
+    page = "def main(response):\n    def chunks():\n        yield b'first '\n        yield None\n    response.response = chunks()\n    return response\n"
+    client = _app(tmp_path, caplog, {"site.page.get.py": page}).test_client()
+
+    with pytest.raises(TypeError):
+        # the test client of the WSGI app makes the body when it is read
+        client.get("/").data
+
+
 async def _async_chunks():
     yield b"never sent"
 

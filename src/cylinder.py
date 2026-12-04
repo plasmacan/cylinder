@@ -487,6 +487,9 @@ async def send_body(request, response, body, send, received, thread, context):
     length, sent = response.content_length if has_body else 0, 0
     # a WSGI body is any iterable, such as a list that direct_passthrough hands on as it is
     chunks = iter(body)
+    # What next() returns at the end of the body. It is no value that a body can hold: where it was None, a
+    # generator that yielded None ended the body there, and the client was sent part of it with a 200.
+    end = object()
     gone = None if response.is_sequence else received.watch_for_disconnect()
     try:
         while length is None or sent < length:
@@ -494,11 +497,11 @@ async def send_body(request, response, body, send, received, thread, context):
                 # nothing more is sent to a client that has gone; a watch that failed raises here
                 return gone.result()
             chunk = (
-                next(chunks, None)
+                next(chunks, end)
                 if gone is None
-                else await run_in_thread(thread, context, next, chunks, None)
+                else await run_in_thread(thread, context, next, chunks, end)
             )
-            if chunk is None:
+            if chunk is end:
                 break
             sent += len(chunk)
             if not await send({"type": "http.response.body", "body": chunk, "more_body": True}):
