@@ -115,10 +115,11 @@ jobs:
 
       - name: Install dependencies
         # requirements.txt is not used here: the tools it pins need a newer Python. Only what the
-        # tests need is installed, with the oldest Werkzeug that pyproject.toml allows.
+        # tests need is installed, with the oldest Werkzeug that pyproject.toml allows. Uvicorn is the
+        # ASGI server that tests/uvicorn_test.py runs the app under.
         run: |
           pip install --upgrade pip
-          pip install pytest pytest-cov "werkzeug==3.1.7"
+          pip install pytest pytest-cov "werkzeug==3.1.7" uvicorn
 
       - name: test with pytest
         # the documentation is built by the job above, with the pinned tools
@@ -162,7 +163,7 @@ jobs:
         # allows: a release that the tests fail on is found here, before the bound there is raised.
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-cov werkzeug
+          pip install pytest pytest-cov werkzeug uvicorn
 
       - name: test with pytest
         # the documentation is built by the first job, with the pinned tools
@@ -194,7 +195,7 @@ jobs:
         # requirements.txt pins and the first job tests with, so that Python is what differs here.
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pytest-cov "$(grep -o '^werkzeug==[0-9.]*' requirements.txt)"
+          pip install pytest pytest-cov "$(grep -o '^werkzeug==[0-9.]*' requirements.txt)" uvicorn
 
       - name: test with pytest
         # the documentation is built by the first job, with the pinned tools

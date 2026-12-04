@@ -26,14 +26,10 @@ from types import SimpleNamespace
 import traceback
 from collections import deque, namedtuple
 
-import werkzeug
 import werkzeug.exceptions
-import werkzeug.http
-import werkzeug.local
 import werkzeug.test
 import werkzeug.urls
 import werkzeug.wrappers
-import werkzeug.wsgi
 
 # Copyright 2026, The Plasma Foundation Inc. Licensed under the Apache License 2.0.
 __version__ = "1.1.0"
@@ -41,8 +37,9 @@ __version__ = "1.1.0"
 __all__ = ["get_app", "get_asgi_app", "static_file"]
 
 
-werkzeug_local = werkzeug.local.Local()
-global_proxy = werkzeug_local("global_proxy")
+# What is known of the request that is being answered, in the context that it runs in: its ID, the levels
+# that find_levels() found, and the segments of its URL. See respond().
+request_state = contextvars.ContextVar("request_state")
 # the compiled code of each handler file used so far, as {path: (version, spec, code)}; see get_code()
 handler_code = {}
 # what follows the name in the filename of a page handler, a hook or an error handler
@@ -239,7 +236,6 @@ def get_asgi_app(
                 await run_in_thread(context, close)
 
     app.logger = logger
-    app.test_client = lambda: werkzeug.test.Client(served_as_wsgi(app))
     return app
 
 
@@ -267,14 +263,11 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
         environ = request.environ
         # perf_counter() only goes forward, where the system clock can be set while a request runs
         start_time = time.perf_counter()
-        werkzeug_local.global_proxy = SimpleNamespace()
         # Random, not taken from the clock: requests in other threads and worker processes can start in
         # the same instant, and each needs an ID of its own.
-        request_id = global_proxy.request_id = (
-            request.headers.get(request_id_header) or f"req_{secrets.randbits(52):013X}"
-        )
+        request_id = request.headers.get(request_id_header) or f"req_{secrets.randbits(52):013X}"
         # no handler file can be found until app_map() has chosen a site; see find_levels()
-        global_proxy.levels = []
+        request_state.set(SimpleNamespace(request_id=request_id, levels=[]))
         params = {"request": request, "abort": abort, "logger": logger, "request_id": request_id}
         request_line = (
             request.remote_addr,
@@ -292,50 +285,7 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
         # set once the server has taken a response, this one or the 500 in its place: see the finally below
         is_answered = False
         try:
-            try:
-                site_dir, site_name, extras = unpack_app_map(
-                    await call(run_func_with_dict, params, app_map, "app_map()")
-                )
-                # there is no exception yet; set here so that handlers can always ask for "e"
-                params["e"] = None
-
-                # The path as the server passed it: in request.path, werkzeug has already merged the
-                # slashes at the start into one. A server passes the bytes of a path as latin-1 text,
-                # and they are read as werkzeug reads them for request.path, where a byte that is not
-                # UTF-8 becomes U+FFFD.
-                url_path = environ.get("PATH_INFO", "").encode("latin1").decode(errors="replace")
-                segments = global_proxy.segments = get_url_segments(url_path)
-                # nothing in the URL is accounted for until get_processors() matches a page handler
-                params["remainder"] = list(segments)
-                # Cylinder's own parameters are all in params by now, so that an extra cannot take the
-                # name of one. The extras follow, so that a placeholder cannot take the name of either.
-                add_extras(params, extras)
-                find_levels(site_dir, site_name, segments, params)
-
-                # A URL is served in one spelling only: the one that get_url_segments() had nothing to
-                # leave out of. The slash at the start is not compared, because a server may pass the
-                # root of the site as an empty path.
-                is_canonical = url_path.removeprefix("/") == "/".join(segments)
-                early_hooks, page, methods = get_processors(request.method, is_canonical, params)
-                for early_hook in early_hooks:
-                    response = await process_module(early_hook, response, params, logger, call)
-                if not page:
-                    turn_down(abort, methods, is_canonical)
-                response = await process_module(
-                    page, response, params, logger, call, shallow_request=False
-                )
-            except Exception as error:
-                response = await handle_error(error, response, params, logger, call)
-
-            # The late hooks of every level that was found, from the URL back up. They are looked for here,
-            # so that they also run for an error that was raised before the last level was found.
-            for late_hook in find_hooks("late"):
-                try:
-                    response = await process_module(late_hook, response, params, logger, call)
-                except Exception as error:
-                    # A late hook that fails is answered with its own error, and is not run a second
-                    # time. The late hooks above it still run, on that error.
-                    response = await handle_error(error, response, params, logger, call)
+            response = await run_files(app_map, request, response, params, logger, call)
 
             # What the server is given is made here, and not by calling the response, so that a response
             # that cannot be sent fails here: werkzeug reads a Location as a URL when it writes the
@@ -385,12 +335,62 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
     return respond, logger
 
 
+async def run_files(app_map, request, response, params, logger, call):
+    """Return the response once app_map(), the hooks and the page have run on it, and any error handler.
+
+    An exception that any of them raises is answered here, by handle_error(). respond() gives the server
+    what this returns.
+    """
+    try:
+        site_dir, site_name, extras = unpack_app_map(
+            await call(run_func_with_dict, params, app_map, "app_map()")
+        )
+        # there is no exception yet; set here so that handlers can always ask for "e"
+        params["e"] = None
+
+        # The path as the server passed it: in request.path, werkzeug has already merged the slashes at
+        # the start into one. A server passes the bytes of a path as latin-1 text, and they are read as
+        # werkzeug reads them for request.path, where a byte that is not UTF-8 becomes U+FFFD.
+        url_path = request.environ.get("PATH_INFO", "").encode("latin1").decode(errors="replace")
+        segments = request_state.get().segments = get_url_segments(url_path)
+        # nothing in the URL is accounted for until get_processors() matches a page handler
+        params["remainder"] = list(segments)
+        # Cylinder's own parameters are all in params by now, so that an extra cannot take the name of
+        # one. The extras follow, so that a placeholder cannot take the name of either.
+        add_extras(params, extras)
+        find_levels(site_dir, site_name, segments, params)
+
+        # A URL is served in one spelling only: the one that get_url_segments() had nothing to leave out
+        # of. The slash at the start is not compared, because a server may pass the root of the site as an
+        # empty path.
+        is_canonical = url_path.removeprefix("/") == "/".join(segments)
+        early_hooks, page, methods = get_processors(request.method, is_canonical, params)
+        for early_hook in early_hooks:
+            response = await process_module(early_hook, response, params, logger, call)
+        if not page:
+            turn_down(params["abort"], methods, is_canonical)
+        response = await process_module(page, response, params, logger, call, shallow_request=False)
+    except Exception as error:
+        response = await handle_error(error, response, params, logger, call)
+
+    # The late hooks of every level that was found, from the URL back up. They are looked for here, so
+    # that they also run for an error that was raised before the last level was found.
+    for late_hook in find_files("hook.late"):
+        try:
+            response = await process_module(late_hook, response, params, logger, call)
+        except Exception as error:
+            # A late hook that fails is answered with its own error, and is not run a second time. The
+            # late hooks above it still run, on that error.
+            response = await handle_error(error, response, params, logger, call)
+    return response
+
+
 def run_in_one_step(coroutine):
     """Return what a coroutine returns that never waits for anything, running it without an event loop.
 
     Under WSGI, respond() is such a coroutine: nothing that it awaits there waits, as get_app() says. So it
     ends in its first step, and does so here, in the server's thread and in its context, where what it sets
-    on global_proxy is still set while the server sends the body and closes it.
+    in request_state is still set while the server sends the body and closes it.
     """
     try:
         coroutine.send(None)
@@ -629,69 +629,6 @@ def environ_of(scope, body):
     return environ
 
 
-def served_as_wsgi(asgi_app):
-    """Return a WSGI app that answers each request with an ASGI app, run to the end in an event loop of its own.
-
-    It is what the test client of get_asgi_app() calls, as werkzeug's test client calls a WSGI app. The
-    whole response is sent before it returns, so what was registered with call_on_close() has run by then.
-    """
-
-    def wsgi_app(environ, start_response):
-        stream = werkzeug.wsgi.get_input_stream(environ)
-        chunks, is_started, has_ended = [], False, False
-
-        async def receive():
-            nonlocal has_ended
-            # After the body, a server says that the client has gone, once it has. This client never goes.
-            if has_ended:
-                await asyncio.Future()
-            body = stream.read(65536)
-            has_ended = not body
-            return {"type": "http.request", "body": body, "more_body": not has_ended}
-
-        async def send(message):
-            nonlocal is_started
-            if message["type"] == "http.response.body":
-                chunks.append(message["body"])
-                return
-            reason = werkzeug.http.HTTP_STATUS_CODES.get(message["status"], "unknown")
-            headers = [
-                (name.decode("latin1"), value.decode("latin1")) for name, value in message["headers"]
-            ]
-            # as respond() does: a WSGI server that refused the headers takes others only with its exception
-            exc_info = sys.exc_info() if is_started else None
-            is_started = True
-            start_response(f"{message['status']} {reason.upper()}", headers, exc_info)
-
-        asyncio.run(asgi_app(scope_of(environ), receive, send))
-        return chunks
-
-    return wsgi_app
-
-
-def scope_of(environ):
-    """Return the ASGI scope of a request that a WSGI server gives in environ: see served_as_wsgi()."""
-    root_path, client = environ.get("SCRIPT_NAME", ""), environ.get("REMOTE_ADDR")
-    headers = [
-        (name.removeprefix("HTTP_").replace("_", "-").lower().encode("latin1"), value.encode("latin1"))
-        for name, value in environ.items()
-        if name.startswith("HTTP_") or name in ("CONTENT_TYPE", "CONTENT_LENGTH")
-    ]
-    return {
-        "type": "http",
-        "asgi": {"version": "3.0"},
-        "http_version": environ["SERVER_PROTOCOL"].removeprefix("HTTP/"),
-        "method": environ["REQUEST_METHOD"],
-        "scheme": environ["wsgi.url_scheme"],
-        "path": (root_path + environ.get("PATH_INFO", "")).encode("latin1").decode(errors="replace"),
-        "root_path": root_path.encode("latin1").decode(errors="replace"),
-        "query_string": environ.get("QUERY_STRING", "").encode("latin1"),
-        "headers": headers,
-        "client": (client, int(environ.get("REMOTE_PORT", 0))) if client else None,
-        "server": (environ["SERVER_NAME"], int(environ["SERVER_PORT"])),
-    }
-
-
 def unsendable_line(status, headers):
     """Return the first line in the head of a response that HTTP does not allow, or None if there is none.
 
@@ -777,11 +714,9 @@ def configure_logging(log_level, log_handler):
 
 def add_request_fields(record):
     """Give a log record the fields that log_formatter uses beside the standard ones. A logging filter."""
-    try:
-        record.request_id = global_proxy.request_id
-    except RuntimeError:
-        # logged by a thread that has served no request, as the line that get_app() logs can be
-        record.request_id = ""
+    state = request_state.get(None)
+    # a record logged where no request is being answered, as the line that get_app() logs, has no ID
+    record.request_id = state.request_id if state else ""
     created = datetime.fromtimestamp(record.created).astimezone()
     record.timestamp = created.isoformat(timespec="microseconds")
     return True
@@ -827,18 +762,19 @@ async def answer_error(error, response, params, logger, call):
     handler = None if is_answered else next(find_files(response.status_code), None)
     try:
         return await process_module(handler, response, params, logger, call)
-    except werkzeug.exceptions.InternalServerError as handler_error:
+    except Exception as handler_error:
+        is_http_error = isinstance(handler_error, werkzeug.exceptions.HTTPException)
+        if is_http_error and not isinstance(handler_error, werkzeug.exceptions.InternalServerError):
+            # An error handler that aborts or redirects has the last word. No other error handler runs for
+            # it, so that two handlers can never send a request back and forth.
+            params["e"] = handler_error
+            return replace_response(response, handler_error.get_response())
         if is_server_error:
             # The handler that failed is the 500 handler. It is not asked to answer for its own failure,
             # so that whatever it does, such as raising an alert, happens once. handle_error() answers.
             raise
-        # an exception in any other error handler is a 500 error, and is handled like any other one
+        # an exception in any other error handler, or an abort(500), is a 500 error like any other one
         return await handle_error(handler_error, response, params, logger, call)
-    except werkzeug.exceptions.HTTPException as handler_error:
-        # An error handler that aborts or redirects has the last word. No other error handler runs for
-        # it, so that two handlers can never send a request back and forth.
-        params["e"] = handler_error
-        return replace_response(response, handler_error.get_response())
 
 
 async def process_module(path, response, params, logger, call, shallow_request=True):
@@ -862,12 +798,8 @@ async def process_module(path, response, params, logger, call, shallow_request=T
     # number after it: see get_module().
     logger.debug("passing request to %s", path)
     start_time = time.perf_counter()
-    try:
-        response = validate_response(response, await call(run_main, path, params))
-    except werkzeug.exceptions.HTTPException:
-        raise
-    except Exception as e:
-        raise werkzeug.exceptions.InternalServerError(original_exception=e)
+    # what the file raises is answered by handle_error(), which makes a 500 of an exception that is not HTTP's
+    response = validate_response(response, await call(run_main, path, params))
     ms = round((time.perf_counter() - start_time) * 1000)
     logger.debug("%s completed in %s ms", path, ms)
     return response
@@ -977,7 +909,7 @@ def get_processors(http_method, is_canonical, params):
         methods = []
 
     # early hooks run from the site root down to the URL; respond() finds the late hooks, which run back up
-    early_hooks = find_hooks("early")[::-1]
+    early_hooks = list(find_files("hook.early"))[::-1]
 
     # No page serves a URL in another spelling than its own. The hooks still run for it, so that one that
     # turns a visitor away answers before the URL is said not to exist. A method that no file can be
@@ -1011,9 +943,9 @@ def allowed_methods():
     They are the methods of the files that find_page() looks for. None of those is a "default" file,
     which would have served the request.
     """
-    methods = set()
-    for depth, (_, name, listing) in enumerate(global_proxy.levels):
-        kinds = ("tree",) if global_proxy.segments[depth:] else ("page", "tree")
+    methods, state = set(), request_state.get()
+    for depth, (_, name, listing) in enumerate(state.levels):
+        kinds = ("tree",) if state.segments[depth:] else ("page", "tree")
         methods |= {method for kind, method in listing.pages.get(name, ()) if kind in kinds}
     # a file for GET answers HEAD as well
     return sorted(method.upper() for method in methods | ({"head"} if "get" in methods else set()))
@@ -1027,10 +959,11 @@ def find_page(methods):
     above the path of the URL. At one path the method counts before the kind: "page.get", then
     "tree.get", then "page.default", then "tree.default".
     """
-    for depth in reversed(range(len(global_proxy.levels))):
-        path, name, listing = global_proxy.levels[depth]
+    state = request_state.get()
+    for depth in reversed(range(len(state.levels))):
+        path, name, listing = state.levels[depth]
         # a level is as deep as the number of segments that lead to it, and the rest are below it
-        remainder = global_proxy.segments[depth:]
+        remainder = state.segments[depth:]
         kinds = ("tree",) if remainder else ("page", "tree")
         for suffix in [f"{kind}.{method}" for method in methods for kind in kinds]:
             if listing.kinds.get(f"{name}.{suffix}.py") == "file":
@@ -1038,22 +971,15 @@ def find_page(methods):
     return None, None
 
 
-def find_hooks(when):
-    """Return the file of the early or the late hook of every path that has one, the most specific first.
-
-    Every hook between the site root and the URL runs, so that a hook added for one section cannot switch
-    off a check made by a hook above it. A hook is not named for a method, so it runs whatever the method
-    of the request is, and nothing beside it can take its place for one.
-    """
-    return list(find_files(f"hook.{when}"))
-
-
 def find_files(suffix):
     """Yield the file with a suffix after its name, for every level that has one, the most specific first.
 
-    The suffix is "hook.early" or "hook.late" for a hook, and a status for an error handler.
+    The suffix is "hook.early" or "hook.late" for a hook, and a status for an error handler. Every hook
+    between the site root and the URL runs, so that a hook added for one section cannot switch off a check
+    made by a hook above it. A hook is not named for a method, so it runs whatever the method of the request
+    is, and nothing beside it can take its place for one.
     """
-    for path, name, listing in reversed(global_proxy.levels):
+    for path, name, listing in reversed(request_state.get().levels):
         if listing.kinds.get(f"{name}.{suffix}.py") == "file":
             yield f"{path}.{suffix}.py"
 
@@ -1071,7 +997,7 @@ def get_url_segments(url_path_str):
 
 
 def find_levels(site_dir, site_name, segments, params):
-    """Set global_proxy.levels to (path, name, listing) for the site and each URL segment found beneath it.
+    """Set the levels of request_state to (path, name, listing) for the site and each URL segment beneath it.
 
     The site comes first. The handler files of a level are named after name, their paths start with
     path, and listing is the listing of the directory they are in. Each directory is read once, here, and
@@ -1098,10 +1024,10 @@ def find_levels(site_dir, site_name, segments, params):
     # So did a site_name that names nothing in it, as one that is misspelled or a path does.
     if site_name not in site_listing.names:
         raise ValueError(f"app_map() returns a site_name that names nothing in {site_dir}: {site_name!r}")
-    # The levels are on global_proxy while they are found. So a placeholder that is refused below is
+    # The levels are in request_state while they are found. So a placeholder that is refused below is
     # answered by the error handler and the late hooks of the levels above it.
     site = (f"{site_dir}{os.sep}{site_name}", site_name, site_listing)
-    levels = global_proxy.levels = [site]
+    levels = request_state.get().levels = [site]
     for segment in segments:
         path, name, listing = levels[-1]
         if listing.kinds.get(name) != "dir":
@@ -1224,11 +1150,12 @@ def static_file(request, response, abort):
     Where the URL is not the path of a file, or the file is a handler file or a copy of one, hidden or a
     link, the answer is a 404. Any other python file is a file like any other, and is sent.
     """
-    levels = global_proxy.levels
+    state = request_state.get()
+    levels = state.levels
     path, name, listing = levels[-1]
     # The last level is the path of the URL only if the levels reached the last segment. They stop above
     # a URL that goes below something that is not a directory, and no file is at such a URL.
-    has_more_segments = len(global_proxy.segments) >= len(levels)
+    has_more_segments = len(state.segments) >= len(levels)
     # the name of the site itself may start with a dot
     is_hidden = any(part.startswith(".") for _, part, _ in levels[1:])
     # a handler file is code that runs here, and neither it nor a copy of it is sent
@@ -1275,11 +1202,13 @@ def static_file(request, response, abort):
     return response
 
 
-def read_file_in_chunks(file_path, start, length, chunk_size=16384):
+def read_file_in_chunks(file_path, start, length, chunk_size=65536):
     """Yield b"" once the file is open, then length bytes of it, from the byte at start.
 
     The file is closed when the last byte has been read, or when the generator is closed or thrown away, as
-    it is where none of the file is sent.
+    it is where none of the file is sent. Under ASGI each chunk is made on a worker thread, and the trip there
+    and back costs more than reading the chunk: a file sent in chunks of 64 KiB took a third of the time that
+    it took in chunks of 16 KiB.
     """
     with open(file_path, "rb") as f:
         yield b""

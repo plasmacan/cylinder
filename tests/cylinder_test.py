@@ -1311,6 +1311,22 @@ def test_500_handler_is_passed_the_exception_that_was_raised_and_the_late_hook_r
     assert response.text == "InternalServerError for ZeroDivisionError('division by zero')"
 
 
+@pytest.mark.parametrize("failing_handler", ["site.500.py", "site.404.py"])
+def test_late_hook_after_a_failing_error_handler_is_passed_the_exception_that_the_handler_raised(
+    tmp_path, caplog, failing_handler
+):
+    # It was given Cylinder's own wrapper of it, an InternalServerError, where the 500 handler was the one that failed.
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": PAGE_THAT_FAILS,
+        failing_handler: "def main():\n    {}['missing']\n",
+        "site.hook.late.py": 'def main(response, e):\n    response.headers["Original"] = repr(e.original_exception)\n    return response\n',
+    })
+
+    response = client.get("/" if failing_handler == "site.500.py" else "/nothing-here")
+
+    assert (response.status_code, response.headers["Original"]) == (500, "KeyError('missing')")
+
+
 def test_late_hook_that_fails_is_answered_by_the_500_handler(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
         "site.page.get.py": HOME_PAGE,
