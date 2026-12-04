@@ -27,10 +27,16 @@ def example(tmp_path, monkeypatch):
 
 
 class Client(werkzeug.test.Client):
-    """A test client that says what address it is at, as a server does, and Werkzeug's does not."""
+    """A test client that acts as a server does where Werkzeug's does not.
 
-    def open(self, *args, environ_base=None, **kwargs):
-        return super().open(*args, environ_base={"REMOTE_ADDR": "127.0.0.1", **(environ_base or {})}, **kwargs)
+    It says what address it is at, and it closes a response once it has read all of it, so that the connection that
+    app_map() opens for each request is closed. Since Python 3.13 a connection that is left to the garbage collector
+    is a ResourceWarning, which fails a test. A test that reads a stream asks for it unbuffered, and closes it.
+    """
+
+    def open(self, *args, environ_base=None, buffered=True, **kwargs):
+        environ_base = {"REMOTE_ADDR": "127.0.0.1", **(environ_base or {})}
+        return super().open(*args, environ_base=environ_base, buffered=buffered, **kwargs)
 
 
 @pytest.fixture()
