@@ -38,7 +38,7 @@ An async client or pool works only on the event loop that it was made on, so und
 one request. Make it in an async `app_map()`, and the page of the same request can use it. One that is made
 once and kept, such as an asyncpg pool or an `httpx.AsyncClient`, fails from the second request on. A kept
 one works under [`get_asgi_app()`](#running-under-an-asgi-server), where the async code of every request
-runs on the server's event loop.
+runs on the server's event loop: see [A client kept between requests](#a-client-kept-between-requests).
 
 ## Running under an ASGI server
 
@@ -80,6 +80,29 @@ Under ASGI a request starts with nothing that another request set. Under WSGI a 
 server's thread, and the next request that the thread takes sees it until something sets it again. So set
 the variable in every request, and not only in some: a hook that binds the user only for a visitor who has
 signed in would log the last one for a visitor who has not.
+
+### A client kept between requests
+
+Make an async client or pool that is kept between requests in an async `app_map()`, the first time that a
+request needs it. Many, such as an asyncpg pool, can be made only by async code on the loop that they will
+run on, which is not running yet when `cylinder_main.py` is imported, and Cylinder runs no code of the site
+when the server starts. A lock keeps two requests that come at once from making one each:
+
+```python
+import asyncio
+
+import asyncpg
+
+pool = None
+pool_lock = asyncio.Lock()
+
+async def app_map(request):
+    global pool
+    async with pool_lock:
+        if pool is None:
+            pool = await asyncpg.create_pool(DATABASE_URL)
+    return "my_webapps", "webapp1", {"db": pool}
+```
 
 ### Threads
 
