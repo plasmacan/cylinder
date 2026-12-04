@@ -43,7 +43,7 @@ it.
 | A page handler for each method             | `api/session.page.get.py`, `.post.py`, and `.delete.py`       |
 | A placeholder                              | `api/admin/bans/{ban_id}.page.delete.py`                      |
 | A tree handler, `remainder`, `static_file` | `static.tree.get.py`: a browser keeps `vendor/` a year        |
-| Pre-compressed files                       | `static/vendor/*.br` and `*.gz`                               |
+| Pre-compressed files                       | `static/vendor/*.br`, at Brotli's level 11                    |
 | Early hooks                                | `chat.hook.early.py`, and two under `api/` for bans and admin |
 | Late hooks                                 | `chat.hook.late.py` and `api.hook.late.py`                    |
 | Error handler files for each section       | `chat.404.py` and `chat.500.py`, and `api.500.py`             |
@@ -85,7 +85,8 @@ Behind a reverse proxy, which brings HTTPS:
 -   **Wrong passwords are not limited.** Each one is logged, with the address that it came from.
 -   **The bell rings in one process.** A server that runs several processes, as Gunicorn with workers does,
     needs one that every process hears, such as PostgreSQL's `LISTEN` and `NOTIFY`.
--   **Swagger UI is large.** The API's reference loads 1.4 MB of script, which is slow on a phone.
+-   **Swagger UI is large.** The API's reference loads 1.7 MB of script, 350 KB as it is sent, which is
+    slow on a phone.
 
 The files in `static/vendor` are UnoCSS 66.13.0, Alpine.js 3.17.5's CSP build, and Swagger UI 5.34.1,
 compressed, with their licenses. The icons are Lucide's. They are served from the app itself, so that the

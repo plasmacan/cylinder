@@ -92,6 +92,16 @@ def test_vendored_files_are_kept_a_year(chat):
     assert chat.get("/static/page.js").headers["Cache-Control"] == "no-cache"
 
 
+def test_every_file_that_a_page_names_is_served(chat):
+    for template in (EXAMPLE / "templates").glob("*.html"):
+        for path in re.findall(r'(?:src|href)="(/static/[^"]+)"', template.read_text(encoding="utf-8")):
+            assert chat.get(path).status_code == 200, path
+
+    swagger = chat.get("/static/vendor/swagger-ui-5.34.1/swagger-ui-bundle.js.br")
+    assert swagger.mimetype == "text/javascript"
+    assert swagger.headers["Content-Encoding"] == "br"
+
+
 def test_errors_are_pages_and_in_the_api_json(chat):
     page = chat.get("/nothing")
     assert page.status_code == 404
