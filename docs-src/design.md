@@ -49,13 +49,28 @@ would have had to be made twice. The whole suite runs against both apps, which h
     receives. A request whose code is all sync makes three hops to a thread, for `app_map()`, the page, and
     the cleanup, and each took about 50 microseconds on Windows. A body that is in memory is sent without
     one.
--   **What code sets in a `ContextVar` is kept for the code after it.** A coroutine under WSGI, and a sync
-    function under ASGI, run in a copy of the request's context: a runner runs a coroutine in a context of
-    its own, and a worker thread in a copy. Python can run code in a copy of the current context, and not
-    in the current context itself, so `keep_context()` sets each variable back to its value in the copy
-    once the code returns, as asgiref does. It does so when the code raises as well, so an error handler
-    sees what a failing hook set. Without it, a value that a hook bound for logging was gone by the page
-    under ASGI, in a site that is all sync.
+-   **Under ASGI, all of a request runs in one context.** `respond()` runs in a task of its own, in a copy
+    of the server's context, and what it runs on a worker thread runs in that same context, and not in a
+    copy of it. So what one file sets in a `ContextVar` is seen by the files after it, by the chunks of a
+    streamed body, and by Cylinder's own log lines, and a token that `var.set()` returns in one file can be
+    reset in another, as OpenTelemetry's `detach()` does in a late hook for what `attach()` bound in an
+    early one. Copies, with each variable set back once the code had returned, as asgiref does, lost the
+    token: in a site that was all sync, a late hook could not reset what an early hook had set.
+-   **The task and a worker thread take turns in the context**, in `run_in_thread()`, because a context can
+    be entered by one thread at a time. The thread starts once the task has stopped to wait for it: started
+    at once, it found the task still in the context. And the task is not woken until the thread is done,
+    not even to be cancelled, as Uvicorn cancels a request once `--timeout-graceful-shutdown` runs out:
+    woken then, the task could not enter its context, and was never woken again. So a cancellation is
+    raised once the thread has returned, and then the body is closed and its cleanup runs, where a
+    generator that was still making a chunk could not be closed. A thread that never returns holds the
+    cancellation back for ever, but Python cannot stop a thread, and does not exit until it has.
+    `run_in_thread()` returns the future, and does not await it, so that no frame holds what the code
+    raised: a traceback holds the frame that raises it again, and the handler that failed kept what it
+    held, such as a connection from a pool, until the garbage collector ran.
+-   **Under WSGI, a coroutine runs in a copy of the context.** A runner cannot run it in the context of the
+    server's thread, which that thread is in. So `keep_context()` sets each variable back to its value in
+    the copy once the coroutine returns, or raises, so that an error handler sees what a failing hook set.
+    A token that an async file gets is good in that file only.
 -   **Under ASGI, the walk through the directories stays on the event loop.** It reads listings that are
     kept, and makes a `stat()` for each level, which takes less than a hop to a thread.
 -   **Under ASGI, a body ends as soon as the client has all of it**: at its `Content-Length`, and at the
@@ -79,9 +94,17 @@ would have had to be made twice. The whole suite runs against both apps, which h
 -   **Under ASGI, a header whose name has an underscore is dropped**, as Waitress, Gunicorn, and Werkzeug's
     development server drop it. In the WSGI environment `X_Real_Ip` and `X-Real-Ip` are one name, so a
     client could add its own value to a header that the proxy replaces.
+-   **Under ASGI, the spaces and tabs around the value of a header are not sent.** HTTP reads them as no
+    part of the value, and h11, which Hypercorn uses, and Uvicorn where httptools is not installed, refuses
+    a value that has them, after it has taken the response as started.
+-   **Under ASGI, a WebSocket is refused with a `403`.** It is closed before it is accepted, which a server
+    answers with a `403`. Raised, it was an error with a traceback in Uvicorn's log, for a request that any
+    client can send.
 -   **An async page handler is given the whole body.** Werkzeug reads a body as a file, with no `await`, so
     code on the event loop cannot wait for it. Before a page is the one place where Cylinder knows that the
-    body may be read.
+    body may be read. It is received up to `request.max_content_length`, and past it is a `413`, as
+    Werkzeug answers a sync page that reads past it: the whole body is held in memory, and was received
+    before Werkzeug refused it.
 -   **The test client of the ASGI app is Werkzeug's**, given a WSGI app that runs the ASGI app to the end
     for each request. So a test reads the same for either app.
 
@@ -262,9 +285,13 @@ The server is given the response where that `except` answers too. A server check
 `start_response()` is called, and Waitress and wsgiref raise for one that only a server may send, such as
 `Connection`. A server writes the headers in Latin-1 after `app()` has returned, where nothing can answer,
 so a character that Latin-1 does not have is looked for first. Either once went to the server, which sent a
-response of its own while the log said `200`. A server that has refused a response takes the `500` only
-with the exception that it raised, as PEP 3333 asks. One that was given no response is not given the
-exception, because Werkzeug's test client raises any exception that it is given.
+response of its own while the log said `200`. With it is looked for whatever else HTTP does not allow in
+the status or a header, such as a control character, or a space in the name of a header. One server sends
+that as it is, and another refuses it: Waitress sent a control character, and Uvicorn, which takes a
+response as started once it has refused it, sent nothing at all, and logged a `200`. A server that has
+refused a response takes the `500` only with the exception that it raised, as PEP 3333 asks. One that was
+given no response is not given the exception, because Werkzeug's test client raises any exception that it
+is given.
 
 **A redirect is made when `abort()` is called.** `HTTPRedirect` makes its response there, and reads the URL
 with `iri_to_uri()`, as Werkzeug does when it writes the headers. So a redirect that cannot be sent fails

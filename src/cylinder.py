@@ -87,6 +87,12 @@ headers_left_behind = frozenset(
     "repr-digest digest x-accel-redirect x-sendfile".split()
 )
 
+# What HTTP allows in the head of a response (RFC 9110): see unsendable_line(). The name of a header is a
+# token. Its value, like the status, has no control character but the tab, and ends at the last character of
+# latin-1, in which a server writes it.
+header_name = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+header_value = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
+
 # The format of a log handler that has no formatter of its own: see configure_logging().
 log_formatter = logging.Formatter(
     "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n"
@@ -153,7 +159,8 @@ def get_asgi_app(
 
     It answers each request as that one does, and takes the same parameters. Here a sync function of the
     webapp runs on a worker thread, so that it cannot hold up the event loop, and a coroutine that it returns,
-    as an async def main() does, is awaited on the event loop.
+    as an async def main() does, is awaited on the event loop. All of a request runs in one context of its
+    own: see run_in_thread().
     """
     respond, logger = get_responder(app_map, log_level, log_handler, request_id_header, abort_extra)
 
@@ -166,45 +173,56 @@ def get_asgi_app(
                 await send({"type": "lifespan.startup.complete"})
             await send({"type": "lifespan.shutdown.complete"})
             return
-        # a WebSocket belongs to an async framework that a Cylinder app is mounted in
+        if scope["type"] == "websocket":
+            # A WebSocket belongs to an async framework that a Cylinder app is mounted in. Closed before it is
+            # accepted, it is refused with a 403. Raised, it was an error with a traceback in the server's log,
+            # for a request that any client can send.
+            await send({"type": "websocket.close"})
+            return
         if scope["type"] != "http":
             raise ValueError(f"Cylinder answers HTTP requests, and not {scope['type']!r}")
+        context = contextvars.copy_context()
+        await asyncio.create_task(answer(scope, receive, send, context), context=context)
+
+    async def answer(scope, receive, send, context):
+        """Answer an HTTP request, in a task that runs in context."""
         body = ReceivedBody(receive)
         request = werkzeug.wrappers.Request(environ_of(scope, body), shallow=True)
 
         async def start(status, headers, exc_info=None):
-            # ASGI sends a status without its reason, and the names of headers in lowercase
+            # ASGI sends a status without its reason, and the names of headers in lowercase. HTTP reads the
+            # spaces and tabs around a value as no part of it, and h11, which Hypercorn uses, and Uvicorn
+            # where httptools is not installed, refuses a value that has them.
             code = int(status.split()[0])
-            headers = [(name.lower().encode("latin1"), value.encode("latin1")) for name, value in headers]
+            headers = [
+                (name.lower().encode("latin1"), value.strip(" \t").encode("latin1"))
+                for name, value in headers
+            ]
             await send({"type": "http.response.start", "status": code, "headers": headers})
 
         async def call(func, *args):
-            context = contextvars.copy_context()
-            try:
-                returned = await asyncio.get_running_loop().run_in_executor(None, context.run, func, *args)
-            finally:
-                keep_context(context)
+            returned = await run_in_thread(context, func, *args)
             if not inspect.iscoroutine(returned):
                 return returned
             # A coroutine runs on the event loop, where reading the body cannot wait for it to arrive. One that
-            # is given a request that it can read, as a page handler is, is given one that has arrived in full.
-            # It is closed if it never runs, as when the client has gone, so that it is not reported as never
-            # awaited.
+            # is given a request that it can read, as a page handler is, is given one that has arrived in full,
+            # up to the limit that Werkzeug holds a sync one to. It is closed if it never runs, as when the
+            # client has gone, so that it is not reported as never awaited.
             with contextlib.closing(returned):
                 if not request.shallow:
-                    await body.receive_all()
+                    await body.receive_all(request.max_content_length)
                 return await returned
 
         response, chunks = await respond(request, start, call)
         try:
-            await send_body(request, response, chunks, send, body)
+            await send_body(request, response, chunks, send, body, context)
         finally:
             # ASGI has no step in which the server closes the response, so what was registered with
             # call_on_close() runs once the body has been sent. A body that has no close(), as a list that
             # direct_passthrough hands on as it is, has nothing to run (PEP 3333).
             close = getattr(chunks, "close", None)
             if close:
-                await asyncio.to_thread(close)
+                await run_in_thread(context, close)
 
     app.logger = logger
     app.test_client = lambda: werkzeug.test.Client(served_as_wsgi(app))
@@ -307,13 +325,9 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
             # that cannot be sent fails here: werkzeug reads a Location as a URL when it writes the
             # headers, and refuses one that is not.
             body, status, headers = response.get_wsgi_response(environ)
-            # A server writes the status and the headers in latin-1 once it has them, and fails there,
-            # where nothing can answer, on a character that latin-1 does not have.
-            for line in [status, *(f"{name}: {value}" for name, value in headers)]:
-                if max(line) > "\xff":  # the last character in latin-1
-                    raise ValueError(
-                        f"no server can send a character that latin-1 does not have: {line!r}"
-                    )
+            line = unsendable_line(status, headers)
+            if line is not None:
+                raise ValueError(f"HTTP does not allow this line in the head of a response: {line!r}")
             # A server checks the headers when it is given them, and raises for one that it refuses, as
             # waitress and wsgiref do for one that only a server may send, such as Connection.
             is_started = True
@@ -364,23 +378,65 @@ def run_in_one_step(coroutine):
 def keep_context(context):
     """Set each context variable to its value in context, a copy of the current context that code ran in.
 
-    Code of the webapp runs in a copy where it does not run in the context of the request itself: a coroutine
-    under WSGI, and a sync function on a worker thread under ASGI. So what one file sets in a ContextVar is
-    seen by the files after it, as it is where they all run in one thread.
+    Under WSGI a coroutine runs in a copy: the runner cannot run it in the context of the server's thread,
+    which that thread is in. So what one file sets in a ContextVar is seen by the files after it, as it is
+    where they all run in one thread. A token that var.set() returns there can be reset only in the copy.
     """
     for var, value in context.items():
         var.set(value)
 
 
-async def send_body(request, response, body, send, received):
+class ThreadDone(asyncio.Future):
+    """What a task awaits while code runs in the task's context on a worker thread: see run_in_thread().
+
+    It cannot be cancelled. A task that is cancelled while it waits for one is woken once it is done, and the
+    cancellation is raised then.
+    """
+
+    def cancel(self, msg=None):
+        return False
+
+
+def run_in_thread(context, func, *args):
+    """Return a ThreadDone for func(*args), which runs on a worker thread in context, the awaiting task's.
+
+    Under ASGI, all of a request runs in one context: the task that answers it, and its code on worker
+    threads. So what one file sets in a ContextVar is seen by the files after it, and a token that var.set()
+    returns in one can be reset in another, as where they all run in one thread. A context can be entered by
+    one thread at a time, so the task and the thread take turns. The thread starts once the task has stopped
+    to wait for it, and the task is not woken before the thread is done, not even to be cancelled. Started
+    at once, the thread could find the task still in the context; woken early, the task could not enter it,
+    and was never woken again.
+
+    It is not a coroutine, so that no frame holds the future while the task awaits it. The future holds what
+    func raised, whose traceback holds the frame that raises it again: until the garbage collector ran, a
+    handler that failed kept what it held, such as a connection from a pool.
+    """
+    loop = asyncio.get_running_loop()
+    done = ThreadDone(loop=loop)
+
+    def finish(running):
+        if running.exception() is None:
+            done.set_result(running.result())
+        else:
+            done.set_exception(running.exception())
+
+    def start():
+        loop.run_in_executor(None, context.run, func, *args).add_done_callback(finish)
+
+    loop.call_soon(start)
+    return done
+
+
+async def send_body(request, response, body, send, received, context):
     """Send the body of a response to an ASGI server, a chunk at a time.
 
     A body that is in memory is sent from the event loop. Any other is made by code of the webapp, such as a
-    generator that reads a file, and each of its chunks is made on a worker thread, while the event loop
-    watches for the client to leave: see ReceivedBody.watch_for_disconnect(). No more of a body is asked for
-    once the client has gone, or has all of it. Then its end is sent at once, before a client that has it all
-    can close the connection: at its Content-Length, where PEP 3333 asks a WSGI server to stop, and at the
-    start where HTTP has no body.
+    generator that reads a file, and each of its chunks is made on a worker thread in context, the context of
+    the request, while the event loop watches for the client to leave: see watch_for_disconnect() of
+    ReceivedBody. No more of a body is asked for once the client has gone, or has all of it. Then its end is
+    sent at once, before a client that has it all can close the connection: at its Content-Length, where PEP
+    3333 asks a WSGI server to stop, and at the start where HTTP has no body.
     """
     status = response.status_code
     has_body = request.method != "HEAD" and status >= 200 and status not in (204, 304)  # noqa: PLR2004
@@ -393,7 +449,9 @@ async def send_body(request, response, body, send, received):
             if gone and gone.done():
                 # nothing more is sent to a client that has gone; a watch that failed raises here
                 return gone.result()
-            chunk = next(chunks, None) if gone is None else await asyncio.to_thread(next, chunks, None)
+            chunk = (
+                next(chunks, None) if gone is None else await run_in_thread(context, next, chunks, None)
+            )
             if chunk is None:
                 break
             sent += len(chunk)
@@ -447,16 +505,28 @@ class ReceivedBody(io.RawIOBase):
         return size
 
     async def receive_part(self):
+        """Receive the next part of the body, and return its length."""
         message = await self.receive()
         if message["type"] == "http.disconnect":
             raise werkzeug.exceptions.ClientDisconnected()
-        if message.get("body"):
-            self.parts.append(memoryview(message["body"]))
+        part = message.get("body", b"")
+        if part:
+            self.parts.append(memoryview(part))
         self.more_body = message.get("more_body", False)
+        return len(part)
 
-    async def receive_all(self):
+    async def receive_all(self, max_length):
+        """Receive what is left of the body, for code on the event loop to read.
+
+        Once more than max_length bytes are held, where it is not None, the request is a 413, and no more of
+        the body is received. Werkzeug answers a sync page that reads past request.max_content_length so,
+        and here the body is held in memory.
+        """
+        held = sum(len(part) for part in self.parts)
         while self.more_body:
-            await self.receive_part()
+            held += await self.receive_part()
+            if max_length is not None and held > max_length:
+                raise werkzeug.exceptions.RequestEntityTooLarge()
 
     def watch_for_disconnect(self):
         """Return a task that is done once the client has gone.
@@ -578,6 +648,22 @@ def scope_of(environ):
         "client": (client, int(environ.get("REMOTE_PORT", 0))) if client else None,
         "server": (environ["SERVER_NAME"], int(environ["SERVER_PORT"])),
     }
+
+
+def unsendable_line(status, headers):
+    """Return the first line in the head of a response that HTTP does not allow, or None if there is none.
+
+    A server writes the status and the headers once it has them, where nothing can answer. Given one that it
+    cannot write, as a character that latin-1 does not have, it fails there. Given one that HTTP does not
+    allow, one server sends it as it is, and another refuses it: Uvicorn then sends nothing at all. Refused
+    here, it is answered with a 500 under every server.
+    """
+    if not header_value.fullmatch(status):
+        return status
+    for name, value in headers:
+        if not header_name.fullmatch(name) or not header_value.fullmatch(value):
+            return f"{name}: {value}"
+    return None
 
 
 def logged_url(request):

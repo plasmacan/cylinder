@@ -254,11 +254,13 @@ A response that cannot be sent is found last of all. Werkzeug reads a `Location`
 the headers, and refuses one such as `//[`. A [redirect](#redirects) is made where `abort()` is called, and
 its URL is read there in the same way, so a redirect that cannot be sent fails there, and is answered as
 any other error. A `Location` that a handler sets itself is read only when the headers are written. That is
-also when two more things are found that no server can send: a character that Latin-1 does not have, which
-no header can hold, and a header that only a server may send, such as `Connection`, which a server such as
-Waitress refuses. The late hooks have run by then, so the plain `500` for any of these has nothing of the
-response but its cleanup. To send a filename with such a character in `Content-Disposition`, percent-encode
-it after `filename*=UTF-8''`, as `urllib.parse.quote()` does.
+also when the rest is found that a server cannot send, or that one server sends and another refuses: a
+character that Latin-1 does not have, which no header can hold, anything else that HTTP does not allow in a
+header or the status, such as a control character or a space in the name of a header, and a header that
+only a server may send, such as `Connection`, which a server such as Waitress refuses. The late hooks have
+run by then, so the plain `500` for any of these has nothing of the response but its cleanup. To send a
+filename with such a character in `Content-Disposition`, percent-encode it after `filename*=UTF-8''`, as
+`urllib.parse.quote()` does.
 
 What goes wrong after Cylinder has handed the response to the server is the server's to report: a generator
 that [streams a body](operations.md#streaming-a-response) and raises, or a function registered with

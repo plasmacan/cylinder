@@ -2460,18 +2460,23 @@ def test_header_that_the_server_refuses_gets_a_bare_500_and_still_has_its_cleanu
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 
-# What a handler can set that a server cannot write, as it writes the status and the headers in latin-1. Each is
-# written with escapes, so the handler file is ASCII.
-SETTINGS_THAT_LATIN_1_CANNOT_HOLD = {
+# What a handler can set that HTTP does not allow, or that a server cannot write, as it writes the status and the
+# headers in latin-1. Each is written with escapes, so the handler file is ASCII.
+SETTINGS_THAT_HTTP_DOES_NOT_ALLOW = {
     "a filename in a header": 'response.headers["Content-Disposition"] = "attachment; filename=\\u65e5\\u672c.pdf"',
     "a status": 'response.status = "200 \\u65e5\\u672c"',
+    "a control character in a value": 'response.headers["X-Note"] = "a\\x01b"',
+    "a control character in the status": 'response.status = "200 O\\x7fK"',
+    "a space in a name": 'response.headers["X Note"] = "a"',
+    "a name that is not ASCII": 'response.headers["X-\\xe9"] = "a"',
 }
 
 
-@pytest.mark.parametrize("line", SETTINGS_THAT_LATIN_1_CANNOT_HOLD.values(), ids=SETTINGS_THAT_LATIN_1_CANNOT_HOLD)
-def test_response_that_latin_1_cannot_hold_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog, line):
-    # A server finds the character only when it writes the headers, after app() has returned. The client got a
-    # broken response, the log said 200, and the test client saw nothing wrong.
+@pytest.mark.parametrize("line", SETTINGS_THAT_HTTP_DOES_NOT_ALLOW.values(), ids=SETTINGS_THAT_HTTP_DOES_NOT_ALLOW)
+def test_response_that_http_does_not_allow_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog, line):
+    # A server finds what it cannot send only when it writes the headers, where nothing can answer. Given a
+    # character that latin-1 does not have, the client got a broken response, the log said 200, and the test client
+    # saw nothing wrong. Given one that HTTP does not allow, Waitress sent it, and Uvicorn sent nothing at all.
     (tmp_path / "site.page.get.py").write_text(f"def main(response):\n    {line}\n    return response\n")
     closed = []
 
@@ -2483,9 +2488,9 @@ def test_response_that_latin_1_cannot_hold_gets_a_bare_500_and_still_has_its_cle
     response.close()
 
     assert (response.status_code, "<h1>Internal Server Error</h1>" in response.text) == (500, True)
-    assert "Content-Disposition" not in response.headers
+    assert {name.lower() for name in response.headers.keys()} == {"content-type", "content-length"}
     assert closed == ["closed"]
-    assert "no server can send a character that latin-1 does not have" in caplog.text
+    assert "HTTP does not allow this line in the head of a response" in caplog.text
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 

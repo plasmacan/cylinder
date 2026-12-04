@@ -162,6 +162,50 @@ def test_context_variable_that_a_file_sets_before_it_fails_is_seen_by_the_error_
     assert client.get("/").text == "not for ada"
 
 
+@pytest.mark.parametrize("kinds", list(itertools.product(["def", "async def"], repeat=2)), ids=lambda kinds: "-".join(kind.split()[0] for kind in kinds))
+def test_token_that_one_file_gets_from_a_context_variable_resets_it_in_a_later_one(tmp_path, caplog, protocol, kinds):
+    # As OpenTelemetry's detach() does in a late hook, for what attach() bound in an early one. Under ASGI all of a
+    # request runs in one context. Under WSGI a coroutine runs in a copy, and a token is good only in the context
+    # that it came from.
+    early, late = kinds
+    var, tokens = contextvars.ContextVar("span", default="none"), []
+    files = {
+        "site.hook.early.py": f"{early} main(var, tokens, response):\n    tokens.append(var.set('span'))\n    return response\n",
+        "site.page.get.py": "def main(var):\n    return var.get()\n",
+        # reset() returns None: the late hook is one line, which runs where the reset fails as well
+        "site.hook.late.py": f"{late} main(var, tokens, response):\n    return var.reset(tokens.pop()) or response\n",
+    }
+    client = _app(tmp_path, caplog, files, lambda: (tmp_path, "site", {"var": var, "tokens": tokens})).test_client()
+
+    response = client.get("/")
+
+    if protocol == "asgi" or kinds == ("def", "def"):
+        assert (response.status_code, response.text) == (200, "span")
+    else:
+        assert response.status_code == 500
+        assert "was created in a different Context" in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["def", "async def"])
+@pytest.mark.usefixtures("protocol")
+def test_cylinders_own_log_lines_carry_what_a_hook_binds_for_logging(tmp_path, caplog, kind):
+    var = contextvars.ContextVar("user", default="nobody")
+
+    def add_user(record):
+        record.user = var.get()
+        return True
+
+    caplog.handler.addFilter(add_user)
+    files = {
+        "site.hook.early.py": f"{kind} main(var, response):\n    var.set('ada')\n    return response\n",
+        "site.page.get.py": "def main():\n    return 'hello'\n",
+    }
+    client = _app(tmp_path, caplog, files, lambda: (tmp_path, "site", {"var": var})).test_client()
+
+    assert client.get("/").text == "hello"
+    assert [record.user for record in caplog.records if "request completed" in record.getMessage()] == ["ada"]
+
+
 FORM_AND_JSON_PAGES = {
     "site.page.post.py": 'async def main(request):\n    return request.form["name"]\n',
     "site/api.page.post.py": 'async def main(request):\n    return request.get_json()["name"]\n',
@@ -226,15 +270,31 @@ def test_asgi_app_answers_the_lifespan_protocol_with_nothing_to_do(caplog):
     assert log == ["lifespan.startup", "lifespan.startup.complete", "lifespan.shutdown", "lifespan.shutdown.complete"]
 
 
-def test_asgi_app_answers_no_websocket(caplog):
+def test_asgi_app_refuses_a_websocket_without_raising(caplog):
+    # A server answers a WebSocket that is closed before it is accepted with a 403. Raised, the error was logged
+    # with a traceback by the server, for a request that any client can send.
+    app = cylinder.get_asgi_app(lambda: ("test_sites", "minimum_site"), log_handler=caplog.handler)
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(app({"type": "websocket", "asgi": {"version": "3.0"}, "path": "/"}, None, send))
+
+    assert sent == [{"type": "websocket.close"}]
+
+
+def test_asgi_app_raises_for_a_kind_of_connection_that_it_does_not_know(caplog):
     app = cylinder.get_asgi_app(lambda: ("test_sites", "minimum_site"), log_handler=caplog.handler)
 
-    with pytest.raises(ValueError, match="Cylinder answers HTTP requests, and not 'websocket'"):
-        asyncio.run(app({"type": "websocket"}, None, None))
+    with pytest.raises(ValueError, match="Cylinder answers HTTP requests, and not 'webtransport'"):
+        asyncio.run(app({"type": "webtransport"}, None, None))
 
 
-def test_asgi_app_sends_the_status_as_a_number_and_the_names_of_headers_in_lowercase(tmp_path, caplog):
-    page = 'def main(response):\n    response.headers["X-Answer"] = "42"\n    return "home"\n'
+def test_asgi_app_sends_the_status_as_a_number_and_headers_as_asgi_has_them(tmp_path, caplog):
+    # The names in lowercase, and the values without the spaces and tabs around them, which HTTP reads as no part of
+    # a value: h11, which Hypercorn uses, refuses a value that has them, and the response was never sent.
+    page = 'def main(response):\n    response.headers["X-Answer"] = " 42\\t"\n    return "home"\n'
     app = _asgi_app(tmp_path, caplog, {"site.page.get.py": page})
 
     status, headers, body = asyncio.run(_serve(app, _scope()))
@@ -278,6 +338,31 @@ def test_request_whose_client_leaves_before_its_body_has_arrived_is_a_400(tmp_pa
 
     # an async page then never runs, and is not reported as never awaited, which would fail this test
     assert status == 400
+
+
+HOOK_THAT_LIMITS_THE_BODY = "def main(request, response):\n    request.max_content_length = 5\n    return response\n"
+
+
+@pytest.mark.parametrize("kind", ["def", "async def"])
+@pytest.mark.usefixtures("protocol")
+def test_body_longer_than_the_max_content_length_that_a_hook_sets_is_a_413(tmp_path, caplog, kind):
+    files = {"site.hook.early.py": HOOK_THAT_LIMITS_THE_BODY, "site.page.post.py": f"{kind} main(request):\n    return request.get_data()\n"}
+    client = _app(tmp_path, caplog, files).test_client()
+
+    assert (client.post("/", data=b"12345").text, client.post("/", data=b"123456").status_code) == ("12345", 413)
+
+
+def test_body_of_an_async_page_is_received_only_up_to_the_max_content_length(tmp_path, caplog):
+    # It is held in memory, and was received in full before Werkzeug refused it. Sent without a Content-Length, it is
+    # refused once it has grown past the limit.
+    files = {"site.hook.early.py": HOOK_THAT_LIMITS_THE_BODY, "site.page.post.py": "async def main(request):\n    return request.get_data()\n"}
+    app = _asgi_app(tmp_path, caplog, files)
+    received = []
+
+    assert asyncio.run(_serve(app, _scope(method="POST"), [b"123", b"45"]))[::2] == (200, b"12345")
+    status, _, _ = asyncio.run(_serve(app, _scope(method="POST"), [b"123", b"456", b"789"], received))
+
+    assert (status, received) == (413, [b"123", b"456"])
 
 
 PAGE_THAT_TELLS_WHAT_IT_SAW = """def main(request):
@@ -529,3 +614,58 @@ def test_streamed_body_stops_and_is_closed_when_the_client_leaves(tmp_path, capl
     # no end is sent to a client that has gone
     assert asyncio.run(_serve_stream(app, leave_after=3)) == [b"abc"] * 4
     assert made == [1, 2, 3, 4, "closed"]
+
+
+PAGE_THAT_WAITS_TO_MAKE_ITS_SECOND_CHUNK = """import the_test
+
+def main(response, events):
+    def body():
+        yield b"first"
+        the_test.release.wait(10)
+        events.append("second made")
+        yield b"second"
+    response.call_on_close(lambda: events.append("cleaned up"))
+    response.response = body()
+    return response
+"""
+
+
+def test_app_that_the_server_cancels_while_a_chunk_is_made_ends_once_it_is_made_and_closes_the_body(tmp_path, caplog, monkeypatch):
+    # As Uvicorn does at the end of --timeout-graceful-shutdown. The chunk is made in the request's context on a
+    # worker thread, where the task that answers the request cannot enter it until the thread is done: woken at once
+    # to be cancelled, that task was never woken again. And the body could not be closed while its generator ran, so
+    # what call_on_close() registered never ran.
+    release, events = threading.Event(), []
+    monkeypatch.setitem(sys.modules, "the_test", SimpleNamespace(release=release))
+    (tmp_path / "site.page.get.py").write_text(PAGE_THAT_WAITS_TO_MAKE_ITS_SECOND_CHUNK)
+    app = cylinder.get_asgi_app(lambda: (tmp_path, "site", {"events": events}), log_handler=caplog.handler)
+
+    async def serve():
+        first_sent, sent = asyncio.Event(), []
+
+        async def receive():
+            # the client stays until it has all of the response
+            await asyncio.Future()
+
+        async def send(message):
+            sent.append(message.get("body"))
+            if message.get("body") == b"first":
+                first_sent.set()
+
+        task = asyncio.create_task(app(_scope(), receive, send))
+        await asyncio.wait_for(first_sent.wait(), timeout=10)
+        task.cancel()
+        await asyncio.sleep(0.1)
+        waited_for_the_chunk = not task.done()
+        release.set()
+        await asyncio.wait({task}, timeout=10)
+        return waited_for_the_chunk, task.cancelled(), sent
+
+    # Not asyncio.run(), which waits for every task when it ends, and so for ever for one that is never woken again.
+    loop = asyncio.new_event_loop()
+    try:
+        # nothing is sent once the app has been cancelled
+        assert loop.run_until_complete(serve()) == (True, True, [None, b"first"])
+    finally:
+        loop.close()
+    assert events == ["second made", "cleaned up"]

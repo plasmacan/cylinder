@@ -76,8 +76,11 @@ same care as under a threaded WSGI server: see [Thread safety](operations.md#thr
 
 Wherever each part runs, a [`ContextVar`](https://docs.python.org/3/library/contextvars.html) that
 `app_map()`, a hook, or a handler sets is seen by the code that runs after it in the same request, as it is
-where the whole request runs on one thread. So a hook can bind a value for logging or tracing, and the page
-and its streamed body see it.
+where the whole request runs on one thread. So a hook can bind a value for logging or tracing, and the
+page, its streamed body, and Cylinder's own log lines see it. Under ASGI all of a request runs in one
+context, so a token that `var.set()` returns in one file can be reset in another, as OpenTelemetry's
+`detach()` does in a late hook for what `attach()` bound in an early one. Under WSGI an `async def` runs in
+a copy of the context, and a token that it gets is good in that file only.
 
 ### Worker threads
 
@@ -127,7 +130,9 @@ default pool of 20 threads, and 1.1 seconds with this one.
     arrives through [`request.stream`](operations.md#streaming-a-request). Uvicorn has no setting that
     limits the size of a request, so in front of a site with an async page, set the limit in the proxy, or
     check that your server has one: see [Request size](security.md#request-size). Without one, a client can
-    fill the memory with a single request.
+    fill the memory with a single request. An early hook can also set Werkzeug's
+    `request.max_content_length`: Cylinder stops receiving a body that grows past it, and the request gets
+    a `413`, as a plain page that reads past it does.
 -   **A hook or an error handler that reads the body is a plain function.** An async one runs on the event
     loop, which cannot wait for the body. Reading a body there that has not arrived raises a
     `RuntimeError`, and the request gets a `500`. See
@@ -147,7 +152,8 @@ A [streamed body](operations.md#streaming-a-response) is a plain generator. An a
 that a server can send: the request fails after its status has gone out, and no error handler runs. Under
 ASGI each piece is made on a worker thread, so a generator that waits does not hold up the event loop,
 though it holds a thread while it waits. When the client leaves, the generator is closed once it has made
-the piece that it is making.
+the piece that it is making. So it is when the server cancels the request, as Uvicorn does once
+`--timeout-graceful-shutdown` runs out, and then nothing more is sent.
 
 ### Cleaning up
 
@@ -166,9 +172,13 @@ and `finally`.
     unless it is told otherwise, or Hypercorn's `ProxyFixMiddleware`, without which Hypercorn reads none.
 -   **A header whose name has an underscore is dropped**, as Waitress and Gunicorn drop it: see
     [Behind a proxy](security.md#behind-a-proxy).
+-   **A slow log handler holds up every request.** Cylinder logs from the event loop, where the code of
+    every request waits its turn, so a handler that writes to a slow disk or a network stalls them all.
+    Give it a thread of its own, as [A slow log handler](operations.md#a-slow-log-handler) shows.
 -   **Cylinder answers HTTP requests only.** WebSockets belong to the async app that it is
-    [mounted in](#next-to-async-code). To the lifespan messages, in which a server says that it starts and
-    that it stops, Cylinder answers at once, having nothing to do at either.
+    [mounted in](#next-to-async-code). A WebSocket that reaches Cylinder is refused with a `403`. To the
+    lifespan messages, in which a server says that it starts and that it stops, Cylinder answers at once,
+    having nothing to do at either.
 
 ### Next to async code
 
