@@ -127,6 +127,9 @@ def stream(store, bell, last_event_id, with_ip=False):
     which it learns only when it sends something.
     """
     after = int(last_event_id) if re.fullmatch(r"[0-9]{1,18}", last_event_id or "") else 0
+    # A WSGI server sends the headers with the first piece of the body, and EventSource opens once it has
+    # them, so the stream says something before it waits for anything to say.
+    yield ": open\n\n"
     while True:
         rings = bell.rings
         for message in store.messages(after, with_ip):

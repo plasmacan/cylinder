@@ -26,8 +26,15 @@ a stream that reconnects, which sends the id of the last message that it had, ge
 same query.
 
 Each open stream holds a thread while it waits, so Waitress runs with 500 threads, and serves some 500
-people at once. A ping every 15 seconds keeps a quiet stream open through proxies, and lets the server
-learn that a client has gone: it learns that only when it sends something.
+people at once. A stream starts with a line that says nothing, because Waitress sends the headers, which
+`EventSource` waits for, only with the first piece of the body. A ping every 15 seconds keeps a quiet
+stream open through proxies, and lets the server learn that a client has gone: it learns that only when it
+sends something.
+
+While you are away from the tab, a message from someone else plays a chime, made in the page with the Web
+Audio API, and the tab's title and icon blink with the number of new messages until you come back. The bell
+in the header turns the chime off. A browser lets a page play sound only once you have clicked or typed in
+it.
 
 ## Where each feature is used
 

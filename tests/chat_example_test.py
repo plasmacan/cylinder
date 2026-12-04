@@ -57,6 +57,11 @@ def data(chunk):
     return json.loads(chunk.decode().split("data: ")[1])
 
 
+def first_message(stream):
+    """The JSON of the first event of a stream, after the comments that come before it."""
+    return data(next(chunk for chunk in stream.response if not chunk.startswith(b":")))
+
+
 def test_pages_have_strict_security_headers(chat):
     for path in ("/", "/admin", "/api", "/nothing"):
         response = chat.get(path)
@@ -117,12 +122,23 @@ def test_a_crash_is_answered_with_its_request_id(example, chat, monkeypatch):
     assert 'nonce="a-nonce"' in body
 
 
+def test_a_stream_starts_at_once(chat, monkeypatch):
+    """A WSGI server sends the headers with the first piece of the body, so EventSource opens only then."""
+    import chatroom
+
+    monkeypatch.setattr(chatroom.Bell, "wait", lambda self, rings: pytest.fail("waited before it said anything"))
+    stream = chat.get("/api/chat/events", buffered=False)
+    assert next(iter(stream.response)).startswith(b":")  # a comment, which EventSource ignores
+    stream.close()
+
+
 def test_messages_are_streamed_and_resumed(chat):
     assert chat.head("/api/chat/events").status_code == 200
 
     stream = chat.get("/api/chat/events", buffered=False)
     assert stream.mimetype == "text/event-stream"
     chunks = iter(stream.response)
+    assert next(chunks) == b": open\n\n"
     assert next(chunks) == b": ping\n\n"  # nothing has been said yet
 
     assert post(chat, "ada", "Hello").status_code == 204
@@ -136,7 +152,7 @@ def test_messages_are_streamed_and_resumed(chat):
 
     # EventSource sends the id of the last event that it had when it reconnects
     resumed = chat.get("/api/chat/events", headers={"Last-Event-ID": "1"}, buffered=False)
-    assert data(next(iter(resumed.response)))["id"] == 2
+    assert first_message(resumed)["id"] == 2
     resumed.close()
 
 
@@ -174,7 +190,7 @@ def test_the_admin_sees_where_each_message_came_from(chat):
     sign_in(chat)
     post(chat, "ada", "Hello", environ_base={"REMOTE_ADDR": "203.0.113.7"})
     stream = chat.get("/api/admin/events", buffered=False)
-    assert data(next(iter(stream.response)))["ip"] == "203.0.113.7"
+    assert first_message(stream)["ip"] == "203.0.113.7"
     stream.close()
 
 

@@ -16,7 +16,15 @@
                 <span x-text="status"></span>
             </p>
         </div>
-        <nav class="flex gap-4 text-sm">
+        <nav class="flex items-center gap-4 text-sm">
+            <button
+                class="grid size-8 place-items-center rounded-lg text-muted media-hover:hover:text-text"
+                :aria-label="soundLabel"
+                :title="soundLabel"
+                @click="toggleSound"
+            >
+                <span class="size-5" :class="soundIcon" aria-hidden="true"></span>
+            </button>
             <a href="/api">API</a>
             <a href="/admin">Admin</a>
         </nav>
@@ -60,6 +68,7 @@
             <label class="sr-only" for="username">Your name</label>
             <input
                 id="username"
+                x-ref="name"
                 class="field sm:w-40"
                 x-model="username"
                 placeholder="Your name"
@@ -72,6 +81,7 @@
                 <label class="sr-only" for="text">Message</label>
                 <input
                     id="text"
+                    x-ref="text"
                     class="field"
                     x-model="text"
                     placeholder="Say something…"

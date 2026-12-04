@@ -270,6 +270,7 @@ class Bell:
 
 def stream(store, bell, last_event_id):
     after = int(last_event_id) if re.fullmatch(r"[0-9]{1,18}", last_event_id or "") else 0
+    yield ": open\n\n"
     while True:
         rings = bell.rings
         for message in store.messages(after):
@@ -284,6 +285,9 @@ The handler that stores a message calls `bell.ring()`.
 -   **The database is the record, and the bell says when to look at it.** No stream keeps a queue of its
     own, so there is nothing to clean up when a client leaves. `EventSource` reconnects by itself and sends
     the `id` of the last event that it had, so the same query gives it what it missed.
+-   **Say something at once.** A WSGI server sends the headers with the first piece of the body, and
+    `EventSource` opens only once it has them. A stream with nothing to say yet would leave the page
+    connecting until the first ping, so it starts with `: open`, a comment, which `EventSource` ignores.
 -   **Send something every few seconds.** A stream is closed only once it has made a piece, so one that
     waits for an event that does not come holds its thread after its client has gone. The ping, a line that
     `EventSource` ignores, also keeps a quiet connection from being closed by a proxy or by Waitress, which
