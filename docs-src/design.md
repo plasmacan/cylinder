@@ -45,8 +45,8 @@ would have had to be made twice. The whole suite runs against both apps, which h
     closes, which took away a loop that the server or a test had set there.
 -   **Under WSGI, a coroutine runs in a copy of the context**, because a runner cannot run it in the
     context that the server's thread is in. `keep_context()` sets each variable back once it returns or
-    raises, so an error handler sees what a failing hook set. A token that an async file gets is good in
-    that file only.
+    raises, so an error handler sees what a failing hook set. A token is good only in the context that it
+    came from, so none passes between an async file and another file.
 -   **Under ASGI, all sync code runs on a thread**: `app_map()`, the top of a handler file, a `main()`, the
     chunks of a streamed body, and what `call_on_close()` registered. A hang there must not hold up the
     other requests, and a sync `main()` can read the body as it arrives only from a thread, where

@@ -74,7 +74,7 @@ Wherever each part runs, a [`ContextVar`](https://docs.python.org/3/library/cont
 `app_map()`, a hook, or a handler sets is seen by the code that runs after it in the same request. So a
 hook can bind a value for logging or tracing, and the page, its streamed body, and Cylinder's own log lines
 see it. A token that `var.set()` returns in one file can be reset in another, as OpenTelemetry's `detach()`
-does in a late hook, except where the file that set it is an `async def` under WSGI.
+does in a late hook, except under WSGI where either of the two files is an `async def`.
 
 Under ASGI a request starts with nothing that another request set. Under WSGI a value stays set in the
 server's thread, and the next request that the thread takes sees it until something sets it again. So set

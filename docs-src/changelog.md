@@ -13,7 +13,9 @@ what that asks of an app.
 -   **A response that cannot be sent is a `500` under every server**: a control character in a header or in
     the status, a header name that is not a token, such as one with a space, a status that is not from
     `200` to `599`, a `Content-Length` that is not one number, or a header that only a server may send,
-    such as `Connection`. Some servers sent it as it was. Correct the code that sets it.
+    such as `Connection`. Some servers sent it as it was, and Gunicorn dropped a header such as
+    `Connection: close` without a word, so a site under Gunicorn that sets one now gets a `500`. Correct
+    the code that sets it.
 
 ## 1.0.0
 
