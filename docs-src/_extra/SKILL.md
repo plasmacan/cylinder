@@ -124,7 +124,7 @@ def main(request, response, abort, logger):
 | `response`   | Werkzeug `Response` to change and return                                         |
 | `abort`      | `abort(404)`, `abort(400, "description")`, `abort(302, "/login")` for a redirect |
 | `logger`     | Logger whose records carry the request ID                                        |
-| `remainder`  | List of path segments after the handler's own path; `[]` unless it is a `.tree.` |
+| `remainder`  | Path segments after the page handler's own path; every one where no page serves  |
 | placeholder  | The segment a `{name}` on the path stood for, as a `str`: `user_id` is `"123"`   |
 | `e`          | Exception in an error handler or in a late hook after one; otherwise `None`      |
 | `request_id` | The ID that the request's log records carry, as a `str`                          |
@@ -227,9 +227,9 @@ answers before the `404` does, and a header set in a hook is on that `404` too.
     hidden paths are never sent. To set headers on files, call `static_file(request, response, abort)` from
     a `main()` of your own and change the response it returns.
 9.  **Check what a client sends.** Cylinder validates and converts nothing. A placeholder's value, a query
-    parameter, a form field, and a JSON body are what the client sent, and a placeholder's value is always
-    a `str`. Check each one in the handler that uses it, and `abort(400)` where it fails. A value in a URL
-    is not a permission: `/users/123/settings` says which user is asked about, not who is asking.
+    parameter, a form field, and a JSON body come from the client unchecked, and a placeholder's value is
+    always a `str`. Check each one in the handler that uses it, and `abort(400)` where it fails. A value in
+    a URL is not a permission: `/users/123/settings` says which user is asked about, not who is asking.
 
 ## What Cylinder leaves to you
 
@@ -333,11 +333,13 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 
 | Symptom                                         | Likely cause                                                |
 | ----------------------------------------------- | ----------------------------------------------------------- |
-| `404` for every request                         | Wrong `site_dir` or webapp name, or a relative `site_dir`   |
 | `404` for one value, such as `/users/admin`     | Something there is named `admin`, and takes it from `{..}`  |
 | `404` beneath a handler                         | It asks for `remainder` but is not named `.tree.`           |
 | `404` for an image, stylesheet, or script       | No handler serves files there; see rule 8                   |
 | `405` for one method                            | No file for that method; `Allow` lists the ones with a file |
+| `500` with "site_dir that is not a directory"   | A wrong `site_dir`, or a relative one; use an absolute path |
+| `500` with "site_name that names nothing"       | A misspelled webapp name, or a path in it                   |
+| `500` with "latin-1" or "hop-by-hop"            | Non-Latin-1 text in a header, or a header like `Connection` |
 | `500` with "more than one placeholder"          | Two different `{names}` in one directory                    |
 | `500` with "has the name of another parameter"  | A placeholder or an `app_map()` extra with a name in use    |
 | `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |

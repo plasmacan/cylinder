@@ -43,9 +43,11 @@ Four more things follow from this.
     that directory, where every search starts, so `site_dir` is resolved with `os.path.realpath()`. The
     site is the first name that is looked up, in the listing of `site_dir`.
 -   **The name of a site is one name, and not a path.** `site_name` is looked up in the listing of
-    `site_dir` as it is, so a path finds nothing. If it were joined to `site_dir` as a path, a site could
-    start below the hooks at its root, or outside `site_dir`, and the directories in the path would be the
-    one thing that the filesystem is asked about where everything else is looked up in a listing.
+    `site_dir` as it is, so a path names nothing there, and is refused as a misspelled name is. A name that
+    names nothing once found nothing: every URL was a `404`, with nothing in the log to say why. If the
+    name were joined to `site_dir` as a path, a site could start below the hooks at its root, or outside
+    `site_dir`, and the directories in the path would be the one thing that the filesystem is asked about
+    where everything else is looked up in a listing.
 -   **A request sees one state of each directory.** `find_levels()` reads each directory on the way down
     once, and everything that is looked up afterwards is looked up in what it read.
 
@@ -176,6 +178,14 @@ The same `except` is for a response that cannot be sent. What the server is give
 only when it writes the headers, and raises for one such as `//[`. That exception once went to the server,
 with nothing logged and nothing closed.
 
+The server is given the response where that `except` answers too. A server checks the headers when
+`start_response()` is called, and Waitress and wsgiref raise for one that only a server may send, such as
+`Connection`. A server writes the headers in Latin-1 after `app()` has returned, where nothing can answer,
+so a character that Latin-1 does not have is looked for first. Either once went to the server, which sent a
+response of its own while the log said `200`. A server that has refused a response takes the `500` only
+with the exception that it raised, as PEP 3333 asks. One that was given no response is not given the
+exception, because Werkzeug's test client raises any exception that it is given.
+
 **A redirect is made when `abort()` is called.** `HTTPRedirect` makes its response there, and reads the URL
 with `iri_to_uri()`, as Werkzeug does when it writes the headers. So a redirect that cannot be sent fails
 in the handler, where the `500` handler and the late hooks answer it as any error: one to a URL that
@@ -218,8 +228,8 @@ Cylinder's own log lines and errors name a handler file by its `__file__`, which
 whatever it is: a function, a decorated function, a method, a partial, or an object that can be called.
 
 -   **A faster reader for plain functions was taken out.** It read the parameters from the function itself.
-    With it, the request in the table above took 104 to 121 microseconds on Linux in place of 140 to 146,
-    and 611 to 633 on Windows in place of 687 to 722. It was a second way to do one thing, with a rule of
+    With it, a request like the one in the table above took 25 to 35 microseconds less on Linux, and 75 to
+    90 less on Windows, measured in a run of its own. It was a second way to do one thing, with a rule of
     its own for when it applied, and one way is less to read and to get wrong.
 -   **No annotation is run.** Since Python 3.14 an annotation is not run where it is written.
     `inspect.signature()` runs it, and fails with a `NameError` on one that names a type which only a type
@@ -264,7 +274,8 @@ beside it, where the HTTP standard puts it: Werkzeug reads its date and does not
 3.2, which was not out when this was written. A release of Cylinder cannot be changed once it is published.
 With no upper bound, every installed copy would take the next Werkzeug as it came, and on the one that
 takes `make_conditional()` away, `static_file()` would answer a `500` for every file. The bound is raised
-in a release of Cylinder, once the tests pass on the new Werkzeug: the
+in a release of Cylinder with a new minor number, as [the reference](reference.md#what-is-promised)
+promises, once the tests pass on the new Werkzeug: the
 [contributing guide](general/contributing.md#what-ci-does) says how a new one is noticed.
 
 ## Logging

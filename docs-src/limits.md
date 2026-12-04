@@ -28,8 +28,9 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
     a section [goes in the hook that covers the section](hooks.md#every-hook-on-the-path-runs).
 -   **A `.tree.` handler answers for every path beneath it.** It should
     [turn down the ones it does not serve](routing.md#paths-a-handler-does-not-serve).
--   **A placeholder's value is not converted or checked.** It is a string, as the client sent it. A handler
-    that wants a number [checks for one](security.md#a-placeholders-value-comes-from-the-client).
+-   **A placeholder's value is not converted or checked.** It is a string: the segment of the path, as the
+    server decoded it. A handler that wants a number
+    [checks for one](security.md#a-placeholders-value-comes-from-the-client).
 -   **A directory holds one placeholder.** `{order_id}` and `{invoice_id}` cannot share a directory,
     because nothing in a URL says which of them a value is for.
 -   **A URL is served in one spelling.** `/foo/bar/` is not `/foo/bar`, and gets a `404`. See

@@ -1,8 +1,8 @@
 # Security
 
-Cylinder keeps its own surface small: it is one file, it depends only on Werkzeug, and it keeps no state
-between requests. The security of an app built on it mostly comes down to a handful of facts about how
-requests are routed. This page collects them into a checklist to go through before an app faces the
+Cylinder keeps its own surface small: it is one file, it depends only on Werkzeug, and it keeps nothing of
+one request for the next. The security of an app built on it mostly comes down to a handful of facts about
+how requests are routed. This page collects them into a checklist to go through before an app faces the
 internet.
 
 ## A file is public only where a handler serves it
@@ -130,8 +130,8 @@ def app_map(request):
 Never build the webapp name or directory from a value in the request, such as the `Host` header or a query
 parameter. Those are chosen by the client, and a crafted value could point Cylinder at a directory you did
 not mean to serve. Cylinder looks the webapp name up in the directory as one name, so a name with a path in
-it finds nothing and cannot lead out of the directory. It can still name another webapp in it, and the
-directory is used as it is given.
+it names nothing there, which is a `500`, and cannot lead out of the directory. It can still name another
+webapp in it, and the directory is used as it is given.
 
 ## Redirect only where you mean to
 

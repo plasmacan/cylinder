@@ -272,8 +272,11 @@ Thread safety in Cylinder works the way it does in any WSGI application. Request
 same time, on threads or in separate processes, depending on the server. Waitress uses threads, and
 [Many slow requests at once](deployment.md#many-slow-requests-at-once) covers how many.
 
-Cylinder itself keeps no state between requests. If your application shares something between requests that
-is not safe to use concurrently, protect it. Pass a lock in through `app_map()`:
+Cylinder itself keeps nothing of one request for the next. What it keeps between requests, the compiled
+code of handler files and the listings of directories,
+[changes nothing that a request sees](design.md#what-is-kept-between-requests). If your application shares
+something between requests that is not safe to use concurrently, protect it. Pass a lock in through
+`app_map()`:
 
 ```python
 import cylinder

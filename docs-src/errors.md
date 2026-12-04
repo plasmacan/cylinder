@@ -212,8 +212,9 @@ failure you expect, use the most specific status that fits, such as `503`.
 ### Cylinder always answers
 
 Whatever goes wrong while handling a request, Cylinder returns a response and logs the traceback of the
-cause. An exception never reaches your WSGI server while Cylinder has the request. These are the cases
-beyond a failing page handler:
+cause. An exception never reaches your WSGI server while Cylinder has the request, except one that Python
+raises to stop a program, such as the `SystemExit` of `sys.exit()`. These are the cases beyond a failing
+page handler:
 
 | What fails                           | What the client gets                                      |
 | ------------------------------------ | --------------------------------------------------------- |
@@ -222,6 +223,7 @@ beyond a failing page handler:
 | A late hook raises                   | A `500`, as above. The late hook is not run a second time |
 | `app_map()` raises an exception      | A plain `500`                                             |
 | `site_dir` is not a directory        | A plain `500`                                             |
+| `site_name` names nothing there      | A plain `500`                                             |
 | An extra is refused                  | A plain `500`                                             |
 | A placeholder is refused             | A `500` like any other. No early hook has run             |
 | The response cannot be sent          | A plain `500`, after the late hooks have run              |
@@ -231,9 +233,11 @@ counts as one whose `main()` raises: a file with a syntax error, with an import 
 `main()`. A file is run when its turn comes, so the files before it have run by then.
 
 A plain `500` is Werkzeug's page for the status. It takes the place of the response as any error does, so
-[what survives an abort](#what-survives-an-abort) survives it too. The headers and cookies that were set
-are kept, the late hooks run on it, and whatever was registered with
-[`response.call_on_close()`](composition.md#cleaning-up-after-a-request) still runs.
+[what survives an abort](#what-survives-an-abort) survives it too: the headers and cookies that were set
+are kept, and whatever was registered with
+[`response.call_on_close()`](composition.md#cleaning-up-after-a-request) still runs. The late hooks run on
+it where the files of the request are known. The one plain `500` that keeps nothing but the cleanup is the
+one for a response that cannot be sent, which is found after the late hooks have run.
 
 `app_map()` runs before Cylinder knows which webapp the request belongs to, so no error handler file or
 hook can run for a failure there. The same goes for [what `app_map()` returns](reference.md#return-values)
@@ -247,8 +251,12 @@ error. With two placeholders in `users`, those are the files named `users` and t
 A response that cannot be sent is found last of all. Werkzeug reads a `Location` as a URL when it writes
 the headers, and refuses one such as `//[`. A [redirect](#redirects) is made where `abort()` is called, and
 its URL is read there in the same way, so a redirect that cannot be sent fails there, and is answered as
-any other error. A `Location` that a handler sets itself is read only when the headers are written. The
-late hooks have run by then, so the plain `500` for it has nothing of the response but its cleanup.
+any other error. A `Location` that a handler sets itself is read only when the headers are written. That is
+also when two more things are found that no server can send: a character that Latin-1 does not have, which
+no header can hold, and a header that only a server may send, such as `Connection`, which a server such as
+Waitress refuses. The late hooks have run by then, so the plain `500` for any of these has nothing of the
+response but its cleanup. To send a filename with such a character in `Content-Disposition`, percent-encode
+it after `filename*=UTF-8''`, as `urllib.parse.quote()` does.
 
 What goes wrong after Cylinder has handed the response to the server is the server's to report: a generator
 that [streams a body](operations.md#streaming-a-response) and raises, or a function registered with

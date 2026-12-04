@@ -198,9 +198,10 @@ sends before a cross-origin one. The exception is a line in the hook that makes 
 for a path is, and not a second file. [An example below](#example-answering-a-preflight-request) answers
 that request in the hook.
 
-Every handler file ends in three parts, and the middle one says what the file is: `reports.page.get.py` is
-a page handler, and `reports.hook.early.py` is a hook. So a filename can only be read one way, whatever a
-URL or a method is called.
+Every page handler and hook ends in three parts, and the middle one says what the file is:
+`reports.page.get.py` is a page handler, and `reports.hook.early.py` is a hook. An error handler ends in
+its status, as `reports.404.py` does. So a filename can only be read one way, whatever a URL or a method is
+called.
 
 ## Example: a header on every response
 

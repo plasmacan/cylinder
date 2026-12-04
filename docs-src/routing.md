@@ -17,7 +17,7 @@ my_webapps
             |-- bar.page.get.py    handles GET /foo/bar
 ```
 
-Every handler file is named in three parts:
+A page handler is named in three parts:
 
 | Part   | Example | Meaning                                                           |
 | ------ | ------- | ----------------------------------------------------------------- |
@@ -28,7 +28,8 @@ Every handler file is named in three parts:
 A page handler can also be of the kind `.tree`, which serves the [paths beneath it](#dynamic-paths) as
 well, and a name can be a [placeholder](#placeholders) such as `{user_id}`, which stands for any value. A
 hook has `.early` or `.late` where a page handler has its method, as in `admin.hook.early.py`: it is not
-named for a method, and runs for every one.
+named for a method, and runs for every one. An [error handler](errors.md#error-handler-files) has its
+status in place of the last two parts, as in `webapp1.404.py`.
 
 The file that handles `/foo/bar` is named `bar` and lives in the `foo` directory. The file that handles the
 root of the site is named after the webapp and lives beside the webapp's directory.
@@ -360,8 +361,8 @@ This plays a role similar to Apache virtual hosts or nginx server blocks, expres
 hostname up in a fixed table as shown, and do not pass a value from the request straight through as the
 webapp name.
 
-The webapp name is one name, and not a path: `"customers/foo"` finds nothing. Webapps that are kept in
-different directories differ in the first value:
+The webapp name is one name, and not a path: one such as `"customers/foo"` names nothing in the directory,
+and is a `500`. Webapps that are kept in different directories differ in the first value:
 
 ```python
 SITES = {

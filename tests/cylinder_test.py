@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import weakref
+import wsgiref.handlers
 
 import pytest
 import werkzeug.exceptions
@@ -2300,6 +2301,62 @@ def test_response_that_cannot_be_sent_gets_a_bare_500_and_still_has_its_cleanup(
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 
+def test_header_that_the_server_refuses_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog):
+    # wsgiref refuses a header that only a server may send when it is given the headers, before app() returns,
+    # and so does waitress. The server once sent a 500 of its own for it: the log said 200, and nothing that
+    # was registered with call_on_close() ran.
+    page = 'def main(response):\n    response.headers["Connection"] = "close"\n    return "page"\n'
+    (tmp_path / "site.page.get.py").write_text(page)
+    closed = []
+
+    def app_map_func(response):
+        response.call_on_close(lambda: closed.append("closed"))
+        return tmp_path, "site"
+
+    app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
+    sent, server_errors = io.BytesIO(), io.StringIO()
+    environ = werkzeug.test.EnvironBuilder(path="/").get_environ()
+    wsgiref.handlers.SimpleHandler(io.BytesIO(), sent, server_errors, environ).run(app)
+
+    # the server takes the 500 in place of the response that it refused, and has nothing to report
+    assert sent.getvalue().startswith(b"HTTP/1.0 500 INTERNAL SERVER ERROR\r\n")
+    assert b"<h1>Internal Server Error</h1>" in sent.getvalue()
+    assert b"Connection" not in sent.getvalue()
+    assert server_errors.getvalue() == ""
+    assert closed == ["closed"]
+    assert "Hop-by-hop header" in caplog.text
+    assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
+
+
+# What a handler can set that a server cannot write, as it writes the status and the headers in latin-1. Each is
+# written with escapes, so the handler file is ASCII.
+SETTINGS_THAT_LATIN_1_CANNOT_HOLD = {
+    "a filename in a header": 'response.headers["Content-Disposition"] = "attachment; filename=\\u65e5\\u672c.pdf"',
+    "a status": 'response.status = "200 \\u65e5\\u672c"',
+}
+
+
+@pytest.mark.parametrize("line", SETTINGS_THAT_LATIN_1_CANNOT_HOLD.values(), ids=SETTINGS_THAT_LATIN_1_CANNOT_HOLD)
+def test_response_that_latin_1_cannot_hold_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog, line):
+    # A server finds the character only when it writes the headers, after app() has returned. The client got a
+    # broken response, the log said 200, and the test client saw nothing wrong.
+    (tmp_path / "site.page.get.py").write_text(f"def main(response):\n    {line}\n    return response\n")
+    closed = []
+
+    def app_map_func(response):
+        response.call_on_close(lambda: closed.append("closed"))
+        return tmp_path, "site"
+
+    response = cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client().get("/")
+    response.close()
+
+    assert (response.status_code, "<h1>Internal Server Error</h1>" in response.text) == (500, True)
+    assert "Content-Disposition" not in response.headers
+    assert closed == ["closed"]
+    assert "no server can send a character that latin-1 does not have" in caplog.text
+    assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
+
+
 def test_request_that_nothing_can_answer_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog):
     # werkzeug sends a dictionary of headers as it sends its own kind, but nothing can be copied from it
     page = 'def main(response):\n    response.headers = {"Ran": "page"}\n    1 / 0\n'
@@ -2524,13 +2581,14 @@ def test_name_in_another_letter_case_is_not_found(tmp_path, caplog, url):
     assert response.headers.getlist("Ran") == (["admin-hook"] if url.startswith("/Admin/") else [])
 
 
-def test_site_name_in_another_letter_case_finds_nothing(tmp_path, caplog):
+def test_site_name_in_another_letter_case_names_nothing(tmp_path, caplog):
     _site_with_names_in_mixed_case(tmp_path, caplog)
     (tmp_path / "site.page.get.py").write_text(HOME_PAGE)
     client = cylinder.get_app(lambda request: (tmp_path, "SITE"), log_handler=caplog.handler).test_client()
 
-    assert client.get("/").status_code == 404
-    assert client.get("/Admin/Report").status_code == 404
+    assert client.get("/").status_code == 500
+    assert client.get("/Admin/Report").status_code == 500
+    assert "app_map() returns a site_name that names nothing in" in caplog.text
 
 
 def test_name_is_found_where_its_other_spelling_exists_too(tmp_path, caplog):
@@ -2628,23 +2686,30 @@ SITE_NAMES_THAT_NAME_NOTHING = ["group/site", "group\\site", "site/", "./site", 
 
 
 @pytest.mark.parametrize("site_name", SITE_NAMES_THAT_NAME_NOTHING, ids=repr)
-def test_site_name_that_is_not_the_name_of_a_webapp_in_site_dir_finds_nothing(tmp_path, caplog, site_name):
+def test_site_name_that_names_nothing_in_site_dir_is_an_error_that_names_it(tmp_path, caplog, site_name):
+    # Such a name, misspelled or a path, found nothing. Every URL was a 404, with nothing in the log to say why.
     _site_of(tmp_path, caplog, {
         "webapps.page.get.py": HOME_PAGE,
         "webapps/site.page.get.py": HOME_PAGE,
         "webapps/group/site.page.get.py": HOME_PAGE,
     })
-
     assert _client_for_site(caplog, tmp_path / "webapps", "site").get("/").text == "home"
-    assert _client_for_site(caplog, tmp_path / "webapps", site_name).get("/").status_code == 404
+
+    client = _client_for_site(caplog, tmp_path / "webapps", site_name)
+
+    assert client.get("/").status_code == 500
+    assert client.post("/anything").status_code == 500
+    assert "app_map() returns a site_name that names nothing in" in caplog.text
+    assert f": {site_name!r}\n" in caplog.text
 
 
-def test_site_name_that_is_an_absolute_path_finds_nothing(tmp_path, caplog):
+def test_site_name_that_is_an_absolute_path_names_nothing(tmp_path, caplog):
     _site_of(tmp_path, caplog, {"webapps/site.page.get.py": HOME_PAGE, "elsewhere/site.page.get.py": HOME_PAGE})
 
     client = _client_for_site(caplog, tmp_path / "webapps", str(tmp_path / "elsewhere" / "site"))
 
-    assert client.get("/").status_code == 404
+    assert client.get("/").status_code == 500
+    assert "app_map() returns a site_name that names nothing in" in caplog.text
 
 
 def test_site_name_can_be_a_path(tmp_path, caplog):

@@ -37,8 +37,8 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     could start a site below the hooks at its root, an absolute one served a directory outside `site_dir`,
     and a directory in it could be found in another letter case where the filesystem ignores case. The name
     is now looked up as it is in the listing of `site_dir`, as every other name is looked up in a listing,
-    so a path finds nothing. Webapps in different directories differ in `site_dir`: see
-    [Several sites from one process](routing.md#several-sites-from-one-process).
+    so a path names nothing there, which is a `500`, as below. Webapps in different directories differ in
+    `site_dir`: see [Several sites from one process](routing.md#several-sites-from-one-process).
 -   **A Python file beneath a file server is sent, and a handler file is not.** `static_file` sent no file
     with an extension that Python gives to code. The rule is from the time when a file was sent wherever it
     lay, and it kept a page from loading Python that runs in the browser, as
@@ -86,9 +86,10 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
 -   **A parameter after a `*` is passed in.** `def main(response, *, logger=None)` was given `None`, and
     `def main(*, response)` was a `500`. Parameters are matched by name, so such a parameter is now given
     the value of its name, as any other is.
--   **A `site_dir` that is not a directory is a `500`.** It found nothing, so every URL was a `404`, and
-    the log said nothing of why. A relative path that is read from another working directory is the usual
-    cause. The line in the log now names the path.
+-   **A `site_dir` that is not a directory, or a `site_name` that names nothing in it, is a `500`.** Either
+    found nothing, so every URL was a `404`, and the log said nothing of why. A relative path that is read
+    from another working directory is the usual cause of the first, and a misspelled name of the second.
+    The line in the log now names the path or the name.
 -   **`from cylinder import *` imports `get_app` and `static_file`.** `__all__` lists the names that the
     reference promises. Every other name in the module can change in any release.
 
@@ -110,6 +111,14 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     Werkzeug does, so a redirect that cannot be sent is an error where `abort()` is called: the `500`
     handler answers it, and the late hooks run on it. That goes for a URL with a line break in it too,
     which no header can hold. Such a redirect got a new `500` that had nothing of the response before it.
+-   **A response that the server refuses, or cannot write, is answered by Cylinder.** A server checks the
+    headers when it is given them, and Waitress and wsgiref refuse one that only a server may send, such as
+    `Connection`. A server writes the headers in Latin-1 once Cylinder has returned, and fails on a
+    character that Latin-1 does not have, as in the filename of a download. Either way the server sent a
+    response of its own while Cylinder's log said `200`, and for a header that the server refused, what was
+    registered with `response.call_on_close()` never ran. The test client took both, so the tests of an app
+    passed. Each is now a plain `500`, logged, with its cleanup, as a response that cannot be sent is: see
+    [Cylinder always answers](errors.md#cylinder-always-answers).
 -   **A placeholder that is refused is answered by the files above it.** A second placeholder in one
     directory, or one with the name of another parameter, got a plain `500`: no error handler ran and no
     late hook, so a header that a late hook at the root sets was missing from it. The `500` handler and the
@@ -216,10 +225,12 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
 
 -   The reference says [what is promised](reference.md#what-is-promised): from 1.0, Cylinder follows
     semantic versioning, and what the reference lists is what a release with the same major number keeps.
-    Every other name in `cylinder.py` can change in any release. The security policy says that a security
-    problem is fixed in a new release, and not in older ones. The reference also promises two things that
-    only the guide said: a handler file runs as a new module for every request, and the headers and cookies
-    that were set before an abort stay on the error, except the ones that describe its body.
+    Every other name in `cylinder.py` can change in any release. The `request` and `response` are
+    Werkzeug's, and a release that allows a Werkzeug with a new minor number, which can take away what an
+    earlier one deprecated, has a new minor number itself. The security policy says that a security problem
+    is fixed in a new release, and not in older ones. The reference also promises two things that only the
+    guide said: a handler file runs as a new module for every request, and the headers and cookies that
+    were set before an abort stay on the error, except the ones that describe its body.
 -   Operations says how to
     [send Cylinder's records to the root logger](operations.md#sending-the-records-to-the-root-logger).
     `get_app()` takes off the handlers that were on its logger and keeps its records from going on, so that
@@ -240,6 +251,18 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     is never skipped.
 -   Routing says that the value of a placeholder never holds a slash: the server decodes `%2F` before the
     path is split. It said that the value is the segment that the client sent.
+-   Errors says that an exception that Python raises to stop a program, such as the `SystemExit` of
+    `sys.exit()`, reaches the WSGI server. It said that no exception does.
+-   Static files says that `script.js.br` is `application/javascript` before Python 3.12. It gave
+    `text/javascript` alone.
+-   Routing and Hooks say that an error handler ends in its status. They said that every handler file ends
+    in three parts.
+-   Operations and the security checklist say that Cylinder keeps nothing of one request for the next. They
+    said that it keeps no state between requests, where it keeps the compiled code of handler files and the
+    listings of directories.
+-   The skill file says that `remainder` holds every segment of the path where no page handler serves the
+    URL, as a hook or an error handler then sees it. It said that `remainder` is `[]` unless the handler is
+    a `.tree.` one.
 -   Handlers says when a late hook that reads the body fails: at once where the page handler reads nothing,
     and otherwise on the first request that no page handler read, such as one that an early hook turned
     away. It said that such a hook fails the first time it runs. Handlers and the skill file also say that

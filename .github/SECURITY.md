@@ -13,7 +13,7 @@ Say what you found, how to reproduce it, and which version of Cylinder you saw i
 A security problem is fixed in a new release, and not in older ones. From 1.0, a release with the same
 major number as yours needs no change to an app that uses what the
 [reference](https://plasmacan.github.io/cylinder/reference/#what-is-promised) promises, so upgrade to the
-newest one to get the fix.
+newest one to get the fix. A release that allows a newer Werkzeug says so in its changelog.
 
 ## Securing an app built on Cylinder
 
