@@ -122,13 +122,12 @@ A handler, hook, or error handler is a function named `main()`. It receives the 
 -   `abort(response)`
     [ends the request with the response](errors.md#ending-a-request-with-the-response-itself) as it is: no
     error handler runs for it.
--   `abort()` takes a status that Werkzeug has a class for, a redirect, a status added with `abort_extra`,
-    or any other status from `400` to `599` that an
-    [error handler file answers for the URL](errors.md#custom-status-codes). Anything else is a
-    `LookupError`, which becomes a `500`.
--   The argument after the status is the description of an error, whatever Werkzeug's class for the status
-    takes first, and the URL of a redirect. Anything else that the class of an error takes, such as the
-    `valid_methods` of a `405`, is passed by name.
+-   `abort()` takes a status that Werkzeug has a class for, a redirect, or a status added with
+    [`abort_extra`](errors.md#custom-status-codes). Anything else is a `LookupError`, which becomes a
+    `500`.
+-   The argument after the status is the URL of a redirect, and the description of any other status,
+    whatever its class takes first. Anything else that a class takes, such as the `valid_methods` of a
+    `405`, is passed by name.
 -   An error or a redirect keeps the headers and cookies that were set before it, except the ones that
     describe the body that it replaces: see [What survives an abort](errors.md#what-survives-an-abort).
 -   No parameter affects routing. `remainder` is `[]` for a `.page.` handler.
