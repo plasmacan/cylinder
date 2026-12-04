@@ -72,7 +72,8 @@ Only `str` and `bytes` are accepted. Returning anything else is an error, descri
 ## Handler parameters
 
 A handler names the things it needs as parameters, and Cylinder passes them in by name. The order does not
-matter, and no parameter is required.
+matter, and no parameter is required. A parameter after a `*` is passed in too, and one that takes whatever
+is left over, such as `*args` or `**kwargs`, is passed nothing.
 
 ```python
 def main(request, response, logger, abort):
@@ -242,7 +243,9 @@ in `app_map()`, in early and late [hooks](hooks.md), and in
 [error handlers](errors.md#error-handler-files). Code there cannot read the body through `request.data`,
 `request.form`, `request.files`, `request.get_json()`, or `request.stream` unless it
 [says so first](#when-a-hook-or-an-error-handler-needs-the-body). Reading it raises a `RuntimeError`, so
-the request gets a `500`, and the traceback in the log names the line that read it.
+the request gets a `500`, and the traceback in the log names the line that read it. `request.get_json()`
+looks at the `Content-Type` first: for a body that is not JSON it reads nothing, and raises a `415`, or
+returns `None` with `silent=True`.
 
 Headers, cookies, query parameters, the method, the host, and the path are available everywhere.
 
@@ -257,9 +260,12 @@ The rule does two things:
 -   **Code that reads the body by mistake fails at once.** A body can be read from the connection once. A
     hook that read `request.stream`, or parsed a form that the page handler wanted as bytes, would leave
     the handler with an empty body, and nothing in the handler's file would say why. Under the rule, the
-    first request through such a hook is a `500`, and the log says which line to look at. That is why a
-    late hook is held to the rule on every request, and not only on one that was turned away: a late hook
-    that reads the body fails the first time it runs, and not the first time a stranger is turned away.
+    first request through such a hook is a `500`, and the log says which line to look at. A late hook is
+    held to the rule on every request too, and not only on one that was turned away. It is given what the
+    page handler already read, as [below](#when-a-hook-or-an-error-handler-needs-the-body) says, so it
+    fails at once only where the page handler reads nothing. Where the page handler reads the form, a late
+    hook that reads it too first fails on a request that no page handler read, such as one that an early
+    hook turned away. Test such a hook with a request that is turned away.
 
 The rule is about what your code does with a body, not about receiving it. A WSGI server may take in the
 whole body before it calls the app, as Waitress does, so a limit on its size belongs in the server or the

@@ -51,7 +51,7 @@ conventions you may not want. Cylinder sits between them.
 -   **Shared logic lives in the tree too.** Put an authentication check or a set of headers in one hook
     file and it applies to every page in that directory. Error pages work the same way.
 -   **Small enough to read.** The framework is a single file with
-    [less than 400 lines of code](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py). When
+    [less than 450 lines of code](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py). When
     you want to know what it does, you can read it.
 -   **Nothing to outgrow.** Templates, databases, and sessions come from the libraries you already use, and
     you pass them to your handlers explicitly. Cylinder does not wrap them.

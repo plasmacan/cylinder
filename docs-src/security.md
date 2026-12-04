@@ -104,9 +104,11 @@ Cylinder turns the request down.
 
 Prefer a late hook at the root for headers that must not be missing or changed. It runs last on every
 response that the webapp answers, after every other hook, and it gets the final say over anything they or a
-handler set. No hook runs for a [plain `500`](errors.md#cylinder-always-answers) that is answered before
-the files of the request are known, as for a failure in `app_map()`, so a header that must be on that too
-is set in your proxy.
+handler set. A header that a hook sets is missing from two
+[plain `500`s](errors.md#cylinder-always-answers): one that is answered before the files of the request are
+known, as for a failure in `app_map()`, and one that takes the place of a response that cannot be sent at
+all, such as one with a `Location` that Werkzeug cannot read. A header that must be on those too is set in
+your proxy.
 
 The reverse also applies: a header set before an abort stays on the error response. Do not set
 `Cache-Control: public` or a similar success-only header before the last point where a handler might abort,

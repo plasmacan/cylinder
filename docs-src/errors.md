@@ -16,9 +16,12 @@ def main(request, response, abort):
     return response
 ```
 
-`abort()` is
-[Werkzeug's `abort()`](https://werkzeug.palletsprojects.com/en/stable/exceptions/#simple-aborting). It
-raises an HTTP exception, so nothing after it in the handler runs. It works the same way in hooks.
+`abort()` is the one that Cylinder passes in: Werkzeug's
+[`Aborter`](https://werkzeug.palletsprojects.com/en/stable/exceptions/#simple-aborting), with the
+[redirects](#redirects) and any [custom status codes](#custom-status-codes) added. It raises an HTTP
+exception, so nothing after it in the handler runs. It works the same way in hooks. Code outside a handler
+that needs it is passed it: `werkzeug.exceptions.abort()` knows neither the redirects nor the codes that
+you add, and raises a `LookupError` for them.
 
 Without an error handler file, the client receives Werkzeug's default page for that status:
 
@@ -92,12 +95,13 @@ def main(response, abort):
 Use it where code has to answer a request and cannot do so by returning. An early hook returns to let the
 request go on, so a hook that [answers a request itself](hooks.md#example-answering-a-preflight-request)
 ends it this way. It is also the way to stop with a status that is not an error. `abort(204)` cannot do
-that: Werkzeug has an exception for each error status and for no other, so that call is a `500`.
+that: Werkzeug has no exception for a status that is not an error, so that call is a `500`.
 
-Everything else is as it is for any abort. The early hooks below and the page handler do not run, the
-[error handler file](#error-handler-files) for the status of the response runs if there is one, and the
-late hooks run. The exception that they are given as `e` has no status of its own, so `e.code` is `None`:
-read the status from `response.status_code`.
+Everything else is as it is for any abort, but for one thing. The early hooks below and the page handler do
+not run, and the late hooks do. No [error handler file](#error-handler-files) runs, whatever the status of
+the response: an error handler builds the response for an error, and this one is built already. The
+exception that a late hook is given as `e` has no status of its own, so `e.code` is `None`: read the status
+from `response.status_code`.
 
 ## Error handler files
 
@@ -217,6 +221,7 @@ beyond a failing page handler:
 | The `500` handler itself raises      | A plain `500`. It runs only once                          |
 | A late hook raises                   | A `500`, as above. The late hook is not run a second time |
 | `app_map()` raises an exception      | A plain `500`                                             |
+| `site_dir` is not a directory        | A plain `500`                                             |
 | An extra is refused                  | A plain `500`                                             |
 | A placeholder is refused             | A `500` like any other. No early hook has run             |
 | The response cannot be sent          | A plain `500`, after the late hooks have run              |
@@ -228,8 +233,7 @@ counts as one whose `main()` raises: a file with a syntax error, with an import 
 A plain `500` is Werkzeug's page for the status. It takes the place of the response as any error does, so
 [what survives an abort](#what-survives-an-abort) survives it too. The headers and cookies that were set
 are kept, the late hooks run on it, and whatever was registered with
-[`response.call_on_close()`](composition.md#cleaning-up-after-a-request) still runs. The same goes for an
-error that cannot be answered for another reason, such as a redirect to a location with a line break in it.
+[`response.call_on_close()`](composition.md#cleaning-up-after-a-request) still runs.
 
 `app_map()` runs before Cylinder knows which webapp the request belongs to, so no error handler file or
 hook can run for a failure there. The same goes for [what `app_map()` returns](reference.md#return-values)
@@ -241,8 +245,10 @@ late hooks for the path of the directory that it is in, and for every path above
 error. With two placeholders in `users`, those are the files named `users` and the ones above them.
 
 A response that cannot be sent is found last of all. Werkzeug reads a `Location` as a URL when it writes
-the headers, and refuses one such as `//[`. The late hooks have run by then, so the plain `500` for it has
-nothing of the response but its cleanup.
+the headers, and refuses one such as `//[`. A [redirect](#redirects) is made where `abort()` is called, and
+its URL is read there in the same way, so a redirect that cannot be sent fails there, and is answered as
+any other error. A `Location` that a handler sets itself is read only when the headers are written. The
+late hooks have run by then, so the plain `500` for it has nothing of the response but its cleanup.
 
 What goes wrong after Cylinder has handed the response to the server is the server's to report: a generator
 that [streams a body](operations.md#streaming-a-response) and raises, or a function registered with
@@ -277,6 +283,11 @@ The supported redirect codes are `301`, `302`, `303`, `307`, and `308`.
 A redirect needs somewhere to go. `abort(302)`, or a location that is `None`, empty, or not a `str`, is a
 `500`, and the log says that the redirect has no URL. A browser keeps a `301` as the new address of the
 page, so a redirect that sent the client to a guess could not be taken back.
+
+`abort()` makes the redirect when it is called, and reads the URL as Werkzeug does when it sends the
+response. So a URL that cannot be sent is an error where `abort()` is called: one that Werkzeug cannot
+read, such as `//[`, and one with a line break in it, which no header can hold. Whoever writes a link can
+put either in the `next` of a login form. The `500` handler answers it, and the late hooks run on it.
 
 Redirects do not use error handler files. Cylinder builds the redirect response itself. Late hooks still
 run on it, so they can add headers. A late hook that raises the redirect itself is not run again.
@@ -321,7 +332,8 @@ For a request that ends in an error, Cylinder runs:
 
 When no page handler serves the request, there is nothing to run at step 2, and the error is the `404`,
 `405`, or `501` that Cylinder raises in its place. The early hooks have already run by then. When an early
-hook is what raises the error, the early hooks below it are skipped along with the page handler.
+hook is what raises the error, the early hooks below it are skipped along with the page handler. A
+redirect, and a response that is passed to `abort()`, skip step 3.
 
 Given this layout:
 

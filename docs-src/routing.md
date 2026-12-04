@@ -231,9 +231,10 @@ same route: `/API/v1/users/{user_id}/posts`.
 A placeholder stands for exactly one segment. Nothing in this layout serves `/API/v1/users/123/extra`, so
 it is a [`404`](#when-nothing-matches) without any code.
 
-The value is a string: the segment that the client sent, with its percent-encoding decoded. Cylinder does
-not convert or check it, so `user_id` can be `123`, `abc`, or a thousand characters long. The handler
-decides what is valid.
+The value is a string: one segment of the path, as the server decoded it. The server decodes the whole path
+before Cylinder splits it, so an encoded slash, `%2F`, ends a segment as `/` does, and a value never holds
+a slash. Cylinder does not convert or check the value, so `user_id` can be `123`, `abc`, or a thousand
+characters long. The handler decides what is valid.
 
 Everything else about a file works as it does under an ordinary name. `{user_id}.page.put.py` handles
 another method, `{user_id}.404.py` is an error handler, and `{user_id}.hook.early.py` is a hook for

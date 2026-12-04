@@ -66,6 +66,15 @@ def test_ci_tests_the_oldest_versions_that_the_package_and_the_docs_allow():
     assert f"{oldest_werkzeug} or newer, and older than {first_werkzeug_not_allowed}" in reference
 
 
+def test_ci_tests_every_python_that_the_package_is_listed_for():
+    pyproject = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+    workflow = (REPO / ".github" / "workflows" / "testing.yaml").read_text(encoding="utf-8")
+    listed_pythons = re.findall(r'"Programming Language :: Python :: (\d+\.\d+)"', pyproject)
+
+    assert listed_pythons
+    assert [version for version in listed_pythons if f'"{version}"' not in workflow] == []
+
+
 def test_skill_file_references_every_guide_page():
     skill = (REPO / "docs-src" / "_extra" / "SKILL.md").read_text(encoding="utf-8")
     # The skill file is for building an app. It leaves out the pages that say why to use Cylinder, what

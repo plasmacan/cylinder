@@ -198,17 +198,20 @@ answers before the `404` does, and a header set in a hook is on that `404` too.
     a module by its usual name, so the directory of the project has to be on `sys.path`, as it is when
     `cylinder_main.py` is run or imported from there.
 5.  **Read the request body in a page handler only.** In `app_map()`, in a hook, and in an error handler,
-    reading `request.form`, `request.data`, `request.files`, or `request.get_json()` is a `500`. A request
-    is let in or turned away on its headers, before anything is done with its body. A hook that has to read
-    it, as a check of a CSRF token in a form field does, sets `request.shallow = False` first, after its
-    checks that need no body. An error handler or a late hook can use what the page handler already read.
+    reading `request.form`, `request.data`, or `request.files` is a `500`, and so is `request.get_json()`
+    for a JSON body. For a body that is not JSON, `get_json()` reads nothing: it raises a `415`, or returns
+    `None` with `silent=True`. A request is let in or turned away on its headers, before anything is done
+    with its body. A hook that has to read it, as a check of a CSRF token in a form field does, sets
+    `request.shallow = False` first, after its checks that need no body. An error handler or a late hook
+    can use what the page handler already read, and fails on a request whose body no page handler read,
+    such as one that an early hook turned away.
 6.  **Every hook on the path runs.** A hook for a section adds to the hooks above it and never replaces
     them, so do not repeat the check of a parent hook in a child, and put an exception for part of a
     section in the hook that covers the section. A hook is not named for a method. It runs for every one,
     the `OPTIONS` that a browser sends before a cross-origin request included, and checks `request.method`
     itself where it treats one differently. A hook that answers a request itself, as for that `OPTIONS`,
-    sets the status and the headers on `response` and calls `abort(response)`: no page handler runs, and
-    the late hooks still do.
+    sets the status and the headers on `response` and calls `abort(response)`: no page handler and no error
+    handler runs, and the late hooks still do.
 7.  **Headers and cookies survive `abort()`.** An error or a redirect replaces the status and the body, and
     keeps the headers and cookies that were set before it. Set a header that only suits success, such as
     `Cache-Control: public`, after the last point where the handler might abort. A late hook runs on errors
@@ -274,9 +277,10 @@ def main(request, response, abort, g, sessions):
 
 A page beneath `/admin` then asks for `g` and reads `g.user`.
 
-**Redirect.** `abort(302, "/path")`. The location is a `str` that is not empty, or the redirect is a `500`.
-Never pass a value from the request as the location unchecked: a location that starts with `//` or `/\`
-leaves the site. Encode `request.path` with `urllib.parse.quote()` before putting it in a location.
+**Redirect.** `abort(302, "/path")`. The location is a `str` that is not empty, that Werkzeug can read as a
+URL, and that has no line break, or the redirect is a `500`. Never pass a value from the request as the
+location unchecked: a location that starts with `//` or `/\` leaves the site. Encode `request.path` with
+`urllib.parse.quote()` before putting it in a location.
 
 **Build a JSON API.** Set `response.content_type = "application/json"` once, in `<api>.hook.late.py`, and
 put `json.dumps(...)` in the body in each handler. Read a body with `request.get_json(silent=True)`, which

@@ -72,8 +72,6 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -r requirements.txt
-          sudo apt-get update -y
-          sudo apt-get install -y aspell
 
       - name: test with pre-commit
         # Several hooks fix files in place. Pre-commit fails when a hook changes a file, so in CI
@@ -165,6 +163,38 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install pytest pytest-cov werkzeug
+
+      - name: test with pytest
+        # the documentation is built by the first job, with the pinned tools
+        run: |
+          pytest --deselect tests/_docs_build_test.py::test_docs
+
+  # The Pythons between the oldest and the newest that the package is listed for. What some code does
+  # changes with Python: the design notes record a dataclass that is read in another way on 3.12 than
+  # on 3.15.
+  other_pythons_job:
+    name: Python ${{ matrix.python-version }} job
+    runs-on: ubuntu-latest
+    strategy:
+      # one Python says nothing about another, so a failure on one does not stop the others
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - name: checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        # Only what the tests need, as in the job for the oldest versions. Werkzeug is the one that
+        # requirements.txt pins and the first job tests with, so that Python is what differs here.
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pytest-cov "$(grep -o '^werkzeug==[0-9.]*' requirements.txt)"
 
       - name: test with pytest
         # the documentation is built by the first job, with the pinned tools

@@ -4,9 +4,9 @@ What changed in each release. Entries under a **Changed** heading can affect an 
 upgrade. From 1.0, such a change comes only in a release with a new major number: see
 [what is promised](reference.md#what-is-promised).
 
-## Unreleased
+## 1.0.0
 
-### Changed since 0.8.0
+### Changed in 1.0.0
 
 -   **Cylinder needs Python 3.11 or newer.** It ran on 3.10, which reached the end of its life in October
     2026 and gets no more security fixes. The tools that build and check Cylinder had stopped installing on
@@ -63,7 +63,7 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     `__email__`, `__status__`, `__license__`, and `__copyright__` are gone. The package metadata has the
     authors and the license, and two of the six disagreed with it.
 -   **`cylinder.__version__` is the number alone.** It was `"v0.8.0"`, where the package metadata, and so
-    `pip`, said `0.8.0`. It is now `"0.8.0"`. The tag of a release keeps its `v`.
+    `pip`, said `0.8.0`. It is now `"1.0.0"`. The tag of a release keeps its `v`.
 -   **A redirect needs a URL to send the client to.** `abort(302)` sent the client to `/`, and so did a
     location that was `None`. An empty location was sent as it was, and one in `bytes` was sent as
     `b'/login'`. A browser keeps a `301` as the new address of a page, so such a mistake in a handler could
@@ -79,23 +79,37 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     name of any other parameter that Cylinder passes is.
 -   **A redirect says its status in words.** `str(e)` of a redirect in a late hook was
     `302 HTTPRedirect: /login`, and is now `302 Found: /login`, as `e.name` is `Found`.
+-   **`abort(response)` sends the response as it is.** The error handler file for its status ran, and could
+    replace what was set on it: a page that built a JSON body for a `404` was sent the site's `404` page.
+    No error handler runs for it now, as none runs for a redirect, and the late hooks still do. See
+    [Ending a request with the response itself](errors.md#ending-a-request-with-the-response-itself).
+-   **A parameter after a `*` is passed in.** `def main(response, *, logger=None)` was given `None`, and
+    `def main(*, response)` was a `500`. Parameters are matched by name, so such a parameter is now given
+    the value of its name, as any other is.
+-   **A `site_dir` that is not a directory is a `500`.** It found nothing, so every URL was a `404`, and
+    the log said nothing of why. A relative path that is read from another working directory is the usual
+    cause. The line in the log now names the path.
+-   **`from cylinder import *` imports `get_app` and `static_file`.** `__all__` lists the names that the
+    reference promises. Every other name in the module can change in any release.
 
-### Fixed since 0.8.0
+### Fixed in 1.0.0
 
 -   **A request whose error handling fails keeps its headers, its late hooks, and its cleanup.** Where the
     `500` handler raised, called `abort(500)`, or could not be run, Cylinder sent a new `500` that had
     nothing of the response before it. The headers that hooks had set were gone, no late hook ran, and what
     was registered with `response.call_on_close()` never ran, so a site that closes its database connection
-    that way left one open for each such request. The same happened for a redirect to a location with a
-    line break in it. The `500` now takes the place of the response as any error does, and what the `500`
-    handler itself had set or registered before it failed is kept as well: see
-    [Cylinder always answers](errors.md#cylinder-always-answers).
+    that way left one open for each such request. The `500` now takes the place of the response as any
+    error does, and what the `500` handler itself had set or registered before it failed is kept as well:
+    see [Cylinder always answers](errors.md#cylinder-always-answers).
 -   **A response that cannot be sent is answered by Cylinder.** Werkzeug reads a `Location` as a URL when
     it writes the headers of a response, and raises for one that it cannot read, such as `//[`. That was
     after Cylinder had finished with the request, so the exception went to the WSGI server: nothing was
     logged, and what was registered with `response.call_on_close()` never ran. A redirect to the `next` of
     a login form could be made to do it by whoever wrote the link. Such a response is now a plain `500`,
-    logged, with its cleanup.
+    logged, with its cleanup. A redirect does better. `abort()` makes its response and reads its URL as
+    Werkzeug does, so a redirect that cannot be sent is an error where `abort()` is called: the `500`
+    handler answers it, and the late hooks run on it. That goes for a URL with a line break in it too,
+    which no header can hold. Such a redirect got a new `500` that had nothing of the response before it.
 -   **A placeholder that is refused is answered by the files above it.** A second placeholder in one
     directory, or one with the name of another parameter, got a plain `500`: no error handler ran and no
     late hook, so a header that a late hook at the root sets was missing from it. The `500` handler and the
@@ -166,8 +180,20 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     object that can be called, the message could not be built, and an `AttributeError` took its place. The
     message now starts with the path of the handler file, or with `app_map()`, and asks the function for
     nothing.
+-   **`static_file` takes the `Content-Type` from Python, and not from the machine.** It took the type from
+    what the machine said, which on Windows is the registry, where a program can have named `.mjs`
+    `text/plain`. A browser does not run a module script that is sent as `text/plain`. The type now comes
+    from Python's own table, so a file is sent with the same type on every machine that runs the same
+    Python. Before Python 3.14 that table has no fonts, so a font that Linux gave a type in
+    `/etc/mime.types` is now sent as `application/octet-stream`, which a browser loads as a font all the
+    same: see [Static files](static-files.md#serving-files).
+-   **A request that fails lets go at once of what its handler held.** Its exception was kept with the
+    request, and an exception refers to the frames that it was raised through. So every variable of a
+    handler that raised, a connection from a pool among them, was kept until the garbage collector ran.
+    Where it was measured, five failed requests left five connections out of their pool. In an outage,
+    where every request fails, a pool could run dry.
 
-### Improved since 0.8.0
+### Improved in 1.0.0
 
 -   **Cylinder does three things itself that it asked Werkzeug for.** The development branch of Werkzeug
     3.2, as it stood in December 2026, marks `get_path_info()`, `is_entity_header()`, and
@@ -182,14 +208,18 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     is seen when its warning first appears. The [design notes](design.md#what-is-not-asked-of-werkzeug)
     have the rest.
 -   **The package on PyPI says that it is stable**, and links to the documentation, the changelog, and the
-    issues.
+    issues. Its summary is the line that the README starts with: a small WSGI web framework where the
+    filesystem is the routing table.
+-   **`help(cylinder.get_app)` says what the function does**, and where the reference is.
 
-### Documentation since 0.8.0
+### Documentation in 1.0.0
 
 -   The reference says [what is promised](reference.md#what-is-promised): from 1.0, Cylinder follows
     semantic versioning, and what the reference lists is what a release with the same major number keeps.
     Every other name in `cylinder.py` can change in any release. The security policy says that a security
-    problem is fixed in a new release, and not in older ones.
+    problem is fixed in a new release, and not in older ones. The reference also promises two things that
+    only the guide said: a handler file runs as a new module for every request, and the headers and cookies
+    that were set before an abort stay on the error, except the ones that describe its body.
 -   Operations says how to
     [send Cylinder's records to the root logger](operations.md#sending-the-records-to-the-root-logger).
     `get_app()` takes off the handlers that were on its logger and keeps its records from going on, so that
@@ -200,7 +230,21 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     with any other header a client chooses the ID that its requests are logged under. The
     [security checklist](security.md#behind-a-proxy) says so too.
 -   The contributing guide describes a third job in CI, which runs the tests on Windows and on macOS. The
-    tests for junctions and for names in another letter case ran only on the machine of whoever ran them.
+    tests for junctions and for names in another letter case ran only on the machine of whoever ran them. A
+    fourth job runs them on Python 3.12, 3.13, and 3.14, which the package is listed for and CI had not
+    tested. The guide no longer asks for Java: the linters for HTML, CSS, and JavaScript had nothing to
+    check but placeholder files, and are gone.
+-   Hooks and the security checklist say which response a late hook does not reach: the plain `500` that
+    takes the place of a response that cannot be sent at all. Hooks said that a header set in a late hook
+    is never skipped.
+-   Routing says that the value of a placeholder never holds a slash: the server decodes `%2F` before the
+    path is split. It said that the value is the segment that the client sent.
+-   Handlers says when a late hook that reads the body fails: at once where the page handler reads nothing,
+    and otherwise on the first request that no page handler read, such as one that an early hook turned
+    away. It said that such a hook fails the first time it runs. Handlers and the skill file also say that
+    `request.get_json()` in a hook reads nothing for a body that is not JSON, and raises a `415`.
+-   Errors and redirects says that `abort()` is the one that Cylinder passes in, with the redirects and the
+    codes in `abort_extra`, and not `werkzeug.exceptions.abort()`, which raises a `LookupError` for them.
 -   [Design notes](design.md) is a new page for someone who reads or changes the framework itself. It says
     why the code is written the way it is, with what was measured and what was considered and not done: why
     a name is looked up in a listing, what is kept between requests, and why a handler file is run for
@@ -355,102 +399,6 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     pages, a request took 35% to 37% less time on Linux and 23% less on Windows. How a request is answered
     has not changed, and a handler file still runs for every request.
 
-## 0.6.0
-
-### Changed in 0.6.0
-
--   **The kinds in a filename are words: `page`, `early`, and `late`.** A page handler was named `.ex.`, an
-    early hook `.eh.`, and a late hook `.lh.`, and nothing said what the letters stood for. The kind is now
-    the word this documentation uses for it: `users.page.get.py`, `admin.early.default.py`,
-    `admin.late.default.py`. `.tree.` handlers and error handlers keep their names. **Rename every handler
-    and hook file when you upgrade. A file that keeps its old name is no longer a handler or a hook. It
-    does not run and nothing reports it, so a hook that checks a login would stop checking.** This script
-    renames every such file beneath the directory it is run in:
-
-    ```python
-    # rename_handlers.py: run it once, in the directory that holds your webapps
-    import pathlib
-    import re
-
-    new_kind = {"ex": "page", "eh": "early", "lh": "late"}
-
-    for path in pathlib.Path(".").rglob("*.py"):
-        name = re.sub(r"\.(ex|eh|lh)(\.[^.]+\.py)$", lambda found: f".{new_kind[found[1]]}{found[2]}", path.name)
-        if name != path.name:
-            path.rename(path.with_name(name))
-    ```
-
--   **A file is sent only where a handler sends it.** Every file in a webapp's tree that was not Python
-    used to be public at its own path, as in the directory of a PHP site. A file that landed in the tree by
-    mistake, such as a database, an export, or a template, was sent to anyone who asked for it. No file is
-    sent by itself any more. Cylinder's file server is now an ordinary page handler,
-    `cylinder.static_file`, and a file is sent only beneath a handler file that uses it. **After upgrading,
-    every static file gets a `404` until a handler serves it. For each directory of files for the browser,
-    add `<directory>.tree.get.py` beside it, with the one line `from cylinder import static_file as main`.
-    For a single file such as `robots.txt`, add `robots.txt.page.get.py` beside it with the same line. To
-    serve every file in the site as before, put the line in `<webapp>.tree.get.py`, beside the webapp's
-    directory.** Three things follow from the file server being a page handler. A page handler closer to
-    the URL answers in its place, where a file used to win over every handler. A request with another
-    method gets a `405`, as it does at any other page. And a handler of your own can call `static_file` and
-    change the response it returns, which takes the place of a late hook that has to check the status.
-    `cylinder.DirectFileServe`, which was never documented, is gone. See [Static files](static-files.md).
--   **A request that no page handler serves gets a `404` or a `405`, and no longer a `501`.** A request
-    with any method but `GET` and `HEAD` that no page handler served got `501 Not Implemented`, whether or
-    not anything was at the URL. A `501` is a server error, so a `POST` to a URL that never existed counted
-    against the server in its monitoring, and the response told a client nothing about what the URL does
-    accept. The response now says what is at the URL. If it has no page handler for any method, that is a
-    `404 Not Found`, whatever the method. If it has one for other methods, it is a
-    `405 Method Not Allowed`, and the `Allow` header lists the methods that have a file. `GET` is no
-    exception: a `GET` to a URL that has only a `.post` file used to get a `404`, and now gets a `405`. A
-    method that no file can be named for still gets a `501`. **If a site has an error handler file for
-    `501`, name it for `405`, and check that its `404` handler suits a request with any method. If a test,
-    a client, or a monitor expects one of the old statuses, change what it expects. A `.default` page
-    handler that only calls `abort(405)` can be removed.** See
-    [When nothing matches](routing.md#when-nothing-matches).
--   **Log lines are written by the request, and no longer by a background thread.** Cylinder put every log
-    record on a queue for a background thread to write, so that a slow log handler could not hold up a
-    response. Handing each record to that thread cost more than writing it. Where it was measured, behind
-    an HTTP server on Linux that served one request at a time, a small page was served 10 percent faster
-    without the thread at the `INFO` level and 33 percent faster at `DEBUG`. Each record is now written by
-    the thread that logs it, so the lines of a request are written by the time its response is returned.
-    **`app.wait_for_logs`, `app.log_queue`, and `cylinder.log_queue_length` are gone, and so is the rule
-    that the oldest waiting records are dropped when the queue is full. Remove `app.wait_for_logs = True`
-    from your tests: there is nothing left to wait for. If your `log_handler` is slow, as one that sends
-    each record over the network is, give it a thread of its own, or it holds up every response that
-    logs.** See [A slow log handler](operations.md#a-slow-log-handler).
--   **Every file is found in the listing of its directory.** 0.5.0 began to keep the names in each
-    directory on the way to a URL, and used them to tell a name from the value of a placeholder. Handlers,
-    hooks, error handlers, and static files were still looked for on disk on every request, one possible
-    filename at a time. They are now looked up in the same listings, so a request asks the disk about each
-    directory once, and not about each file that might be in it. Where it was measured, a page three
-    directories down with two hooks above it took a third less time on Linux and half the time on Windows.
-    Which file answers a URL has not changed. What has changed is how far a stale listing reaches. **If a
-    deployment tool puts the modification time of a directory back after adding or removing a file in it,
-    no file it added is found and a file it removed gets a `500`, until that time changes or the app
-    restarts. That used to affect placeholders only. Restart the app after deploying with such a tool.**
-    See [Reloading and restarts](operations.md#reloading-and-restarts).
-
-### Fixed in 0.6.0
-
--   **A handler file saved twice in one second is no longer served from its first save.** Cylinder keeps
-    the compiled code of a handler file until the file's modification time or size changes. Some
-    filesystems keep times in whole seconds, and there a second save in the same second that left the size
-    as it was looked like no change: the old code kept answering until the file was saved again. The code
-    is now kept only once the file's modification time is more than two seconds old, which is the rule the
-    listing of a directory already followed. See
-    [Reloading and restarts](operations.md#reloading-and-restarts).
-
-### Documentation in 0.6.0
-
--   Routing says that [links are passed over](static-files.md#what-is-never-served): nothing is served or
-    run through a symbolic link or a Windows junction. That was already so, and nothing said it. Security
-    adds what follows for [a hook that is a link](security.md#a-hook-runs-for-every-method).
--   [Building a JSON API](json-apis.md#refusing-other-methods) no longer writes a `.default` file for each
-    resource to refuse other methods, because the `405` now needs no code.
--   [Static files](static-files.md) has a page of its own. It holds the sections on caching, compressed
-    files, and what is never served, which were part of Routing, and Routing keeps a short section that
-    points to it. The recipes that set headers on files now call `static_file` from a handler.
-
 ## Older releases
 
-Releases before 0.6.0 are on [a page of their own](changelog-older.md).
+Releases before 0.7.0 are on [a page of their own](changelog-older.md).

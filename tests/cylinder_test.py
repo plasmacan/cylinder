@@ -3,11 +3,13 @@ import concurrent.futures
 import datetime
 import email.utils
 import functools
+import gc
 import importlib.machinery
 import io
 import itertools
 import logging
 import logging.handlers
+import mimetypes
 import os
 import pathlib
 import queue
@@ -15,6 +17,7 @@ import re
 import sys
 import threading
 import time
+import weakref
 
 import pytest
 import werkzeug.exceptions
@@ -494,6 +497,30 @@ def test_call_on_close_runs_once_when_aborting_with_the_response_itself(close_si
     assert close_site.closed == ["/abort_response"]
 
 
+def test_request_that_fails_lets_go_of_what_its_handler_held(tmp_path, caplog):
+    # A connection goes back to its pool when nothing refers to it. An exception refers to the frames of the
+    # code that raised it, so a request that kept its exception would keep the connection out of the pool
+    # until the garbage collector ran: in an outage, where every request fails, the pool runs dry.
+    class Connection:
+        """Stands in for a connection from a pool."""
+
+    held = []
+
+    def checkout():
+        connection = Connection()
+        held.append(weakref.ref(connection))
+        return connection
+
+    page = 'def main(checkout):\n    connection = checkout()\n    raise RuntimeError("the query failed")\n'
+    client = _site_of(tmp_path, caplog, {"site.page.get.py": page}, extras={"checkout": checkout})
+    gc.disable()
+    try:
+        assert client.get("/").status_code == 500
+        assert [ref() for ref in held] == [None]
+    finally:
+        gc.enable()
+
+
 @pytest.mark.parametrize("name", ["main.py", "game/__init__.py", "game/board.PY", "module.pyc", "notes.py.bak"])
 def test_python_file_beneath_a_file_server_is_sent_like_any_other_file(tmp_path, caplog, name):
     # a page that runs python in the browser asks for its scripts and modules by their names
@@ -648,10 +675,19 @@ def test_unknown_parameter_error_does_not_need_main_to_be_a_function(tmp_path, c
     assert f"{path} asks for the parameter 'no_such_parameter'" in caplog.text
 
 
-def test_only_positional_parameters_are_injected(inject_site_client):
+def test_parameters_that_take_what_is_left_over_are_passed_nothing(inject_site_client):
     response = inject_site_client.get("/variadic")
     assert response.status_code == 200
     assert response.data == b"() keyword-default {}"
+
+
+def test_parameter_after_a_star_is_passed_by_name(tmp_path, caplog):
+    # a parameter after "*" can only be passed by name; one with a default keeps it if nothing has its name
+    (tmp_path / "site.page.get.py").write_text(
+        'def main(response, *, request, greeting="hello", logger=None):\n'
+        '    return f"{greeting} {request.path} {logger.name}"\n'
+    )
+    assert _tmp_site_client(tmp_path, caplog).get("/").text == "hello / cylinder"
 
 
 def test_positional_only_parameter_and_one_that_an_inner_function_uses_are_injected(tmp_path, caplog):
@@ -939,6 +975,15 @@ def test_compressed_archive_is_treated_like_any_other_compressed_file(static_sit
     response = static_site_client.get("/bundle.tar.gz")
     assert response.headers["Content-Type"] == "application/x-tar"
     assert response.headers["Content-Encoding"] == "gzip"
+
+
+def test_file_is_sent_with_the_type_that_python_gives_it_whatever_the_machine_says(tmp_path, caplog, monkeypatch):
+    # The functions of mimetypes add what the machine says, such as the windows registry, where a program can
+    # have named .mjs text/plain. A browser does not run a module script that is sent as text/plain.
+    monkeypatch.setattr(mimetypes, "guess_type", lambda *args, **kwargs: ("text/plain", None))
+    client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, "site/app.mjs": "export {}"})
+
+    assert client.get("/app.mjs").headers["Content-Type"].split(";")[0] == "text/javascript"
 
 
 def test_handler_can_serve_a_compressed_archive_as_a_download(static_site_client):
@@ -1295,6 +1340,29 @@ def test_late_hook_is_passed_the_exception_that_the_response_is_for(tmp_path, ca
     saw = [client.open("/", method=method).headers["Late-Hook-Saw"] for method in ("GET", "POST", "PUT")]
 
     assert saw == ["None", "400", "410"]
+
+
+def test_response_that_ends_a_request_is_sent_as_it_is_where_its_status_has_an_error_handler(tmp_path, caplog):
+    # a page that builds its own error, as an API does with a JSON body, is not given the site's error page
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": (
+            "def main(response, abort):\n"
+            "    response.status_code = 404\n"
+            '    response.data = "no such user"\n'
+            "    abort(response)\n"
+        ),
+        "site.404.py": "def main():\n    return \"the site's 404 page\"\n",
+        "site.hook.late.py": (
+            'def main(response, e):\n    response.headers["Late-Hook-Saw"] = str(e.code)\n    return response\n'
+        ),
+    })
+
+    response = client.get("/")
+
+    assert (response.status_code, response.text) == (404, "no such user")
+    # the late hooks still run on it, and the error handler is there for every other 404
+    assert response.headers["Late-Hook-Saw"] == "None"
+    assert client.get("/nowhere").text == "the site's 404 page"
 
 
 def test_exception_in_app_map_is_contained_and_logged(caplog):
@@ -2137,10 +2205,6 @@ WAYS_THAT_ERROR_HANDLING_FAILS = {
         "site.page.get.py": PAGE_THAT_FAILS,
         "site.500.py": FILE_THAT_FAILS_OUTSIDE_MAIN,
     },
-    # werkzeug refuses a header with a line break in it, so the redirect cannot be made
-    "a redirect is to a location that no header can hold": {
-        "site.page.get.py": 'def main(abort):\n    abort(302, "/a\\nb")\n',
-    },
 }
 
 
@@ -2185,17 +2249,36 @@ def main(response, closed):
     assert closed == ["500 handler"]
 
 
-# Werkzeug reads a Location as a URL when it writes the headers of a response, which is after every hook
-# has run, and refuses one whose host it cannot read. Each of these starts with a slash, as a check on the
-# "next" of a login form asks.
-PAGES_WITH_A_RESPONSE_THAT_CANNOT_BE_SENT = {
-    "a redirect": 'def main(abort):\n    abort(302, "//[")\n',
-    "a header": 'def main(response):\n    response.headers["Location"] = "//[::bad"\n    return response\n',
+# URLs that a redirect cannot be sent to. Werkzeug reads a Location as a URL when it writes the headers of a
+# response, which is after every hook has run, and refuses one whose host it cannot read. No header can hold a
+# line break. Each of these starts with a slash, as a check on the "next" of a login form asks.
+URLS_THAT_CANNOT_BE_SENT = {
+    "a host that werkzeug cannot read": '"//["',
+    "a line break": '"/a\\nb"',
+    "a carriage return": '"/a\\rb"',
 }
 
 
-@pytest.mark.parametrize("page", PAGES_WITH_A_RESPONSE_THAT_CANNOT_BE_SENT.values(), ids=PAGES_WITH_A_RESPONSE_THAT_CANNOT_BE_SENT)
-def test_response_that_cannot_be_sent_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog, page):
+@pytest.mark.parametrize("url", URLS_THAT_CANNOT_BE_SENT.values(), ids=URLS_THAT_CANNOT_BE_SENT)
+def test_redirect_to_a_url_that_cannot_be_sent_is_an_error_where_abort_is_called(tmp_path, caplog, url):
+    # found when the response was made or sent, it was a bare 500 that the 500 handler did not answer; found by
+    # abort(), it is a 500 like any other
+    client = _site_of(tmp_path, caplog, {
+        "site.hook.early.py": _hook("root-early"),
+        "site.page.get.py": f"def main(abort):\n    abort(302, {url})\n",
+        "site.500.py": SORRY_500_HANDLER,
+        "site.hook.late.py": _hook("root-late"),
+    })
+
+    response = client.get("/")
+
+    assert (response.status_code, response.text, response.headers.get("Location")) == (500, "sorry", None)
+    assert response.headers.getlist("Ran") == ["root-early", "root-late"]
+    assert "ValueError" in caplog.text
+
+
+def test_response_that_cannot_be_sent_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog):
+    page = 'def main(response):\n    response.headers["Location"] = "//[::bad"\n    return response\n'
     (tmp_path / "site.page.get.py").write_text(page)
     closed = []
 
@@ -2626,13 +2709,18 @@ def test_webapps_in_different_directories_differ_in_site_dir_as_the_guide_shows(
     assert [app.test_client().get("/", base_url=f"http://{host}").text for host in hosts] == ["foo", "bar", "bar"]
 
 
-def test_site_dir_that_is_not_a_directory_finds_nothing(tmp_path, caplog):
+def test_site_dir_that_is_not_a_directory_is_an_error_that_names_it(tmp_path, caplog):
+    # A relative site_dir that is read from another working directory finds nothing. Every URL was a 404,
+    # with nothing in the log to say why.
     (tmp_path / "a_file").write_text("")
 
     for site_dir in (tmp_path / "missing", tmp_path / "a_file"):
+        caplog.clear()
         client = _client_for_site(caplog, site_dir, "site")
-        assert client.get("/").status_code == 404, site_dir
-        assert client.post("/anything").status_code == 404, site_dir
+        assert client.get("/").status_code == 500, site_dir
+        assert client.post("/anything").status_code == 500, site_dir
+        assert "app_map() returns a site_dir that is not a directory" in caplog.text
+        assert site_dir.name in caplog.text
 
 
 SITE_WITH_ONE_SPELLING_PER_URL = {

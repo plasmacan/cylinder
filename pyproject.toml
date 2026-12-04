@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cylinder"
 dynamic = ["version"]
-description = "A web application micro framework based on werkzeug"
+description = "A small WSGI web framework where the filesystem is the routing table"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = "Apache-2.0"
 requires-python = ">=3.11"
@@ -50,7 +50,7 @@ line-length = 107 # 107 is the Github diff-view line-wrap limit on a 1080 monito
 exclude = [
     "tests/*",
     "test_sites/*",
-	".ci-tools/*"
+    ".ci-tools/*"
 ]
 
 [tool.ruff.lint]
@@ -75,7 +75,6 @@ ignore = [
     "PLW1510", # subprocess-run-check
 ]
 dummy-variable-rgx = "_$|dummy"
-task-tags = ["FIXME", "XXX", "TODO"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
@@ -90,24 +89,3 @@ max-statements = 70
 max-public-methods = 20
 max-bool-expr = 5
 max-nested-blocks = 5
-
-[tool.ruff.lint.isort]
-known-first-party = ["cylinder"]
-
-[tool.coverage.run]
-source = ["."]
-omit = [
-    "tests/*",
-    "*/__pycache__/*",
-    "*.html",
-    "*.txt"
-]
-
-[tool.coverage.report]
-exclude_lines = [
-    "pragma: no cover",
-    "def __repr__",
-    "raise AssertionError",
-    "raise NotImplementedError",
-    "if __name__ == .__main__.:"
-]

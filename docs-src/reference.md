@@ -78,13 +78,14 @@ the files beside it whose names start with `webapp1.`
 2.  The early hooks run, from the site root down to the URL.
 3.  The page handler runs. If no page handler serves the request, a `404`, `405`, or `501` is raised here.
 4.  If anything raised an HTTP error, the matching error handler runs. An uncaught exception is a `500`,
-    and its traceback is logged first.
+    and its traceback is logged first. A redirect and `abort(response)` have no error handler.
 5.  The late hooks run, from the URL back up to the site root.
 6.  The response is sent.
 7.  Functions registered with `response.call_on_close()` run.
 
 A file is run from its first line when its turn comes, and not before. So none of the code in a page
-handler's file runs for a request that an early hook turned away: see
+handler's file runs for a request that an early hook turned away. Each request runs a handler file as a new
+module, so nothing at the top of one is shared between requests: see
 [What belongs at the top of a handler file](handlers.md#what-belongs-at-the-top-of-a-handler-file).
 
 ## Handler parameters
@@ -103,9 +104,13 @@ A handler, hook, or error handler is a function named `main()`. It receives the 
 | placeholder  | The URL segment that a placeholder on the path stands for, as a `str`                  |
 | extras       | Any key of the dictionary returned as the third value from `app_map()`                 |
 
--   Parameters are matched by name, in any order. None is required.
+-   Parameters are matched by name, in any order. None is required. A parameter after a `*` is passed by
+    name, and `*args` and `**kwargs` are passed nothing.
 -   `abort(response)`
-    [ends the request with the response](errors.md#ending-a-request-with-the-response-itself) as it is.
+    [ends the request with the response](errors.md#ending-a-request-with-the-response-itself) as it is: no
+    error handler runs for it.
+-   An error or a redirect keeps the headers and cookies that were set before it, except the ones that
+    describe the body that it replaces: see [What survives an abort](errors.md#what-survives-an-abort).
 -   No parameter affects routing. `remainder` is `[]` for a `.page.` handler.
 -   Asking for a name that is not available raises `TypeError`, unless the parameter has a default value.
 -   `app_map()` can ask for `request`, `response`, `logger`, `abort`, and `request_id`.
@@ -128,7 +133,8 @@ See [Handlers](handlers.md#handler-parameters).
 of what it returned.
 
 -   `site_dir` is the directory that holds the webapps: an absolute path, or one relative to the working
-    directory. A `str` or a `pathlib.Path`.
+    directory. A `str` or a `pathlib.Path`. One that is not a directory is a `ValueError`, which becomes a
+    `500`, and its line in the log names the path.
 -   `site_name` is the name of the webapp: one name, and not a path. It is looked up in `site_dir` as it
     is, so a path finds nothing. The directories on the way to the webapp go into `site_dir`.
 -   `extras` is a dictionary of [extra parameters](composition.md#extra-parameters-on-main), or `None`.
@@ -180,6 +186,7 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 | `500`                      | An uncaught exception, an invalid return value, or an unavailable parameter |
 | `500`                      | Two placeholders in one directory, or one with the name of a parameter      |
 | `500`                      | An extra from `app_map()` with the name of a built-in parameter             |
+| `500`                      | A `site_dir` from `app_map()` that is not a directory                       |
 | `500`                      | `app_map()`, a hook, or an error handler reads the body without opting in   |
 | `404`                      | The URL has no page handler for any method, or `static_file` has no file    |
 | `405`                      | The URL has one, but not for the method of the request                      |
@@ -188,7 +195,8 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 | others                     | Whatever a handler passes to `abort()`                                      |
 
 Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`. Each needs the URL to send the
-client to, as a `str`: without one, the redirect is a `500`.
+client to, as a `str`: without one, with one that Werkzeug cannot read, such as `//[`, or with a line break
+in it, the redirect is a `500`.
 
 ## Requirements
 
