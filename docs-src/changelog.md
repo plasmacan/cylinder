@@ -288,7 +288,9 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     how a hook passes data to a page or answers a request itself, how to make the errors of an API JSON,
     and what Cylinder leaves to other libraries. It no longer says that a file with the name a hook once
     had is an error, which has not been true since such a file became a file like any other, and it no
-    longer links to the design notes and the changelogs, which no app needs.
+    longer links to the design notes and the changelogs, which no app needs. AI assistants no longer says
+    what is in the skill file, or lists the raw Markdown of each page: the skill file links the pages that
+    an app needs.
 -   Errors and redirects says that `abort()` can be given
     [the response itself](errors.md#ending-a-request-with-the-response-itself), which ends a request with a
     response of your own making. Nothing said so. Hooks has

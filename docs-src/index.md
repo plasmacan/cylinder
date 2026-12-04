@@ -204,8 +204,7 @@ wait, and a process for each core.
 ## Using Cylinder with an AI coding assistant
 
 Cylinder publishes a [skill file](https://plasmacan.github.io/cylinder/SKILL.md) that teaches an AI coding
-assistant how to write Cylinder apps. [AI assistants](ai-assistants.md) explains what it is and how to
-install it.
+assistant how to write Cylinder apps. [AI assistants](ai-assistants.md) says how to install it.
 
 ## About the project
 
