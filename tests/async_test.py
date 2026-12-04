@@ -292,7 +292,8 @@ def test_streamed_body_is_made_on_a_worker_thread_and_closed_once_it_has_been_se
     app = cylinder.get_asgi_app(lambda: (tmp_path, "site", {"events": events}), log_handler=caplog.handler)
 
     async def receive():
-        raise AssertionError("the page reads no body")
+        # the page reads no body, and the client stays until it has all of the response
+        await asyncio.Future()
 
     async def send(message):
         events.append(("sent", message.get("body")))
@@ -322,6 +323,7 @@ async def _serve_counting_turns(app, scope):
     turns is how many times the event loop had run another task before the message was sent.
     """
     turns, sent = 0, []
+    request = [{"type": "http.request", "body": b"", "more_body": False}]
 
     async def take_turns():
         nonlocal turns
@@ -330,7 +332,8 @@ async def _serve_counting_turns(app, scope):
             turns += 1
 
     async def receive():
-        return {"type": "http.request", "body": b"", "more_body": False}
+        # the client stays until it has all of the response
+        return request.pop() if request else await asyncio.Future()
 
     async def send(message):
         sent.append((turns, message))
@@ -363,3 +366,113 @@ def test_body_ends_as_soon_as_the_client_has_all_of_it(tmp_path, caplog, method,
     assert (start["status"], len(b"".join(message["body"] for _, message in body))) == (status, length)
     (turns_before_end, _), (turns_at_end, end) = sent[-2:]
     assert (end["more_body"], turns_at_end) == (False, turns_before_end)
+
+
+def test_header_with_an_underscore_in_its_name_is_dropped_as_a_wsgi_server_drops_it(tmp_path, caplog):
+    # A proxy that replaces the X-Real-Ip that a client sends leaves X_Real_Ip alone. In the WSGI environment
+    # the two are one name, and the client's value was read as part of the proxy's.
+    page = "def main(request):\n    return request.headers['X-Real-Ip'] + '|' + request.content_type\n"
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": page})
+    headers = [
+        (b"host", b"example.com"), (b"x-real-ip", b"203.0.113.9"), (b"x_real_ip", b"6.6.6.6"),
+        (b"content-type", b"text/plain"), (b"content_type", b"text/html"),
+    ]
+
+    status, _, body = asyncio.run(_serve(app, _scope(headers=headers)))
+
+    assert (status, body) == (200, b"203.0.113.9|text/plain")
+
+
+@pytest.mark.usefixtures("protocol")
+def test_body_that_is_handed_on_as_it_was_set_can_be_any_iterable(tmp_path, caplog):
+    # with direct_passthrough, Werkzeug gives the server the body as it was set: a list has no close()
+    page = "def main(response):\n    response.response = [b'first ', b'second']\n    response.direct_passthrough = True\n    return response\n"
+    client = _app(tmp_path, caplog, {"site.page.get.py": page}).test_client()
+
+    assert client.get("/").data == b"first second"
+
+
+PAGE_THAT_STREAMS_WHAT_IT_READS = """def main(request, response):
+    def body():
+        yield request.stream.read()
+    response.response = body()
+    return response
+"""
+
+
+def test_streamed_body_reads_the_request_body_under_wsgi_only(tmp_path, caplog, protocol):
+    client = _app(tmp_path, caplog, {"site.page.post.py": PAGE_THAT_STREAMS_WHAT_IT_READS}).test_client()
+
+    if protocol == "wsgi":
+        assert client.post("/", data=b"the body").data == b"the body"
+    else:
+        # Once the response has started, what is left of the body is received only to learn when the client
+        # leaves, and is not kept: kept, a large body sent to any streamed page would fill the memory.
+        with pytest.raises(RuntimeError, match="once its response has started"):
+            client.post("/", data=b"the body")
+
+
+PAGE_THAT_COUNTS_WHAT_IT_MAKES = """def main(response, made, headers):
+    def body():
+        try:
+            while True:
+                made.append(len(made) + 1)
+                yield b"abc"
+        finally:
+            made.append("closed")
+    response.response = body()
+    response.headers.update(headers)
+    return response
+"""
+
+
+def _counting_app(tmp_path, caplog, length=None):
+    """Return (app, made): the app of get_asgi_app() for a page that streams for ever, and what it has made."""
+    (tmp_path / "site.page.get.py").write_text(PAGE_THAT_COUNTS_WHAT_IT_MAKES)
+    made = []
+    headers = {"Content-Length": length} if length else {}
+    app_map = lambda: (tmp_path, "site", {"made": made, "headers": headers})  # noqa: E731
+    return cylinder.get_asgi_app(app_map, log_handler=caplog.handler), made
+
+
+async def _serve_stream(app, leave_after=None):
+    """Answer a GET as an ASGI server does, and return the bodies of the messages that the app sent after the start.
+
+    The client stays until the response has been sent, or leaves once it has been sent leave_after chunks. A
+    server says that it has gone only once it has.
+    """
+    sent, left = [], asyncio.Event()
+    request = [{"type": "http.request", "body": b"", "more_body": False}]
+
+    async def receive():
+        if request:
+            return request.pop()
+        await left.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+        if len(sent) - 1 == leave_after:
+            left.set()
+
+    await asyncio.wait_for(app(_scope(), receive, send), timeout=10)
+    return [message["body"] for message in sent[1:]]
+
+
+def test_no_more_of_a_body_is_made_than_its_content_length_asks_for(tmp_path, caplog):
+    # Chunks of three bytes reach a Content-Length of four in two, which go past it. The server is given what
+    # was made, and reports that the body is longer than it said, as Uvicorn does.
+    app, made = _counting_app(tmp_path, caplog, length="4")
+
+    assert asyncio.run(_serve_stream(app)) == [b"abc", b"abc", b""]
+    assert made == [1, 2, "closed"]
+
+
+def test_streamed_body_stops_and_is_closed_when_the_client_leaves(tmp_path, caplog):
+    # Uvicorn takes what is sent to a client that has gone without a word, and an endless stream was made for
+    # ever. Only receive() says that the client has gone: the chunk that was being made then is the last.
+    app, made = _counting_app(tmp_path, caplog)
+
+    # no end is sent to a client that has gone
+    assert asyncio.run(_serve_stream(app, leave_after=3)) == [b"abc"] * 4
+    assert made == [1, 2, 3, 4, "closed"]

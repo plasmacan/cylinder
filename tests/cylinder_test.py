@@ -30,7 +30,7 @@ from types import SimpleNamespace
 # every test runs against the app of get_app() and against the app of get_asgi_app(): see conftest.py
 pytestmark = pytest.mark.usefixtures("protocol")
 
-HOME_PAGE ='def main():\n    return "home"\n'
+HOME_PAGE = 'def main():\n    return "home"\n'
 PAGE_THAT_SHOWS_REMAINDER = 'def main(remainder):\n    return "saw " + "/".join(remainder)\n'
 PAGE_THAT_FAILS = "def main():\n    return 1 / 0\n"
 SORRY_500_HANDLER = 'def main():\n    return "sorry"\n'

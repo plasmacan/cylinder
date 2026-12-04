@@ -180,6 +180,11 @@ The same goes for the header named in `request_id_header`. Name one only if your
 [replaces what a client sends in it](operations.md#request-ids), or a client chooses the ID that its
 requests are logged under.
 
+A proxy that replaces a header such as `X-Real-Ip` leaves `X_Real_Ip` alone, and to a WSGI app the two are
+one name. Waitress, Gunicorn, and Werkzeug's development server drop a header whose name has an underscore,
+and so does [`get_asgi_app()`](deployment.md#running-under-an-asgi-server). Check that any other server you
+use does too.
+
 Terminate HTTPS at the proxy or the server. Cylinder does not handle TLS.
 
 A rule in the proxy that names a path, such as one that keeps `/admin` to an office network, holds only if

@@ -179,11 +179,14 @@ def get_asgi_app(
 
         response, chunks = await respond(request, start, call)
         try:
-            await send_body(request, response, chunks, send)
+            await send_body(request, response, chunks, send, body)
         finally:
             # ASGI has no step in which the server closes the response, so what was registered with
-            # call_on_close() runs once the body has been sent
-            await asyncio.to_thread(chunks.close)
+            # call_on_close() runs once the body has been sent. A body that has no close(), as a list that
+            # direct_passthrough hands on as it is, has nothing to run (PEP 3333).
+            close = getattr(chunks, "close", None)
+            if close:
+                await asyncio.to_thread(close)
 
     app.logger = logger
     app.test_client = lambda: werkzeug.test.Client(served_as_wsgi(app))
@@ -340,25 +343,36 @@ def run_in_one_step(coroutine):
     raise AssertionError("respond() waited for something under WSGI")
 
 
-async def send_body(request, response, chunks, send):
+async def send_body(request, response, body, send, received):
     """Send the body of a response to an ASGI server, a chunk at a time.
 
     A body that is in memory is sent from the event loop. Any other is made by code of the webapp, such as a
-    generator that reads a file, and each of its chunks is made on a worker thread. No more of a body is
-    asked for once the client has all of it, and its end is sent at once, before a client that has it all
+    generator that reads a file, and each of its chunks is made on a worker thread, while the event loop
+    watches for the client to leave: see ReceivedBody.watch_for_disconnect(). No more of a body is asked for
+    once the client has gone, or has all of it. Then its end is sent at once, before a client that has it all
     can close the connection: at its Content-Length, where PEP 3333 asks a WSGI server to stop, and at the
     start where HTTP has no body.
     """
     status = response.status_code
     has_body = request.method != "HEAD" and status >= 200 and status not in (204, 304)  # noqa: PLR2004
     length, sent = response.content_length if has_body else 0, 0
-    while sent != length:
-        chunk = next(chunks, None) if response.is_sequence else await asyncio.to_thread(next, chunks, None)
-        if chunk is None:
-            break
-        sent += len(chunk)
-        await send({"type": "http.response.body", "body": chunk, "more_body": True})
-    await send({"type": "http.response.body", "body": b"", "more_body": False})
+    # a WSGI body is any iterable, such as a list that direct_passthrough hands on as it is
+    chunks = iter(body)
+    gone = None if response.is_sequence else received.watch_for_disconnect()
+    try:
+        while length is None or sent < length:
+            if gone and gone.done():
+                # nothing more is sent to a client that has gone; a watch that failed raises here
+                return gone.result()
+            chunk = next(chunks, None) if gone is None else await asyncio.to_thread(next, chunks, None)
+            if chunk is None:
+                break
+            sent += len(chunk)
+            await send({"type": "http.response.body", "body": chunk, "more_body": True})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+    finally:
+        if gone:
+            gone.cancel()
 
 
 class ReceivedBody(io.RawIOBase):
@@ -366,7 +380,7 @@ class ReceivedBody(io.RawIOBase):
 
     Code on a worker thread reads the body as it arrives: a read that finds nothing left waits while the
     event loop receives the next part. Code on the event loop cannot wait for it, so it reads only what
-    receive_all() received before it ran.
+    receive_all() received before it ran. Once a streamed response is being sent, nothing more can be read.
     """
 
     def __init__(self, receive):
@@ -376,6 +390,7 @@ class ReceivedBody(io.RawIOBase):
         # what has arrived and has not been read, in the parts that it arrived in
         self.parts = deque()
         self.more_body = True
+        self.is_watched = False
 
     def readable(self):
         return True
@@ -386,6 +401,11 @@ class ReceivedBody(io.RawIOBase):
                 raise RuntimeError(
                     "async code cannot wait for the body of a request to arrive. Cylinder receives all of it "
                     "before an async page handler runs; a hook or an error handler that reads it must be sync"
+                )
+            if self.is_watched:
+                raise RuntimeError(
+                    "under ASGI, the body of a request cannot be read once its response has started, when "
+                    "what is left of it is received only to learn when the client leaves; read it in main()"
                 )
             asyncio.run_coroutine_threadsafe(self.receive_part(), self.loop).result()
         if not self.parts:
@@ -408,6 +428,22 @@ class ReceivedBody(io.RawIOBase):
     async def receive_all(self):
         while self.more_body:
             await self.receive_part()
+
+    def watch_for_disconnect(self):
+        """Return a task that is done once the client has gone.
+
+        Only receive() says so: Uvicorn takes what is sent to a client that has gone without a word. What
+        arrives of the body until then is thrown away, and not kept for code that could read it later. Kept,
+        a large body sent with a GET for a static file would fill the memory.
+        """
+        self.is_watched = True
+
+        async def wait_for_disconnect():
+            # what the client sends of the body comes first, and the message that says it has gone last
+            while (await self.receive())["type"] != "http.disconnect":
+                pass
+
+        return asyncio.create_task(wait_for_disconnect())
 
 
 def environ_of(scope, body):
@@ -436,7 +472,12 @@ def environ_of(scope, body):
     if scope.get("server"):
         environ["SERVER_NAME"], environ["SERVER_PORT"] = scope["server"][0], str(scope["server"][1])
     for name, raw_value in scope["headers"]:
-        key = name.decode("latin1").upper().replace("-", "_")
+        key = name.decode("latin1").upper()
+        # A name with an underscore is dropped, as WSGI servers drop it. Here it would be the same as the name
+        # with a dash, and a client could send X_Real_Ip beside the X-Real-Ip that a proxy replaces.
+        if "_" in key:
+            continue
+        key = key.replace("-", "_")
         key = key if key in ("CONTENT_TYPE", "CONTENT_LENGTH") else f"HTTP_{key}"
         value = raw_value.decode("latin1")
         # A header that comes more than once is joined into one, as a WSGI server joins it. Cookies are
@@ -456,11 +497,16 @@ def served_as_wsgi(asgi_app):
 
     def wsgi_app(environ, start_response):
         stream = werkzeug.wsgi.get_input_stream(environ)
-        chunks, is_started = [], False
+        chunks, is_started, has_ended = [], False, False
 
         async def receive():
+            nonlocal has_ended
+            # After the body, a server says that the client has gone, once it has. This client never goes.
+            if has_ended:
+                await asyncio.Future()
             body = stream.read(65536)
-            return {"type": "http.request", "body": body, "more_body": bool(body)}
+            has_ended = not body
+            return {"type": "http.request", "body": body, "more_body": not has_ended}
 
         async def send(message):
             nonlocal is_started

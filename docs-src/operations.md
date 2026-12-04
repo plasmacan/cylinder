@@ -243,7 +243,8 @@ If the generator uses a resource that must be released afterwards, register the 
 has been sent, or release it in a `finally` in the generator. Do not put it after the last `yield`: where
 the response has a `Content-Length`, a server may stop asking for more once it has sent that much, as PEP
 3333 asks of a WSGI server and as Cylinder's [ASGI app](deployment.md#running-under-an-asgi-server) does.
-The generator is closed then, so its `finally` still runs.
+The generator is closed then, so its `finally` still runs. It is closed as well when the client leaves: a
+WSGI server learns that when it cannot write, and the ASGI app when the server says so.
 
 A generator runs after Cylinder has answered. An exception in it is not a `500`, because the status has
 been sent: no error handler runs, Cylinder does not log it, and the server reports it. The line that
@@ -270,7 +271,10 @@ def main(request, response):
 
 `request.data`, `request.form`, and `request.get_json()` read and buffer the whole body. To stream, use
 `request.stream` and none of those. Under ASGI, write such a page as a plain function: an
-[async page handler](handlers.md#async-handlers) is given the whole body, received into memory.
+[async page handler](handlers.md#async-handlers) is given the whole body, received into memory. Under ASGI,
+read the body in `main()` as well, and not in the generator of a streamed response: once the response has
+started, what is left of the body is received only to learn when the client leaves, and a read raises a
+`RuntimeError`.
 
 ## Thread safety
 

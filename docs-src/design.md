@@ -59,7 +59,19 @@ would have had to be made twice. The whole suite runs against both apps, which h
     and the end is sent before the event loop runs anything else. Which statuses have no body is HTTP's
     rule, which Werkzeug applies as well when it makes the body. Asking for each chunk before the one
     before it was sent would also have sent the end in time, but would have held back every chunk of a
-    stream until the next was made.
+    stream until the next was made. A body that is longer than its `Content-Length` is not cut: the server
+    is given what was made, and reports it, as Uvicorn does.
+-   **Under ASGI, a streamed body stops when the client leaves.** Uvicorn takes what is sent to a client
+    that has gone without a word, so an endless stream was made for ever, holding a worker thread, and
+    Uvicorn could not shut down. Only `receive()` says that the client has gone, so the event loop waits on
+    it while a worker thread makes each chunk, and the body is closed once it says so. A WSGI server learns
+    it when a write fails. What arrives of the request body during the watch is thrown away: kept for a
+    generator that might read it, a large body sent with a `GET` for a static file would fill the memory.
+    So under ASGI the body is read in `main()`, and a generator that reads it raises. A body that is in
+    memory is sent without the watch.
+-   **Under ASGI, a header whose name has an underscore is dropped**, as Waitress, Gunicorn, and Werkzeug's
+    development server drop it. In the WSGI environment `X_Real_Ip` and `X-Real-Ip` are one name, so a
+    client could add its own value to a header that the proxy replaces.
 -   **An async page handler is given the whole body.** Werkzeug reads a body as a file, with no `await`, so
     code on the event loop cannot wait for it. Before a page is the one place where Cylinder knows that the
     body may be read.
