@@ -168,8 +168,10 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
     they carry the version.
 3.  Merge that change to `main`, and wait for the testing workflow to pass there. That run is the only one
     of the merged commit, and the only one on macOS. The release workflow runs no tests.
-4.  Publish a GitHub release whose tag is that version with a `v` before it, such as `v0.3.0`. The release
-    workflow checks that the tag matches `__version__`, then uploads to Test PyPI and to PyPI.
+4.  Publish a GitHub release whose tag is that version with a `v` before it, such as `v0.3.0`, made on
+    `main`. The release workflow checks that the tag matches `__version__`, then uploads to Test PyPI and
+    to PyPI. It publishes the commit that the tag is on, whatever branch that is: GitHub has no branch
+    filter for a release.
 
 A tag on its own does not publish anything; the workflow runs when a release is published. The README at
 that commit becomes the project description on PyPI and cannot be changed afterwards.
