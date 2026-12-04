@@ -5,7 +5,6 @@ standards. This is enforced in CI, but should be set up locally as well.
 
 Minimum system requirements are:
 
--   Java 8+
 -   Ruby 2.7+
 -   Python 3.12+
 
@@ -78,6 +77,13 @@ That job is also how a new Werkzeug is noticed. `pyproject.toml` allows none tha
 on, and the third job installs the newest there is, whether `pyproject.toml` allows it or not. Once the
 tests pass there on a new minor release, raise the upper bound in `pyproject.toml` and in the reference.
 
+A fourth job runs the tests on each Python between the oldest and the newest that the package is listed
+for: 3.12, 3.13, and 3.14. What some code does changes with Python, as the
+[design notes](../design.md#a-handler-file-as-a-module) record for a dataclass. The job installs what the
+tests need, with the Werkzeug that `requirements.txt` pins, so that Python is what differs from the first
+job. When you list a new Python in `pyproject.toml`, add it to a job: a test checks that the workflow names
+every Python that the package is listed for.
+
 On a push to `main`, CI also publishes the built documentation to GitHub Pages, together with the coverage
 and code quality reports and the data behind the badges in the README. None of that generated output is
 kept in the repository: `docs-src` is the only copy of the documentation.
@@ -141,7 +147,7 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
 -   **`docs-src/_extra/SKILL.md` is published as it is** at the root of the site. When you add a page to
     the guide, add it to the table of references in that file. A test checks that none is missing.
 -   **Keep the framework as small as the documentation says.** The README and the home page say that
-    Cylinder is less than 400 lines of code. A test counts the lines of `src/cylinder.py`, leaving out
+    Cylinder is less than 450 lines of code. A test counts the lines of `src/cylinder.py`, leaving out
     blank lines, comments, and docstrings, and fails when the count reaches the number those pages give.
 -   **Keep the comments short too.** A comment in `src/cylinder.py` says what the code does, and gives a
     reason that fits in a line or two. A longer reason goes into the [design notes](../design.md): what was

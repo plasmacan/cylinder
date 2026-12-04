@@ -176,6 +176,17 @@ The same `except` is for a response that cannot be sent. What the server is give
 only when it writes the headers, and raises for one such as `//[`. That exception once went to the server,
 with nothing logged and nothing closed.
 
+**A redirect is made when `abort()` is called.** `HTTPRedirect` makes its response there, and reads the URL
+with `iri_to_uri()`, as Werkzeug does when it writes the headers. So a redirect that cannot be sent fails
+in the handler, where the `500` handler and the late hooks answer it as any error: one to a URL that
+Werkzeug cannot read, such as `//[`, and one to a URL with a line break, which no header can hold. The
+`next` of a login form is how a client could send either. Found later, when the response was made or sent,
+it was a plain `500`, and for `//[` one without the headers that the late hooks set. The `except` is left
+for a `Location` that a handler sets itself.
+
+Made that way, a redirect is an exception that brings its own response, as the one that `abort(response)`
+raises is. `answer_error()` sends both as they are, and runs no error handler file for either.
+
 ## A handler file as a module
 
 While the top-level code of a handler file runs, its module is in `sys.modules` under its `__name__`. Code

@@ -308,11 +308,13 @@ needs a file for `OPTIONS`.
 -   **A hook can be named with a placeholder.** `users/{user_id}.hook.early.py` runs for `/users/123` and
     everything beneath it, and can ask for `user_id`. See [Placeholders](routing.md#placeholders).
 -   **Late hooks run after errors and redirects too.** If a page handler calls `abort()` or raises an
-    exception, the late hook still runs on the error response, so a security header set there is never
-    skipped. In a late hook, the `e` parameter is the exception, or `None` if the request succeeded. A
-    header that only suits a successful response, such as a long `Cache-Control`, needs a check on
-    `response.status_code` first. For static files, see
-    [what a late hook sees](static-files.md#what-a-late-hook-sees-for-a-static-file).
+    exception, the late hook still runs on the error response, so a security header set there is not
+    skipped. The one response that it does not reach is the
+    [plain `500`](errors.md#cylinder-always-answers) that takes the place of a response that cannot be sent
+    at all, such as one whose `Location` a handler set to a URL that Werkzeug cannot read. In a late hook,
+    the `e` parameter is the exception, or `None` if the request succeeded. A header that only suits a
+    successful response, such as a long `Cache-Control`, needs a check on `response.status_code` first. For
+    static files, see [what a late hook sees](static-files.md#what-a-late-hook-sees-for-a-static-file).
 -   **A late hook that fails does not run twice.** If a late hook raises, the error takes the place of the
     response, and that hook is not run again. The late hooks above it still run, on the error.
 -   **Hooks share the response with the page handler.** Whatever an early hook sets on `response` is still

@@ -1,6 +1,4 @@
 pytest
-pyenchant
-requests
 coverage
 pre-commit
 Sphinx
@@ -9,6 +7,6 @@ myst-parser
 ruff
 pytest-cov
 pip-tools
+build
 twine
-pyyaml
 werkzeug>=3.1.7,<3.2

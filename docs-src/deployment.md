@@ -8,8 +8,9 @@ A Cylinder app is a standard WSGI application, so anything that can host one can
 
 ## Find the webapps without relying on the working directory
 
-A relative `site_dir` is resolved against the directory the process was started from. In production, where
-a service manager chooses that directory, return an absolute path:
+A relative `site_dir` is resolved against the directory the process was started from. Started from another,
+it leads nowhere, and every request is a `500` whose log line names the path that is not a directory. In
+production, where a service manager chooses that directory, return an absolute path:
 
 ```python
 import pathlib

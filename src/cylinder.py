@@ -25,10 +25,13 @@ import werkzeug
 import werkzeug.exceptions
 import werkzeug.local
 import werkzeug.test
+import werkzeug.urls
 import werkzeug.wrappers
 
 # Copyright 2026, The Plasma Foundation Inc. Licensed under the Apache License 2.0.
-__version__ = "0.8.0"
+__version__ = "1.0.0"
+# the names that the reference promises: every other name in this file can change in any release
+__all__ = ["get_app", "static_file"]
 
 
 werkzeug_local = werkzeug.local.Local()
@@ -57,6 +60,9 @@ signature_options = (
     if sys.version_info >= (3, 14)
     else {}
 )
+# The file types that python knows, and nothing that the machine adds to them. The functions of mimetypes
+# add what the windows registry says, where a program can have named .mjs text/plain.
+mime_types = mimetypes.MimeTypes()
 # On windows, the bit that is set in the tag of every reparse point that stands for another path, as a
 # symbolic link and a junction do. Microsoft calls such a tag a name surrogate.
 name_surrogate_bit = 0x20000000
@@ -88,6 +94,12 @@ def get_app(
     request_id_header=None,
     abort_extra=None,
 ):
+    """Return the WSGI application, which asks app_map() for the webapp that answers each request.
+
+    app_map() is passed the parameters that it names, and returns (site_dir, site_name) or (site_dir,
+    site_name, extras). The options after it are passed by name. The reference says what each one does, and
+    what a handler is passed: https://plasmacan.github.io/cylinder/reference/
+    """
     if not callable(app_map):
         raise ValueError("app_map must be a function")
 
@@ -174,6 +186,9 @@ def get_app(
             body, status, headers = response.get_wsgi_response(environ)
 
         finally:
+            # params holds the exception, and its frames hold params. Emptied, it lets go at once of what
+            # a failing handler held, such as a connection from a pool: the garbage collector is slower.
+            params.clear()
             ms = round((time.perf_counter() - start_time) * 1000)
             logger.info(
                 "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
@@ -292,16 +307,18 @@ def answer_error(error, response, params, logger):
         original, error = error, werkzeug.exceptions.InternalServerError(original_exception=error)
         error.__cause__ = original  # so that a logged traceback shows what was actually raised
     params["e"] = error
-    response = exception_response(error, response)
+    response = replace_response(response, error.get_response())
     logger.debug("abort code %s raised.", response.status_code)
 
-    is_redirect = isinstance(error, HTTPRedirect)
+    # An exception that brings its own response is sent as it is: no error handler file answers for a
+    # redirect, or for what abort(response) raises.
+    is_answered = error.response is not None
     is_server_error = response.status_code == 500  # noqa: PLR2004
     if is_server_error:
         # Logged here, and not left to the 500 handler: that handler chooses what a visitor is told, and
         # one that logs nothing, or that cannot be loaded, must not keep what went wrong out of the log.
         logger.error("".join(traceback.format_exception(error)))
-    handler = None if is_redirect else next(find_files(response.status_code), None)
+    handler = None if is_answered else next(find_files(response.status_code), None)
     try:
         return process_module(handler, response, params, logger)
     except werkzeug.exceptions.InternalServerError as handler_error:
@@ -315,16 +332,7 @@ def answer_error(error, response, params, logger):
         # An error handler that aborts or redirects has the last word. No other error handler runs for
         # it, so that two handlers can never send a request back and forth.
         params["e"] = handler_error
-        return exception_response(handler_error, response)
-
-
-def exception_response(error, response):
-    """Return the response for an HTTP exception, keeping what was set up on the response it replaces."""
-    if isinstance(error, HTTPRedirect):
-        return replace_response(
-            response, werkzeug.wrappers.Response("", error.code, {"Location": error.description})
-        )
-    return replace_response(response, error.get_response())
+        return replace_response(response, handler_error.get_response())
 
 
 def process_module(path, response, params, logger, shallow_request=True):
@@ -572,9 +580,14 @@ def find_levels(site_dir, site_name, segments, params):
     # realpath() starts a path that is not absolute at the working directory. fspath() makes a str of a
     # name that is a path, as a name has to be to be looked up in a listing.
     site_dir, site_name = os.path.realpath(site_dir), os.fspath(site_name)
+    site_listing = load_directory(site_dir)
+    # A site_dir that is not a directory, such as a relative path read from another working directory,
+    # once found nothing: every URL was a 404, with nothing in the log to say why.
+    if site_listing is nothing_listed:
+        raise ValueError(f"app_map() returns a site_dir that is not a directory: {site_dir}")
     # The levels are on global_proxy while they are found. So a placeholder that is refused below is
     # answered by the error handler and the late hooks of the levels above it.
-    site = (f"{site_dir}{os.sep}{site_name}", site_name, load_directory(site_dir))
+    site = (f"{site_dir}{os.sep}{site_name}", site_name, site_listing)
     levels = global_proxy.levels = [site]
     for segment in segments:
         path, name, listing = levels[-1]
@@ -659,29 +672,34 @@ def is_windows_link(entry):
 
 
 def run_func_with_dict(input_dict, func, source):
-    """Call func, passing each of its positional parameters the value of the same name in input_dict.
+    """Call func, passing each of its parameters the value of the same name in input_dict.
 
-    The parameters are read with inspect.signature(). It sees through a decorator that uses
-    functools.wraps, it knows a method, a partial and an object that can be called, and it is asked not to
-    run an annotation: see signature_options. source says what func is: the path of a handler file, or
-    "app_map()". The error for a parameter that is not available starts with it, and asks func itself for
-    nothing, not even its name.
+    A parameter after a "*" is passed by name, and every other one in its place. The parameters are read
+    with inspect.signature(). It sees through a decorator that uses functools.wraps, it knows a method, a
+    partial and an object that can be called, and it is asked not to run an annotation: see
+    signature_options. source says what func is: the path of a handler file, or "app_map()". The error
+    for a parameter that is not available starts with it, and asks func itself for nothing, not even its
+    name.
     """
-    values = []
+    values, by_name = [], {}
     for param in inspect.signature(func, **signature_options).parameters.values():
-        # one that takes whatever is left over, or that has to be passed by name, is passed nothing
-        if param.kind not in (param.POSITIONAL_ONLY, param.POSITIONAL_OR_KEYWORD):
+        # one that takes whatever is left over is passed nothing
+        if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
             continue
         if param.name in input_dict:
-            values.append(input_dict[param.name])
+            value = input_dict[param.name]
         elif param.default is not param.empty:
-            values.append(param.default)
+            value = param.default
         else:
             raise TypeError(
                 f"{source} asks for the parameter {param.name!r}, which is not available. "
                 f"Available parameters: {', '.join(sorted(input_dict))}"
             )
-    return func(*values)
+        if param.kind == param.KEYWORD_ONLY:
+            by_name[param.name] = value
+        else:
+            values.append(value)
+    return func(*values, **by_name)
 
 
 def static_file(request, response, abort):
@@ -705,7 +723,7 @@ def static_file(request, response, abort):
     if has_more_segments or is_hidden or is_handler_source or listing.kinds.get(name) != "file":
         abort(404)
     stat = os.stat(path)
-    mimetype, content_encoding = mimetypes.guess_type(path, strict=False)
+    mimetype, content_encoding = mime_types.guess_type(path, strict=False)
     response.mimetype = mimetype or "application/octet-stream"
     # A compressed file is described as what is inside it, with its compression as the encoding, so
     # that a page can use a pre-compressed asset such as script.js.br directly.
@@ -756,7 +774,10 @@ class HTTPRedirect(werkzeug.exceptions.HTTPException):
         # A redirect with nowhere to go once went to "/", and a browser keeps a 301 there as the new address.
         if not isinstance(location, str) or not location:
             raise TypeError(f"abort({self.code}) needs the URL to redirect to, as a str; got {location!r}")
-        super().__init__(location)
+        # The response is made here, and its URL read as werkzeug reads it when it sends the response, so that
+        # a URL that cannot be sent, such as "//[" or one with a line break, is an error in the handler.
+        werkzeug.urls.iri_to_uri(location)
+        super().__init__(location, werkzeug.wrappers.Response("", self.code, {"Location": location}))
 
 
 # abort() raises the class it finds for a status, so each status that redirects has a class of its own
