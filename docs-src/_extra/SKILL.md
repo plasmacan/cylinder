@@ -111,24 +111,24 @@ parameters, in any order, and is passed them by name.
 ```python
 def main(request, response, abort, logger):
     if "id" not in request.args:
-        abort(400, "The id parameter is required")
+        abort(400, description="The id parameter is required")
     logger.info("serving %s", request.path)
     response.content_type = "text/html; charset=utf-8"
     response.data = "<h1>Hello</h1>"
     return response
 ```
 
-| Parameter    | Value                                                                            |
-| ------------ | -------------------------------------------------------------------------------- |
-| `request`    | Werkzeug `Request`                                                               |
-| `response`   | Werkzeug `Response` to change and return                                         |
-| `abort`      | `abort(404)`, `abort(400, "description")`, `abort(302, "/login")` for a redirect |
-| `logger`     | Logger whose records carry the request ID                                        |
-| `remainder`  | Path segments after the page handler's own path; every one where no page serves  |
-| placeholder  | The segment a `{name}` on the path stood for, as a `str`: `user_id` is `"123"`   |
-| `e`          | Exception in an error handler or in a late hook after one; otherwise `None`      |
-| `request_id` | The ID that the request's log records carry, as a `str`                          |
-| extras       | Any key of the dictionary that `app_map()` returns as its third value            |
+| Parameter    | Value                                                                             |
+| ------------ | --------------------------------------------------------------------------------- |
+| `request`    | Werkzeug `Request`                                                                |
+| `response`   | Werkzeug `Response` to change and return                                          |
+| `abort`      | `abort(404)`, `abort(400, description="...")`, `abort(302, "/login")` to redirect |
+| `logger`     | Logger whose records carry the request ID                                         |
+| `remainder`  | Path segments after the page handler's own path; every one where no page serves   |
+| placeholder  | The segment a `{name}` on the path stood for, as a `str`: `user_id` is `"123"`    |
+| `e`          | Exception in an error handler or in a late hook after one; otherwise `None`       |
+| `request_id` | The ID that the request's log records carry, as a `str`                           |
+| extras       | Any key of the dictionary that `app_map()` returns as its third value             |
 
 -   `request` and `response` are Werkzeug's own objects, with nothing wrapped. `request.args`,
     `request.form`, `request.get_json()`, `request.cookies`, `response.headers`, `response.status_code`,
@@ -136,9 +136,12 @@ def main(request, response, abort, logger):
 -   A response starts as a `200` with the content type `text/plain`. A handler that sends HTML sets
     `response.content_type = "text/html; charset=utf-8"`, or a browser shows the markup as text.
 -   `abort()` stops the request and leaves the body to the error handler for the status. It takes an error
-    status, or one of the redirects `301`, `302`, `303`, `307`, and `308`: `abort(204)` is a `500`. To send
-    another status with a body of your own, set `response.status_code` and return the response. No error
-    handler runs for that.
+    status, or one of the redirects `301`, `302`, `303`, `307`, and `308`: `abort(204)` is a `500`. An
+    error status that Werkzeug has no class for, such as `402` or `507`, needs an error handler file for it
+    above the URL, or it is a `500` too. To send another status with a body of your own, set
+    `response.status_code` and return the response. No error handler runs for that.
+-   A handler never makes a request to an app, not even through its test client: the app refuses, and the
+    handler fails. Call the module that the other page calls.
 
 ## The order of a request
 
@@ -322,8 +325,8 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 ## Working in an existing project
 
 -   **Find the handler of a URL by building its path, and not by searching.** Then check with a directory
-    listing: `/store/account/orders/12` is `store/account/orders/12.page.get.py`, or the placeholder in
-    that directory, or the nearest `.tree.` file upward.
+    listing: `/account/orders/12` is `account/orders/12.page.get.py`, or the placeholder in that directory,
+    or the nearest `.tree.` file upward.
 -   **Find what else runs for a URL by listing the directories above it.** Every `.hook.` file that is
     named for a part of the URL applies, and of the files named for a status, the closest one does.
 -   **Read only the handler and what its signature names.** Every dependency is a parameter, and the extras
@@ -347,6 +350,8 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 | `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
 | `500` with "shallow=True"                       | The body was read outside a page handler; see rule 5        |
 | `500` with "no exception for"                   | `abort()` was given a status that is not an error           |
+| `500` with "no error handler file for it"       | An error status that Werkzeug lacks, and no file for it     |
+| `500` with "called from inside a request"       | A handler made a request to an app; call the module instead |
 | An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
 
 Every `500` is logged with its traceback, so read the log before guessing.

@@ -54,3 +54,7 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
 -   **A module that a handler imports is loaded once.** An edit to a handler file takes effect on the next
     request, and an edit to a module that it imports
     [needs a restart](operations.md#reloading-and-restarts).
+-   **A handler cannot make a request to an app.** What Cylinder knows of a request is kept for the context
+    that it runs in, so a request made from inside it, as through an app's test client, would take its
+    place. An app refuses while a request runs in its context, and the handler fails with a `500`. Code
+    that two pages share goes in an ordinary module, which each of their handlers calls.

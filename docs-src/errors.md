@@ -18,26 +18,27 @@ def main(request, response, abort):
 
 `abort()` is the one that Cylinder passes in: Werkzeug's
 [`Aborter`](https://werkzeug.palletsprojects.com/en/stable/exceptions/#simple-aborting), with the
-[redirects](#redirects) and any [custom status codes](#custom-status-codes) added. It raises an HTTP
-exception, so nothing after it in the handler runs. It works the same way in hooks. Code outside a handler
-that needs it is passed it: `werkzeug.exceptions.abort()` knows neither the redirects nor the codes that
-you add, and raises a `LookupError` for them.
+[redirects](#redirects) and the codes in `abort_extra` added, and every
+[error status that Werkzeug has no class for](#custom-status-codes) where a file answers it. It raises an
+HTTP exception, so nothing after it in the handler runs. It works the same way in hooks. Code outside a
+handler that needs it is passed it: `werkzeug.exceptions.abort()` knows none of what Cylinder adds, and
+raises a `LookupError` for it.
 
 Without an error handler file, the client receives Werkzeug's default page for that status:
 
-```html
+```text
 <!doctype html>
-<html lang="en">
-    <title>400 Bad Request</title>
-    <h1>Bad Request</h1>
-    <p>The browser (or proxy) sent a request that this server could not understand.</p>
-</html>
+<html lang=en>
+<title>400 Bad Request</title>
+<h1>Bad Request</h1>
+<p>The browser (or proxy) sent a request that this server could not understand.</p>
 ```
 
-A second argument replaces the description:
+A description replaces the one on the page. Pass it by name: Werkzeug's classes for `405` and `416` take
+something else first, the methods of an `Allow` header and the length of a file.
 
 ```python
-abort(400, "The id parameter is required")
+abort(400, description="The id parameter is required")
 ```
 
 ### What survives an abort
@@ -272,7 +273,8 @@ that [streams a body](operations.md#streaming-a-response) and raises, or a funct
     That keeps two error handlers from passing a request back and forth. The one exception is `abort(500)`,
     which counts as the handler raising: the `500` handler answers it.
 -   **In `app_map()`.** It can refuse or redirect a request before any webapp is chosen, for example
-    `abort(503)` during maintenance.
+    `abort(503)` during maintenance. No error handler file answers there, so a status that Werkzeug has no
+    class for needs [`abort_extra`](#custom-status-codes).
 
 ## Redirects
 
@@ -302,8 +304,19 @@ run on it, so they can add headers. A late hook that raises the redirect itself 
 
 ## Custom status codes
 
-Werkzeug knows the standard HTTP errors. To use a status code it does not define, write an exception class
-for it and register it with `abort_extra` when you create the app:
+Werkzeug has a class for most HTTP errors, and not for every one: `402`, `407`, `425`, `426`, `506`, `507`,
+`508`, `510`, and `511` have none, and neither does a status that no standard defines, such as `499`. An
+[error handler file](#error-handler-files) is all that such a status needs. With `webapp1.507.py` in place,
+`abort(507)` works anywhere in the site, and the file builds the response. In it, `e.code` is the status,
+`e.description` is what was passed to `abort()`, and `e.name` is the name of the status, or `Unknown Error`
+for one that Werkzeug has no name for.
+
+Where no file for the status covers the URL, `abort()` raises a `LookupError`, and the request is a `500`
+whose log says so. That goes for any status from `400` to `599`. A status that is not an error is not
+raised, even where a file is named for it: `abort()` raises an error or a redirect.
+
+To give a status a page of its own without a file, write an exception class for it and register it with
+`abort_extra` when you create the app:
 
 ```python
 import cylinder
@@ -326,8 +339,8 @@ if __name__ == "__main__":
     main()
 ```
 
-After that, `abort(507)` works in any handler, and a file named `webapp1.507.py` handles it like any other
-error. Without such a file, the response is built from the class's name and description.
+After that, `abort(507)` works in any handler. A file named `webapp1.507.py` still handles it like any
+other error, and without such a file, the response is built from the class's name and description.
 
 ## The order things happen in
 

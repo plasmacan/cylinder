@@ -23,6 +23,23 @@ How to use Cylinder is in the guide, and what it promises is in the
 
 [The order a request runs in](reference.md#the-order-a-request-runs-in) says the same from the outside.
 
+## A request is kept for the context that it runs in
+
+What Cylinder knows of a request is on `global_proxy`, a Werkzeug `Local`, which keeps it for the context
+that the request runs in. So `find_files()` and `static_file()` read the levels of the request without
+being passed them, and a log record carries its ID.
+
+**An app refuses while a request runs in its context.** A handler that made a request to an app, through
+the test client of one, ran that request in the same context, and it took the place of the handler's own:
+the hooks, the error handlers, and the request ID of the one answered for the rest of the other. Putting
+the outer request back when the inner one ends was tried too, and is as short. It was not chosen, because
+nothing needs a request made from inside a request: code that two pages share goes in a module. A refusal
+can be lifted in a later release without breaking an app, and the other way round could not.
+
+**What is known of a request stays when `app()` returns**, so that a streamed body and what
+`call_on_close()` runs log under its ID. That is why the check reads `is_running`, and not whether anything
+is known.
+
 ## A name is looked up in a listing
 
 To find the file for a URL, Cylinder never asks the filesystem whether a name is there. It reads the
@@ -287,11 +304,13 @@ promises, once the tests pass on the new Werkzeug: the
     format was changed by replacing `cylinder.log_formatter`. That was a second place to set what a handler
     already has a place for, and it took the format away from a handler that came with one, the handler of
     pytest's `caplog` among them. A handler that has none is given Cylinder's.
--   **The URL of a request is logged in ASCII**, with everything else percent-encoded. `request.url` was
-    logged, which Werkzeug decodes. It raises for a `Host` that Werkzeug cannot make a URL of, such as
-    `[::1.2.3.999]`, and it was read before anything could catch that, so one header from any client sent
-    an exception to the server. A decoded URL also has whatever characters a client chose in it, and a log
-    file in an encoding that cannot hold one of them loses the line.
+-   **The URL and the method of a request are logged in ASCII**, with everything else percent-encoded.
+    `request.url` was logged, which Werkzeug decodes. It raises for a `Host` that Werkzeug cannot make a
+    URL of, such as `[::1.2.3.999]`, and it was read before anything could catch that, so one header from
+    any client sent an exception to the server. A decoded URL also has whatever characters a client chose
+    in it, as a method can, and a log file in an encoding that cannot hold one of them loses the line. A
+    method can hold an escape sequence that a terminal acts on as well: Werkzeug's development server and
+    wsgiref pass on whatever a client sends.
 -   **The request fields are added on the handler as well as on the logger.** A record from a logger
     beneath the app's own, as `logger.getChild()` makes one, is handed to the handler without passing
     through a filter of the app's logger. It had no `request_id` and no `timestamp`, so it could not be

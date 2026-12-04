@@ -15,8 +15,8 @@ A web application becomes hard to work on when understanding one page means unde
 Cylinder's design keeps each page a separate, small problem, and that does not change with the number of
 pages.
 
-**The code for any URL is at a path you can work out.** The handler for `/store/orders` is the file
-`store/orders.page.get.py`. Nobody has to trace decorators, blueprints, or URL configuration through
+**The code for any URL is at a path you can work out.** The handler for `/account/orders` is the file
+`account/orders.page.get.py`. Nobody has to trace decorators, blueprints, or URL configuration through
 several files to find it. In a project with ten pages that saves a moment. In one with two thousand it is
 the difference between opening a file and conducting a search.
 
