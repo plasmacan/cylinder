@@ -4,9 +4,9 @@ What changed in each release. Entries under a **Changed** heading can affect an 
 upgrade. From 1.0, such a change comes only in a release with a new major number: see
 [what is promised](reference.md#what-is-promised).
 
-## Unreleased
+## 1.1.0
 
-### Added since 1.0.0
+### Added in 1.1.0
 
 -   **Cylinder runs under ASGI.** `cylinder.get_asgi_app()` takes the same arguments as `get_app()`, and
     returns an ASGI application for servers such as Uvicorn and Hypercorn, with no adapter. It answers each
