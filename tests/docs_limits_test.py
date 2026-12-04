@@ -75,6 +75,20 @@ def test_ci_tests_every_python_that_the_package_is_listed_for():
     assert [version for version in listed_pythons if f'"{version}"' not in workflow] == []
 
 
+def test_every_job_but_the_deploy_holds_up_a_merge():
+    # Branch protection asks for "all tests job", and auto-merge waits for no other job of this workflow. The
+    # job for the oldest Python once failed after a merge, because no check that was asked for waited for it.
+    workflow = (REPO / ".github" / "workflows" / "testing.yaml").read_text(encoding="utf-8")
+    jobs = dict(re.findall(r"^  (\w+):\n((?:    .*\n|\n)*)", workflow.split("\njobs:\n", 1)[1], re.MULTILINE))
+    gate = jobs.pop("all_tests_job")
+
+    assert "    name: all tests job\n" in gate
+    # a required check that is skipped counts as passed, so it has to run when a job that it needs has failed
+    assert "    if: always()\n" in gate
+    needs = re.search(r"^    needs: \[(.*)\]$", gate, re.MULTILINE)[1].split(", ")
+    assert sorted(needs) == sorted(set(jobs) - {"deploy_site_job"})
+
+
 def test_skill_file_references_every_guide_page():
     skill = (REPO / "docs-src" / "_extra" / "SKILL.md").read_text(encoding="utf-8")
     # The skill file is for building an app. It leaves out the pages that say why to use Cylinder, what

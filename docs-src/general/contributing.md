@@ -84,6 +84,11 @@ tests need, with the Werkzeug that `requirements.txt` pins, so that Python is wh
 job. When you list a new Python in `pyproject.toml`, add it to a job: a test checks that the workflow names
 every Python that the package is listed for.
 
+A last job, `all tests job`, passes only when every job before it has passed. Branch protection asks for
+it, and auto-merge waits only for the checks that branch protection asks for, so a failure in any of those
+jobs holds up a merge. When you add a job, add it to the `needs` of that one: a test checks that every job
+but the one that publishes the documentation is there.
+
 On a push to `main`, CI also publishes the built documentation to GitHub Pages, together with the coverage
 and code quality reports and the data behind the badges in the README. None of that generated output is
 kept in the repository: `docs-src` is the only copy of the documentation.
