@@ -554,6 +554,51 @@ def test_body_that_is_handed_on_as_it_was_set_can_be_any_iterable(tmp_path, capl
     assert client.get("/").data == b"first second"
 
 
+async def _async_chunks():
+    yield b"never sent"
+
+
+class _AsyncOnly:
+    """A body that only async for can read, as a file that aiofiles opens is."""
+
+    def __aiter__(self):
+        return self
+
+
+class _EitherWay:
+    """A body that for and async for can each read, as the ByteStream of httpx is."""
+
+    def __iter__(self):
+        yield b"sent"
+
+    def __aiter__(self):
+        return self
+
+
+PAGE_THAT_STREAMS_BODY = "async def main(response, body):\n    response.response = body()\n    return response\n"
+
+
+@pytest.mark.parametrize("body, name", [(_async_chunks, "async_generator"), (_AsyncOnly, "_AsyncOnly")])
+@pytest.mark.usefixtures("protocol")
+def test_body_that_only_async_for_can_read_is_refused_by_the_file_that_sets_it(tmp_path, caplog, body, name):
+    # where the 500 handler can answer: given to the server, it failed once the status had gone out
+    files = {"site.page.get.py": PAGE_THAT_STREAMS_BODY, "site.500.py": "def main(e):\n    return f'sorry: {e.original_exception}'\n"}
+    client = _app(tmp_path, caplog, files, lambda: (tmp_path, "site", {"body": body})).test_client()
+
+    response = client.get("/")
+
+    assert response.status_code == 500
+    assert response.text == f"sorry: a streamed body is iterated with for, and not with async for; got {name}"
+
+
+@pytest.mark.usefixtures("protocol")
+def test_body_that_for_and_async_for_can_each_read_is_sent(tmp_path, caplog):
+    files = {"site.page.get.py": PAGE_THAT_STREAMS_BODY}
+    client = _app(tmp_path, caplog, files, lambda: (tmp_path, "site", {"body": _EitherWay})).test_client()
+
+    assert client.get("/").data == b"sent"
+
+
 PAGE_THAT_STREAMS_WHAT_IT_READS = """def main(request, response):
     def body():
         yield request.stream.read()

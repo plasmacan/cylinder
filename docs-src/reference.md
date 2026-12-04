@@ -84,6 +84,7 @@ the files beside it whose names start with `webapp1.`
 [one]: hooks.md#every-hook-on-the-path-runs
 [scoped]: errors.md#different-error-pages-for-different-sections
 [nomatch]: routing.md#when-nothing-matches
+[async-body]: async.md#streamed-responses
 
 ## The order a request runs in
 
@@ -206,6 +207,7 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 | Status                     | When                                                                        |
 | -------------------------- | --------------------------------------------------------------------------- |
 | `500`                      | An uncaught exception, an invalid return value, or an unavailable parameter |
+| `500`                      | A [streamed body][async-body] that only `async for` can read                |
 | `500`                      | Two placeholders in one directory, or one with the name of a parameter      |
 | `500`                      | An extra from `app_map()` with the name of a built-in parameter             |
 | `500`                      | A `site_dir` from `app_map()` that is not a directory                       |

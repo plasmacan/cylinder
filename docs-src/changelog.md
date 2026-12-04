@@ -1,8 +1,9 @@
 # Changelog
 
 What each release changes for an app that already runs, and what to do about it. Older releases that asked
-nothing of an app are left out. From 1.0, a change that an app could notice comes only with a new major
-number: see [what is promised](reference.md#what-is-promised).
+nothing of an app are left out. From 1.0, a change to [what is promised](reference.md#what-is-promised)
+comes only with a new major number. A minor release can still fix what was wrong, and its entry here says
+what that asks of an app.
 
 ## 1.1.0
 

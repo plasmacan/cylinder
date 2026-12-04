@@ -68,6 +68,11 @@ hook can bind a value for logging or tracing, and the page, its streamed body, a
 see it. A token that `var.set()` returns in one file can be reset in another, as OpenTelemetry's `detach()`
 does in a late hook, except where the file that set it is an `async def` under WSGI.
 
+Under ASGI a request starts with nothing that another request set. Under WSGI a value stays set in the
+server's thread, and the next request that the thread takes sees it until something sets it again. So set
+the variable in every request, and not only in some: a hook that binds the user only for a visitor who has
+signed in would log the last one for a visitor who has not.
+
 ### Worker threads
 
 The worker threads are the event loop's default pool, which has `min(32, os.cpu_count() + 4)` threads.
@@ -122,11 +127,12 @@ Under WSGI, either kind of handler reads the body as the server gives it.
 
 ### Streamed responses
 
-A [streamed body](operations.md#streaming-a-response) is a plain generator. An async generator is not one
-that a server can send: the request fails after its status has gone out, and no error handler runs. Under
-ASGI each piece is made on a worker thread, so a generator that waits does not hold up the event loop,
-though it holds a thread while it waits. When the client leaves, or the server cancels the request, the
-generator is closed once it has made the piece that it is making.
+A [streamed body](operations.md#streaming-a-response) is a plain generator. One that only `async for` can
+read, such as an async generator, or a file that aiofiles opens, is not one that a server can send. The
+file that sets it fails, and the request gets a `500`. Under ASGI each piece is made on a worker thread, so
+a generator that waits does not hold up the event loop, though it holds a thread while it waits. When the
+client leaves, or the server cancels the request, the generator is closed once it has made the piece that
+it is making.
 
 ### Cleaning up
 

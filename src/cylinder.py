@@ -25,6 +25,7 @@ from datetime import datetime
 from types import SimpleNamespace
 import traceback
 from collections import deque, namedtuple
+from collections.abc import AsyncIterable, Iterable
 
 import werkzeug.exceptions
 import werkzeug.test
@@ -832,7 +833,12 @@ def replace_response(old_response, new_response):
 
 
 def validate_response(response_in, response_out):
-    """Return response_in, after checking that response_out is either it or a body to give it."""
+    """Return response_in, after checking that response_out is either it or a body to give it.
+
+    The body of response_in is checked too. A server iterates a body with for, and one that only async for
+    can read, such as an async generator, failed in the server once the status had gone out, where no error
+    handler could answer.
+    """
     if isinstance(response_out, (str, bytes)):
         response_in.data = response_out
     elif response_out is not response_in:
@@ -840,6 +846,11 @@ def validate_response(response_in, response_out):
         got = "a different Response" if is_response else type(response_out).__name__
         raise ValueError(
             f"must return the response passed in, or a str or bytes to use as its body; got {got}"
+        )
+    body = response_in.response
+    if isinstance(body, AsyncIterable) and not isinstance(body, Iterable):
+        raise ValueError(
+            f"a streamed body is iterated with for, and not with async for; got {type(body).__name__}"
         )
     return response_in
 
