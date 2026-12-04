@@ -1,7 +1,7 @@
 # Quickstart
 
-This page takes you from an empty directory to a small site with two pages, a form handler, a shared
-header, and a custom error page. Each step adds one file.
+From an empty directory to a small site with two pages, a form handler, a shared header, and a custom error
+page, one file at a time.
 
 ## Install
 
@@ -31,19 +31,19 @@ my_project
 import cylinder
 import waitress
 
-def main():
-    app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=8080)
-
 def app_map(request):
-    # app_map() returns:
-    # 1) the directory that holds your webapps
-    # 2) the name of the webapp that should handle this request
+    # the directory that holds your webapps, and the webapp that answers this request
     return "my_webapps", "webapp1"
 
+app = cylinder.get_app(app_map)
+
 if __name__ == "__main__":
-    main()
+    waitress.serve(app, host="127.0.0.1", port=8080)
 ```
+
+The rest of the guide shows only the part of this file that an example changes, which is usually
+`app_map()`. `app` is made at module level so that a server such as Gunicorn can import it, and only
+`python cylinder_main.py` starts Waitress.
 
 `webapp1.page.get.py` handles `GET /`:
 
@@ -171,10 +171,8 @@ def main(request, response):
     return response
 ```
 
-The response of an error is HTML, and the path is text that the client chose, so the handler escapes it.
-`markupsafe` is installed with Werkzeug.
-
-The response still has the `404` status. The file only decides what it says.
+The response still has the `404` status. The file only decides what it says, and it escapes the path, which
+the client chose, as [Error handler files](errors.md#error-handler-files) explains.
 
 ## What you built
 

@@ -1,9 +1,5 @@
 # Deployment
 
-This page covers putting a Cylinder app into production: finding the webapps, WSGI servers, reverse
-proxies, and serving more requests at once. [Operations](operations.md) covers reloading, logging,
-streaming, and sharing state between requests.
-
 `get_app()` returns a standard WSGI application, so anything that can host one can host it. To run under an
 ASGI server instead, see [Async and ASGI](async.md).
 
@@ -24,27 +20,17 @@ def app_map(request):
 
 ## Expose the app for a WSGI server
 
-Servers such as Gunicorn and uWSGI import a module and look for the application object, so create it at
-module level:
+Servers such as Gunicorn and uWSGI import a module and look for the application in it. `cylinder_main.py`
+makes `app` at module level, so point the server at it, for example `gunicorn cylinder_main:app`.
+
+In production, a line for each request is usually enough, and a proxy may already give each request an ID:
 
 ```python
-# cylinder_main.py
-import logging
-import pathlib
-
-import cylinder
-
-WEBAPPS = pathlib.Path(__file__).parent / "my_webapps"
-
-def app_map(request):
-    return WEBAPPS, "webapp1"
-
 app = cylinder.get_app(app_map, log_level=logging.INFO, request_id_header="X-Request-ID")
 ```
 
-and point the server at it, for example `gunicorn cylinder_main:app`. Name a `request_id_header` only where
-[a proxy sets that header](operations.md#request-ids) on every request, and leave the option out with no
-proxy.
+Name a `request_id_header` only where [a proxy sets that header](operations.md#request-ids) on every
+request, and leave the option out with no proxy.
 
 ## Behind a reverse proxy
 

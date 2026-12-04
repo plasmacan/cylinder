@@ -39,25 +39,13 @@ its server thread from start to finish.
 ## Running under an ASGI server
 
 `cylinder.get_asgi_app()` takes the same arguments as `get_app()`, and returns an ASGI application for
-servers such as Uvicorn or Hypercorn:
+servers such as Uvicorn or Hypercorn. In `cylinder_main.py`:
 
 ```python
-# cylinder_main.py
-import cylinder
-
-def app_map(request):
-    return "my_webapps", "webapp1"
-
 app = cylinder.get_asgi_app(app_map)
 ```
 
 Then point the server at it, for example `uvicorn cylinder_main:app`. The same site runs under either app.
-
-These were checked on Uvicorn 0.55 on Linux and Windows, and on Hypercorn 0.18 on Windows: plain and async
-pages, hooks, and error handlers, form and JSON posts, uploads with and without a `Content-Length`, static
-files with conditional and range requests, `HEAD`, redirects, responses streamed a piece at a time,
-forwarding headers, a root path, a client that leaves during an upload, and cleanup callbacks. On Linux,
-Uvicorn was checked both with the uvloop and httptools that `uvicorn[standard]` installs and without them.
 
 ### Where the code runs
 
@@ -75,12 +63,10 @@ waits. The plain functions of requests run at the same time on worker threads, s
 same care as under a threaded WSGI server: see [Thread safety](operations.md#thread-safety).
 
 Wherever each part runs, a [`ContextVar`](https://docs.python.org/3/library/contextvars.html) that
-`app_map()`, a hook, or a handler sets is seen by the code that runs after it in the same request, as it is
-where the whole request runs on one thread. So a hook can bind a value for logging or tracing, and the
-page, its streamed body, and Cylinder's own log lines see it. Under ASGI all of a request runs in one
-context, so a token that `var.set()` returns in one file can be reset in another, as OpenTelemetry's
-`detach()` does in a late hook for what `attach()` bound in an early one. Under WSGI an `async def` runs in
-a copy of the context, and a token that it gets is good in that file only.
+`app_map()`, a hook, or a handler sets is seen by the code that runs after it in the same request. So a
+hook can bind a value for logging or tracing, and the page, its streamed body, and Cylinder's own log lines
+see it. A token that `var.set()` returns in one file can be reset in another, as OpenTelemetry's `detach()`
+does in a late hook, except where the file that set it is an `async def` under WSGI.
 
 ### Worker threads
 
@@ -89,20 +75,17 @@ Every request needs one, async pages too: `app_map()` and the top of each handle
 every thread is busy, with plain handlers that wait on a database or read a slow upload, every other
 request waits as well.
 
+**Put a proxy that buffers request bodies in front of Uvicorn.** A plain page that reads the body holds its
+thread until the last byte arrives, and Uvicorn sets no time limit on that, so a few clients that send
+slowly can take every thread, and stall the whole site. Waitress reads the whole body before a thread takes
+the request. nginx does the same by default.
+
 Uvicorn has no command-line option for the pool. To give it more threads, start Uvicorn from Python, with
-an event loop of your own making:
+an event loop of your own making. In `cylinder_main.py`:
 
 ```python
-# cylinder_main.py
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-
-import cylinder
-
-def app_map(request):
-    return "my_webapps", "webapp1"
-
-app = cylinder.get_asgi_app(app_map)
 
 def new_loop():
     loop = asyncio.new_event_loop()
@@ -118,31 +101,22 @@ if __name__ == "__main__":
 Run it with `python cylinder_main.py`. A waiting thread costs little, so a few hundred is reasonable, as
 under Waitress. Each process that `uvicorn.run(..., workers=4)` starts makes its loop the same way. The
 loop above is asyncio's own: where uvloop is installed, make it with `uvloop.new_event_loop()` to keep it.
-On Linux with 16 cores, 60 requests at once to a page that sleeps for a second took 3 seconds with the
-default pool of 20 threads, and 1.1 seconds with this one.
 
 ### Reading the body
 
--   **An async page handler is given a body that has arrived in full.** Werkzeug reads a body as a file,
-    and code on the event loop cannot wait for more of it to arrive. So Cylinder receives the whole body,
-    into memory, before an async page handler runs, whether or not the handler reads it, and for a `GET` as
-    well as a `POST`. A page that takes large uploads is a plain function, which reads the body as it
-    arrives through [`request.stream`](operations.md#streaming-a-request). Uvicorn has no setting that
-    limits the size of a request, so in front of a site with an async page, set the limit in the proxy, or
-    check that your server has one: see [Request size](security.md#request-size). Without one, a client can
-    fill the memory with a single request. An early hook can also set Werkzeug's
-    `request.max_content_length`: Cylinder stops receiving a body that grows past it, and the request gets
-    a `413`, as a plain page that reads past it does.
+-   **An async page handler is given a body that has arrived in full.** Code on the event loop cannot wait
+    for more of a body to arrive, so Cylinder receives all of it, into memory, before an async page handler
+    runs, whether or not the handler reads it. A page that takes large uploads is a plain function, which
+    reads the body as it arrives through [`request.stream`](operations.md#streaming-a-request). Uvicorn has
+    no limit on the size of a request, so set one in the proxy: see
+    [Request size](security.md#request-size). An early hook can also set Werkzeug's
+    `request.max_content_length`, and a body that grows past it is a `413`.
 -   **A hook or an error handler that reads the body is a plain function.** An async one runs on the event
     loop, which cannot wait for the body. Reading a body there that has not arrived raises a
     `RuntimeError`, and the request gets a `500`. See
     [When a hook or an error handler needs the body](handlers.md#when-a-hook-or-an-error-handler-needs-the-body).
--   **The body is read in `main()`, and not in a streamed response.** Once the response has started, what
-    is left of the body is received only to learn when the client leaves, and a read raises a
-    `RuntimeError`.
--   **A client that leaves before the body being read has arrived is a `400`**, Werkzeug's
-    `ClientDisconnected`.
--   **A body sent without a `Content-Length` is read**, as one sent with it is.
+-   **The body is read in `main()`, and not in a streamed response.** Once the response has started, a read
+    raises a `RuntimeError`.
 
 Under WSGI, either kind of handler reads the body as the server gives it.
 
@@ -151,9 +125,8 @@ Under WSGI, either kind of handler reads the body as the server gives it.
 A [streamed body](operations.md#streaming-a-response) is a plain generator. An async generator is not one
 that a server can send: the request fails after its status has gone out, and no error handler runs. Under
 ASGI each piece is made on a worker thread, so a generator that waits does not hold up the event loop,
-though it holds a thread while it waits. When the client leaves, the generator is closed once it has made
-the piece that it is making. So it is when the server cancels the request, as Uvicorn does once
-`--timeout-graceful-shutdown` runs out, and then nothing more is sent.
+though it holds a thread while it waits. When the client leaves, or the server cancels the request, the
+generator is closed once it has made the piece that it is making.
 
 ### Cleaning up
 
@@ -188,12 +161,8 @@ To put a Cylinder site beside something that it does not handle, such as a WebSo
 an async framework. With [Starlette](https://www.starlette.io/):
 
 ```python
-import cylinder
 from starlette.applications import Starlette
 from starlette.routing import Mount, WebSocketRoute
-
-def app_map(request):
-    return "my_webapps", "webapp1"
 
 async def echo(websocket):
     await websocket.accept()
@@ -209,14 +178,11 @@ asgi_app = Starlette(
 ```
 
 `/ws` is handled by the async endpoint, and every other URL goes to Cylinder. Mounted under a path, such as
-`/site`, the site serves the URLs beneath it, and `request.root_path` is `/site`. Both were checked with
-Starlette 1.10 on Uvicorn 0.55.
+`/site`, the site serves the URLs beneath it, and `request.root_path` is `/site`.
 
 ## Testing
 
-The app of `get_asgi_app()` has the same [test client](testing.md), so a test reads the same for either
-app. The client runs each request to the end in an event loop of its own, so cleanup callbacks have run
-before it returns.
-
-Call the client from a plain test function, and not from an `async def` one. Inside a running event loop
-the client of the ASGI app raises a `RuntimeError`, and under `get_app()` an async handler is a `500`.
+Test the site with the [test client](testing.md) of `get_app()`, whichever app serves it. The same files
+answer in the same way under either app, apart from what this page lists, such as a streamed body that
+reads the request, which only the ASGI app refuses. Call the client from a plain test function, and not
+from an `async def` one: inside a running event loop, an async handler is a `500`.

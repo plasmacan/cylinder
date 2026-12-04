@@ -187,12 +187,12 @@ Every app logs through the logger named `cylinder`. Its records carry two fields
 which a formatter can use: `request_id` and `timestamp`. See [Where logs go][fmt].
 
 `get_app()` returns the WSGI application. `cylinder.get_asgi_app()` takes the same options and returns an
-[ASGI application](async.md#running-under-an-asgi-server). Each has these attributes:
+[ASGI application](async.md#running-under-an-asgi-server).
 
-| Attribute           | Purpose                                      |
-| ------------------- | -------------------------------------------- |
-| `app.test_client()` | Returns a Werkzeug [test client](testing.md) |
-| `app.logger`        | The app's logger                             |
+| Attribute           | Purpose                                                                   |
+| ------------------- | ------------------------------------------------------------------------- |
+| `app.test_client()` | Returns a Werkzeug [test client](testing.md). The app of `get_app()` only |
+| `app.logger`        | The app's logger                                                          |
 
 ## The file server
 

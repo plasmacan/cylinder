@@ -1,46 +1,8 @@
 # Large applications
 
-Cylinder is a small framework. That says nothing about the size of what you can build with it.
-
-The model will be familiar from PHP, where a URL has long mapped to a file, and where very large
-applications have been built. Cylinder keeps that model and changes what tended to go wrong with it: a
-handler is a plain function, and everything it depends on is passed in by name instead of being reached for
-as a global.
-
-This page explains why that model holds up as a codebase grows, and shows how to lay out a large project.
-
-## Why it scales
-
-A web application becomes hard to work on when understanding one page means understanding the whole system.
-Cylinder's design keeps each page a separate, small problem, and that does not change with the number of
-pages.
-
-**The code for any URL is at a path you can work out.** The handler for `/account/orders` is the file
-`account/orders.page.get.py`. Nobody has to trace decorators, blueprints, or URL configuration through
-several files to find it. In a project with ten pages that saves a moment. In one with two thousand it is
-the difference between opening a file and conducting a search.
-
-**A change touches one small file.** A handler is one file with one `main()`, and its signature lists
-everything it uses. There is no application context to keep in mind and no middleware order to remember.
-Reviewing a change to a page means reading that page.
-
-**Nothing central grows.** Adding a page is adding a file. There is no route table, registration module, or
-application factory that every feature has to edit, so there is no file that everyone's changes collide in.
-A large site is a sum of small independent parts.
-
-**Handlers cannot become entangled.** A handler file's name contains dots, so it cannot be imported by
-another handler. Shared code has to live in an ordinary module, which is where it belongs, and handlers
-never form import cycles with each other.
-
-**The feedback loop stays short.** A handler is loaded when it is requested. Edit one, request it again,
-and you see the result, with a traceback that points at one file if it fails. That loop takes the same few
-seconds in a large project as in a small one.
-
-**The cost of a request does not grow with the site.** To match a request, Cylinder looks a handful of
-names up in the listing of each directory on the way to the URL, and stops at the first directory that does
-not exist. It keeps each listing in memory until the directory changes, so the work depends on how deep the
-tree is along that URL, not on how many pages exist or on how long a URL the client sends. A site with ten
-thousand handlers does the same work to route a request as a site with ten.
+Cylinder is a small framework, which says nothing about the size of what you can build with it.
+[Why Cylinder](index.md#why-cylinder) says why a site made of files stays easy to work on as it grows. This
+page shows how to lay out a large one.
 
 ## A layout for a large project
 
@@ -162,16 +124,6 @@ A few habits make a big tree easy to move around in.
 -   **To see what a handler depends on, read its signature.**
 -   **To find every page that uses something, search for the parameter name.** Handlers ask for
     dependencies by name, so `db` or `render_template` is a reliable search term.
-
-## Development at scale
-
-Handler files are picked up without a restart. Ordinary modules, such as the `shop` package above, are
-loaded once and need a restart to change, and in a large application that is where most edits happen.
-
-For development, run the app with Werkzeug's reloading server, which restarts the process when a module
-changes.
-[Restarting automatically during development](operations.md#restarting-automatically-during-development)
-shows how to set it up.
 
 ## Testing at scale
 

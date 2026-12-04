@@ -232,35 +232,18 @@ handler:
 
 A `500` handler that calls `abort(500)` counts as one that raises. A file that fails outside `main()`
 counts as one whose `main()` raises: a file with a syntax error, with an import that fails, or with no
-`main()`. A file is run when its turn comes, so the files before it have run by then.
+`main()`.
 
 A plain `500` is Werkzeug's page for the status. It takes the place of the response as any error does, so
-[what survives an abort](#what-survives-an-abort) survives it too: the headers and cookies that were set
-are kept, and whatever was registered with
-[`response.call_on_close()`](composition.md#cleaning-up-after-a-request) still runs. The late hooks run on
-it where the files of the request are known. The one plain `500` that keeps nothing but the cleanup is the
-one for a response that cannot be sent, which is found after the late hooks have run.
+the headers and cookies that were set are kept, and whatever was registered with
+[`response.call_on_close()`](composition.md#cleaning-up-after-a-request) still runs. No error handler file
+or hook runs for a failure in `app_map()`, because the webapp is not known yet.
 
-`app_map()` runs before Cylinder knows which webapp the request belongs to, so no error handler file or
-hook can run for a failure there. The same goes for [what `app_map()` returns](reference.md#return-values)
-when it is refused: the files of the request are not known yet.
-
-A [placeholder that is refused](routing.md#placeholders) is found while Cylinder walks down the URL, before
-it runs any hook. The directories above the placeholder are known by then. So the `500` handler and the
-late hooks for the path of the directory that it is in, and for every path above that, run as for any
-error. With two placeholders in `users`, those are the files named `users` and the ones above them.
-
-A response that cannot be sent is found last of all. Werkzeug reads a `Location` as a URL when it writes
-the headers, and refuses one such as `//[`. A [redirect](#redirects) is made where `abort()` is called, and
-its URL is read there in the same way, so a redirect that cannot be sent fails there, and is answered as
-any other error. A `Location` that a handler sets itself is read only when the headers are written. That is
-also when the rest is found that a server cannot send, or that one server sends and another refuses: a
-character that Latin-1 does not have, which no header can hold, anything else that HTTP does not allow in a
-header or the status, such as a control character or a space in the name of a header, and a header that
-only a server may send, such as `Connection`, which a server such as Waitress refuses. The late hooks have
-run by then, so the plain `500` for any of these has nothing of the response but its cleanup. To send a
-filename with such a character in `Content-Disposition`, percent-encode it after `filename*=UTF-8''`, as
-`urllib.parse.quote()` does.
+A response that cannot be sent is found last, after the late hooks, when its headers are written: a header
+that HTTP does not allow, such as one with a line break, a control character, or a character outside
+Latin-1, and a header that only a server may send, such as `Connection`. Its plain `500` keeps nothing but
+the cleanup. To send a filename with such a character in `Content-Disposition`, percent-encode it after
+`filename*=UTF-8''`, as `urllib.parse.quote()` does.
 
 What goes wrong after Cylinder has handed the response to the server is the server's to report: a generator
 that [streams a body](operations.md#streaming-a-response) and raises, or a function registered with
@@ -293,13 +276,21 @@ def main(request, response, abort):
 The supported redirect codes are `301`, `302`, `303`, `307`, and `308`.
 
 A redirect needs somewhere to go. `abort(302)`, or a location that is `None`, empty, or not a `str`, is a
-`500`, and the log says that the redirect has no URL. A browser keeps a `301` as the new address of the
-page, so a redirect that sent the client to a guess could not be taken back.
+`500`, and so is one that cannot be sent, such as `//[` or a URL with a line break in it.
 
-`abort()` makes the redirect when it is called, and reads the URL as Werkzeug does when it sends the
-response. So a URL that cannot be sent is an error where `abort()` is called: one that Werkzeug cannot
-read, such as `//[`, and one with a line break in it, which no header can hold. Whoever writes a link can
-put either in the `next` of a login form. The `500` handler answers it, and the late hooks run on it.
+### Redirecting to a URL from the request
+
+A location that is built from the request can be made to leave the site: a browser reads `//evil.example`
+and `/\evil.example` as another host, and drops a tab or a line break from a URL before it reads it.
+
+-   Take a destination from the request, such as the `next` parameter that a login page returns to, only if
+    it is one you expect. Look it up in a table, or accept nothing but a path that starts with a single `/`
+    and is made of the characters your own paths use, such as letters, digits, `/`, `-`, and `_`.
+-   `request.path` is the path with the client's percent-encoding undone. Before it goes into a location,
+    encode it again with `urllib.parse.quote()`, as
+    [the hook that redirects a stray slash](hooks.md#example-redirecting-a-stray-slash) does.
+
+### Redirects and error handlers
 
 Redirects do not use error handler files. Cylinder builds the redirect response itself. Late hooks still
 run on it, so they can add headers. A late hook that raises the redirect itself is not run again.
@@ -312,8 +303,6 @@ status, write an exception class for it and register it with `abort_extra` when 
 `abort()` passes it the description by name, as it does for Werkzeug's own classes:
 
 ```python
-import cylinder
-import waitress
 import werkzeug.exceptions
 
 class InsufficientStorage(werkzeug.exceptions.HTTPException):
@@ -321,15 +310,7 @@ class InsufficientStorage(werkzeug.exceptions.HTTPException):
     name = "Insufficient Storage"
     description = "The server has insufficient storage to complete the request"
 
-def main():
-    app = cylinder.get_app(app_map, abort_extra={507: InsufficientStorage})
-    waitress.serve(app, host="127.0.0.1", port=8080)
-
-def app_map(request):
-    return "my_webapps", "webapp1"
-
-if __name__ == "__main__":
-    main()
+app = cylinder.get_app(app_map, abort_extra={507: InsufficientStorage})
 ```
 
 After that, `abort(507)` works in any handler, and a file named `webapp1.507.py` handles it like any other

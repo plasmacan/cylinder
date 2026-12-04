@@ -1,23 +1,14 @@
 # Operations
 
-This page covers running a Cylinder app: what needs a restart, logging, streaming, and sharing state
-between requests. [Deployment](deployment.md) covers putting one into production.
-
 ## Reloading and restarts
 
 Cylinder has no development mode. Page handlers, hooks, and error handlers are loaded when a request
 arrives, so a change to one of those files takes effect on the next request, in development and in
-production alike. Cylinder sees a change as a different modification time or size, so a tool that replaces
-a file and keeps both will not be noticed.
+production alike. So does a file that is added, removed, or renamed, static files included.
 
-The same goes for a file that is added, removed, or renamed, whether it is a handler, a hook, an error
-handler, or a static file. Cylinder finds every file in the listing of its directory. It reads a directory
-once, and reads it again when the modification time of the directory changes, which any of those does. A
-tool that puts that time back afterwards hides its changes until the next one, or until a restart.
-
-For two seconds after a handler file or a directory changes, Cylinder reads it again on every request. Some
-filesystems keep times in whole seconds, and there a second change made in the same second leaves the time
-as it was, so a time that recent is not relied on.
+Cylinder notices a change to a file by a new modification time or size, and a file that is added, removed,
+or renamed by a new modification time of its directory. A deployment tool that puts those back hides its
+changes until a restart.
 
 Anything else is ordinary long-lived Python and needs a restart:
 
@@ -36,28 +27,17 @@ Loading at request time has a consequence for what you put at the top of a handl
 
 You do not have to do those restarts by hand. Werkzeug, which is installed with Cylinder, has a development
 server that watches the project's Python files and restarts the process when one changes. Use it while you
-work, and keep a production server for everything else:
+work, and keep a production server for everything else. The end of `cylinder_main.py` becomes:
 
 ```python
-# cylinder_main.py
-import sys
+if __name__ == "__main__":
+    import sys
+    from werkzeug.serving import run_simple
 
-import cylinder
-import waitress
-from werkzeug.serving import run_simple
-
-def main():
-    app = cylinder.get_app(app_map)
     if "--dev" in sys.argv:
         run_simple("127.0.0.1", 8080, app, use_reloader=True, exclude_patterns=["*/my_webapps/*"])
     else:
         waitress.serve(app, host="127.0.0.1", port=8080)
-
-def app_map(request):
-    return "my_webapps", "webapp1"
-
-if __name__ == "__main__":
-    main()
 ```
 
 Start it with `python cylinder_main.py --dev`. Edit a module that a handler imports, and about a second
@@ -282,21 +262,12 @@ something between requests that is not safe to use concurrently, protect it. Pas
 `app_map()`:
 
 ```python
-import cylinder
-import waitress
 import threading
 
 lock = threading.Lock()
 
-def main():
-    app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=8080)
-
 def app_map(request):
     return "my_webapps", "webapp1", {"lock": lock}
-
-if __name__ == "__main__":
-    main()
 ```
 
 and use it where it is needed:

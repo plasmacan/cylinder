@@ -12,26 +12,16 @@ and ask for it by name in any handler. Nothing is global, and nothing is hidden.
 `app_map()` can return a third value: a dictionary of extra parameters. Every handler, hook, and error
 handler in the webapp can then ask for any of them by name.
 
-For example, to give every handler access to your application's settings:
+For example, to give every handler access to your application's settings, in `cylinder_main.py`:
 
 ```python
-import cylinder
-import waitress
-
 config = {
     "site_name": "My Site",
     "support_email": "help@example.com",
 }
 
-def main():
-    app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=8080)
-
 def app_map(request):
     return "my_webapps", "webapp1", {"config": config}
-
-if __name__ == "__main__":
-    main()
 ```
 
 Any page in `webapp1` can now ask for `config`:
@@ -64,21 +54,12 @@ Cylinder treats configuration as ordinary Python. There is no settings file form
 To load values from a `.env` file, read them once and pass them in:
 
 ```python
-import cylinder
-import waitress
 from dotenv import dotenv_values
 
 config = dotenv_values(".env")
 
-def main():
-    app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=8080)
-
 def app_map(request):
     return "my_webapps", "webapp1", {"config": config}
-
-if __name__ == "__main__":
-    main()
 ```
 
 Because `app_map()` runs for every request, it can also make decisions per request, such as
@@ -91,8 +72,6 @@ The options on `get_app()` itself are few, and are listed in the [reference](ref
 Template rendering is added like any other dependency. Here is a minimal Jinja2 setup:
 
 ```python
-import cylinder
-import waitress
 import jinja2
 
 jinja_env = jinja2.Environment(
@@ -103,15 +82,8 @@ jinja_env = jinja2.Environment(
 def render_template(template_name, **context):
     return jinja_env.get_template(template_name).render(**context)
 
-def main():
-    app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=8080)
-
 def app_map(request):
     return "my_webapps", "webapp1", {"render_template": render_template}
-
-if __name__ == "__main__":
-    main()
 ```
 
 Templates are neither handlers nor content for visitors, so they go beside the webapp directory:
@@ -162,19 +134,10 @@ SessionLocal = sessionmaker(engine)
 Import it in `cylinder_main.py` and pass the session factory through `app_map()`:
 
 ```python
-import cylinder
-import waitress
 import db
-
-def main():
-    app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     return "my_webapps", "webapp1", {"SessionLocal": db.SessionLocal}
-
-if __name__ == "__main__":
-    main()
 ```
 
 A handler asks for it and uses it:
@@ -223,21 +186,14 @@ store the whole session in a signed cookie, which scales easily and invites peop
 the browser. Others keep the data on the server and send only an ID, which needs shared storage once there
 is more than one server.
 
-Here is a complete server-side implementation. Session data lives in SQLite and the browser holds only an
-ID:
+Here is a complete server-side implementation, in `cylinder_main.py`. Session data lives in SQLite and the
+browser holds only an ID:
 
 ```python
-import cylinder
-import waitress
-
 import json
 import secrets
 import sqlite3
 from collections import UserDict
-
-def main():
-    app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request, response):
     session = SessionDict(request.cookies.get("session_id"))
@@ -273,9 +229,6 @@ class SessionDict(UserDict):
     def __delitem__(self, key):
         super().__delitem__(key)
         self._save()
-
-if __name__ == "__main__":
-    main()
 ```
 
 A handler uses it like a dictionary:

@@ -9,9 +9,8 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
 -   **Templates, databases, and sessions.** Cylinder includes none of them, and it brings no ORM, forms, or
     admin interface. You choose those libraries and pass them in.
     [Composing an application](composition.md) shows how with Jinja2, SQLAlchemy, and a session.
--   **Input validation.**
-    [Nothing in a request is checked](security.md#nothing-in-a-request-is-checked-for-you) or converted. A
-    handler checks what it uses, by itself or with a validation library.
+-   **Input validation.** [Nothing in a request is checked](security.md#what-a-client-sends) or converted.
+    A handler checks what it uses, by itself or with a validation library.
 -   **An OpenAPI document.** Cylinder does not write one from your code. A document that you write is a
     file like any other, and a [file server](static-files.md) sends it.
 -   **Protection against cross-site request forgery.** A site that uses cookies for authentication and
@@ -27,8 +26,7 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
 -   **A `.tree.` handler answers for every path beneath it.** It should
     [turn down the ones it does not serve](routing.md#paths-a-handler-does-not-serve).
 -   **A placeholder's value is not converted or checked.** It is a string: the segment of the path, as the
-    server decoded it. A handler that wants a number
-    [checks for one](security.md#a-placeholders-value-comes-from-the-client).
+    server decoded it. A handler that wants a number [checks for one](security.md#what-a-client-sends).
 -   **A directory holds one placeholder.** `{order_id}` and `{invoice_id}` cannot share a directory,
     because nothing in a URL says which of them a value is for.
 -   **A URL is served in one spelling.** `/foo/bar/` is not `/foo/bar`, and gets a `404`. See
