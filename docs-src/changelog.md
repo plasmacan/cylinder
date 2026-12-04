@@ -99,6 +99,13 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     its own. So the late hooks of its own site did not run, and those of the other did. An app now refuses
     while a request runs in its context, before it changes anything, and the handler fails, so the request
     is answered by its own `500` handler and late hooks. See [Limits](limits.md).
+-   **The argument after the status of an error is its description.** Werkzeug's classes for `405` and
+    `416` took it as something else. A `405` took it for the methods of its `Allow` header, so
+    `abort(405, "Only POST")` sent `Allow: O, n, l, y, ...` and kept its own description, and a `416` took
+    it for the length of a file, and sent it in a `Content-Range` header. `abort()` now passes the argument
+    to the class of any error status by name, as the reference said, and a class registered with
+    `abort_extra` is given it in the same way. Anything else that a class takes is passed by name too, such
+    as `abort(405, "Only POST", valid_methods=["POST"])`.
 
 ### Fixed in 1.0.0
 
@@ -252,11 +259,8 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     needs a newer Python or Werkzeug has a new minor number, and so does one that allows a newer Werkzeug.
     A parameter is added only in a release with a new major number, because no extra or placeholder may
     have the name of one.
--   The reference and Errors and redirects pass a description to `abort()` by name. They passed it as the
-    second argument, which Werkzeug's classes for `405` and `416` take as the methods of an `Allow` header
-    and the length of a file: `abort(405, "Only POST")` sent an `Allow` header of single letters. The
-    reference also lists the plain `500` for a response that cannot be sent among the statuses that
-    Cylinder produces, and says that `app_map()` can return a list as well as a tuple.
+-   The reference lists the plain `500` for a response that cannot be sent among the statuses that Cylinder
+    produces, and says that `app_map()` can return a list as well as a tuple.
 -   Errors and redirects shows Werkzeug's default page for a status as Werkzeug sends it. A formatter had
     rewritten it in the page.
 -   Large applications and the skill file no longer give one file two URLs. `store` was the webapp in one

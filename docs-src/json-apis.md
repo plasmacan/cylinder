@@ -79,7 +79,7 @@ import json
 def main(request, response, abort, users):
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or "name" not in body:
-        abort(400, description="A JSON object with a name is required")
+        abort(400, "A JSON object with a name is required")
 
     user_id = str(len(users) + 1)
     users[user_id] = {"id": user_id, "name": body["name"]}

@@ -34,12 +34,14 @@ Without an error handler file, the client receives Werkzeug's default page for t
 <p>The browser (or proxy) sent a request that this server could not understand.</p>
 ```
 
-A description replaces the one on the page. Pass it by name: Werkzeug's classes for `405` and `416` take
-something else first, the methods of an `Allow` header and the length of a file.
+A second argument replaces the description, for any error status:
 
 ```python
-abort(400, description="The id parameter is required")
+abort(400, "The id parameter is required")
 ```
+
+Anything else that Werkzeug's class for the status takes is passed by name, such as the methods that the
+`Allow` header of a `405` lists: `abort(405, "Only POST here", valid_methods=["POST"])`.
 
 ### What survives an abort
 
@@ -316,7 +318,8 @@ whose log says so. That goes for any status from `400` to `599`. A status that i
 raised, even where a file is named for it: `abort()` raises an error or a redirect.
 
 To give a status a page of its own without a file, write an exception class for it and register it with
-`abort_extra` when you create the app:
+`abort_extra` when you create the app. `abort()` passes it the description by name, as it does for
+Werkzeug's own classes:
 
 ```python
 import cylinder
