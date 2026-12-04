@@ -74,6 +74,11 @@ file, that takes time does not hold up other requests. A request holds no thread
 waits. The plain functions of requests run at the same time on worker threads, so what they share needs the
 same care as under a threaded WSGI server: see [Thread safety](operations.md#thread-safety).
 
+Wherever each part runs, a [`ContextVar`](https://docs.python.org/3/library/contextvars.html) that
+`app_map()`, a hook, or a handler sets is seen by the code that runs after it in the same request, as it is
+where the whole request runs on one thread. So a hook can bind a value for logging or tracing, and the page
+and its streamed body see it.
+
 ### Worker threads
 
 The worker threads are the event loop's default pool, which has `min(32, os.cpu_count() + 4)` threads.
@@ -117,10 +122,12 @@ default pool of 20 threads, and 1.1 seconds with this one.
 
 -   **An async page handler is given a body that has arrived in full.** Werkzeug reads a body as a file,
     and code on the event loop cannot wait for more of it to arrive. So Cylinder receives the whole body,
-    into memory, before an async page handler runs, whether or not the handler reads it. A page that takes
-    large uploads is a plain function, which reads the body as it arrives through
-    [`request.stream`](operations.md#streaming-a-request). Set a limit on the size of a request in your
-    proxy or server: see [Request size](security.md#request-size).
+    into memory, before an async page handler runs, whether or not the handler reads it, and for a `GET` as
+    well as a `POST`. A page that takes large uploads is a plain function, which reads the body as it
+    arrives through [`request.stream`](operations.md#streaming-a-request). Uvicorn has no setting that
+    limits the size of a request, so in front of a site with an async page, set the limit in the proxy, or
+    check that your server has one: see [Request size](security.md#request-size). Without one, a client can
+    fill the memory with a single request.
 -   **A hook or an error handler that reads the body is a plain function.** An async one runs on the event
     loop, which cannot wait for the body. Reading a body there that has not arrived raises a
     `RuntimeError`, and the request gets a `500`. See
@@ -160,9 +167,8 @@ and `finally`.
 -   **A header whose name has an underscore is dropped**, as Waitress and Gunicorn drop it: see
     [Behind a proxy](security.md#behind-a-proxy).
 -   **Cylinder answers HTTP requests only.** WebSockets belong to the async app that it is
-    [mounted in](#next-to-async-code). It takes no part in the lifespan protocol. A server asks about it
-    when it starts, and carries on without it: Uvicorn logs that it "appears unsupported", and Hypercorn
-    logs a warning that it continues without it.
+    [mounted in](#next-to-async-code). To the lifespan messages, in which a server says that it starts and
+    that it stops, Cylinder answers at once, having nothing to do at either.
 
 ### Next to async code
 

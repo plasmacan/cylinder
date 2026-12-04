@@ -49,6 +49,13 @@ would have had to be made twice. The whole suite runs against both apps, which h
     receives. A request whose code is all sync makes three hops to a thread, for `app_map()`, the page, and
     the cleanup, and each took about 50 microseconds on Windows. A body that is in memory is sent without
     one.
+-   **What code sets in a `ContextVar` is kept for the code after it.** A coroutine under WSGI, and a sync
+    function under ASGI, run in a copy of the request's context: a runner runs a coroutine in a context of
+    its own, and a worker thread in a copy. Python can run code in a copy of the current context, and not
+    in the current context itself, so `keep_context()` sets each variable back to its value in the copy
+    once the code returns, as asgiref does. It does so when the code raises as well, so an error handler
+    sees what a failing hook set. Without it, a value that a hook bound for logging was gone by the page
+    under ASGI, in a site that is all sync.
 -   **Under ASGI, the walk through the directories stays on the event loop.** It reads listings that are
     kept, and makes a `stat()` for each level, which takes less than a hop to a thread.
 -   **Under ASGI, a body ends as soon as the client has all of it**: at its `Content-Length`, and at the

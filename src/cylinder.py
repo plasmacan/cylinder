@@ -8,6 +8,7 @@ than a comment should be, it is in the design notes: https://plasmacan.github.io
 
 import asyncio
 import contextlib
+import contextvars
 import importlib.util
 import inspect
 import io
@@ -120,7 +121,13 @@ def get_app(
 
         async def call(func, *args):
             returned = func(*args)
-            return runner.run(returned) if inspect.iscoroutine(returned) else returned
+            if not inspect.iscoroutine(returned):
+                return returned
+            context = contextvars.copy_context()
+            try:
+                return runner.run(returned, context=context)
+            finally:
+                keep_context(context)
 
         try:
             request = werkzeug.wrappers.Request(environ, shallow=True)
@@ -151,8 +158,15 @@ def get_asgi_app(
     respond, logger = get_responder(app_map, log_level, log_handler, request_id_header, abort_extra)
 
     async def app(scope, receive, send):
-        # A server that asks about its lifespan carries on without it, and a WebSocket belongs to an async
-        # framework that a Cylinder app is mounted in.
+        if scope["type"] == "lifespan":
+            # Told that the server starts and then that it stops, the app has nothing to do at either. One
+            # that does not answer is logged as not taking part, at each start, and Uvicorn started with
+            # --lifespan on refuses to start.
+            while (await receive())["type"] == "lifespan.startup":
+                await send({"type": "lifespan.startup.complete"})
+            await send({"type": "lifespan.shutdown.complete"})
+            return
+        # a WebSocket belongs to an async framework that a Cylinder app is mounted in
         if scope["type"] != "http":
             raise ValueError(f"Cylinder answers HTTP requests, and not {scope['type']!r}")
         body = ReceivedBody(receive)
@@ -165,7 +179,11 @@ def get_asgi_app(
             await send({"type": "http.response.start", "status": code, "headers": headers})
 
         async def call(func, *args):
-            returned = await asyncio.to_thread(func, *args)
+            context = contextvars.copy_context()
+            try:
+                returned = await asyncio.get_running_loop().run_in_executor(None, context.run, func, *args)
+            finally:
+                keep_context(context)
             if not inspect.iscoroutine(returned):
                 return returned
             # A coroutine runs on the event loop, where reading the body cannot wait for it to arrive. One that
@@ -341,6 +359,17 @@ def run_in_one_step(coroutine):
     except StopIteration as finished:
         return finished.value
     raise AssertionError("respond() waited for something under WSGI")
+
+
+def keep_context(context):
+    """Set each context variable to its value in context, a copy of the current context that code ran in.
+
+    Code of the webapp runs in a copy where it does not run in the context of the request itself: a coroutine
+    under WSGI, and a sync function on a worker thread under ASGI. So what one file sets in a ContextVar is
+    seen by the files after it, as it is where they all run in one thread.
+    """
+    for var, value in context.items():
+        var.set(value)
 
 
 async def send_body(request, response, body, send, received):

@@ -4,6 +4,8 @@ The rest of the suite runs against both apps too: see the protocol fixture in co
 """
 
 import asyncio
+import contextvars
+import itertools
 import sys
 import threading
 from types import SimpleNamespace
@@ -124,6 +126,42 @@ def test_coroutines_of_a_request_run_in_one_event_loop(tmp_path, caplog, protoco
     assert loops[0].is_closed()
 
 
+@pytest.mark.parametrize("kinds", list(itertools.product(["def", "async def"], repeat=4)), ids=lambda kinds: "-".join(kind.split()[0] for kind in kinds))
+@pytest.mark.usefixtures("protocol")
+def test_context_variable_that_one_file_sets_is_seen_by_the_files_after_it(tmp_path, caplog, kinds):
+    # as where a request runs in one thread, though under WSGI a coroutine runs in a context of its own, and
+    # under ASGI a sync function does, on a worker thread
+    map_kind, *file_kinds = kinds
+    var = contextvars.ContextVar("trail")
+
+    def sync_map():
+        var.set("map")
+        return tmp_path, "site", {"var": var}
+
+    async def async_map():
+        return sync_map()
+
+    source = "{} main(var):\n    var.set(var.get() + ',{}')\n    return var.get()\n"
+    names = ["hook.early", "page.get", "hook.late"]
+    files = {f"site.{name}.py": source.format(kind, name) for kind, name in zip(file_kinds, names)}
+    client = _app(tmp_path, caplog, files, sync_map if map_kind == "def" else async_map).test_client()
+
+    assert client.get("/").text == "map,hook.early,page.get,hook.late"
+
+
+@pytest.mark.parametrize("kind", ["def", "async def"])
+@pytest.mark.usefixtures("protocol")
+def test_context_variable_that_a_file_sets_before_it_fails_is_seen_by_the_error_handler(tmp_path, caplog, kind):
+    var = contextvars.ContextVar("user")
+    files = {
+        "site.hook.early.py": f"{kind} main(var, abort):\n    var.set('ada')\n    abort(401)\n",
+        "site.401.py": "def main(var):\n    return f'not for {var.get()}'\n",
+    }
+    client = _app(tmp_path, caplog, files, lambda: (tmp_path, "site", {"var": var})).test_client()
+
+    assert client.get("/").text == "not for ada"
+
+
 FORM_AND_JSON_PAGES = {
     "site.page.post.py": 'async def main(request):\n    return request.form["name"]\n',
     "site/api.page.post.py": 'async def main(request):\n    return request.get_json()["name"]\n',
@@ -171,13 +209,28 @@ def test_test_client_gives_either_app_the_address_that_a_test_sets(tmp_path, cap
     assert client.get("/").text == "None"
 
 
-@pytest.mark.parametrize("scope_type", ["lifespan", "websocket"])
-def test_asgi_app_answers_http_requests_only(caplog, scope_type):
+def test_asgi_app_answers_the_lifespan_protocol_with_nothing_to_do(caplog):
+    app = cylinder.get_asgi_app(lambda: ("test_sites", "minimum_site"), log_handler=caplog.handler)
+    messages, log = [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}], []
+
+    async def receive():
+        log.append(messages[0]["type"])
+        return messages.pop(0)
+
+    async def send(message):
+        log.append(message["type"])
+
+    asyncio.run(app({"type": "lifespan", "asgi": {"version": "3.0"}}, receive, send))
+
+    # the server is told that the app has started before it says that it stops
+    assert log == ["lifespan.startup", "lifespan.startup.complete", "lifespan.shutdown", "lifespan.shutdown.complete"]
+
+
+def test_asgi_app_answers_no_websocket(caplog):
     app = cylinder.get_asgi_app(lambda: ("test_sites", "minimum_site"), log_handler=caplog.handler)
 
-    # a server carries on without the lifespan of an app that raises for it
-    with pytest.raises(ValueError, match=f"Cylinder answers HTTP requests, and not '{scope_type}'"):
-        asyncio.run(app({"type": scope_type}, None, None))
+    with pytest.raises(ValueError, match="Cylinder answers HTTP requests, and not 'websocket'"):
+        asyncio.run(app({"type": "websocket"}, None, None))
 
 
 def test_asgi_app_sends_the_status_as_a_number_and_the_names_of_headers_in_lowercase(tmp_path, caplog):

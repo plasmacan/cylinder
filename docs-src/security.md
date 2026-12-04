@@ -197,7 +197,9 @@ matched the same way as the page it protects.
 
 ## Request size
 
-Cylinder does not limit the size of a request body. Set a limit in your proxy or server.
+Cylinder does not limit the size of a request body. Set a limit in your proxy or server. Under an ASGI
+server, an [async page handler](async.md#reading-the-body) is given the whole body in memory before it
+runs, so a site that has one needs this limit.
 
 What Cylinder does is keep everything but a page handler from
 [reading the body](handlers.md#only-a-page-handler-reads-the-request-body) unless it says so. A request
