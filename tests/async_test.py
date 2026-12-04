@@ -4,6 +4,7 @@ The rest of the suite runs against both apps too: see the protocol fixture in co
 """
 
 import asyncio
+import concurrent.futures
 import contextvars
 import itertools
 import sys
@@ -385,6 +386,29 @@ def test_asgi_scope_is_read_as_a_wsgi_server_reads_a_request(tmp_path, caplog, p
     assert (status, body) == (200, b"203.0.113.9|example.com|/app|/page|text/html,*/*|12")
 
 
+PAGE_THAT_CHECKS_ITS_ENVIRONMENT = """import wsgiref.validate
+
+def main(request):
+    wsgiref.validate.check_environ(request.environ)
+    return request.environ["SERVER_NAME"] + ":" + request.environ["SERVER_PORT"]
+"""
+
+
+@pytest.mark.parametrize(("server", "scheme", "expected"), [
+    (("example.com", 8080), "http", b"example.com:8080"),
+    (("/run/site.sock", None), "https", b"/run/site.sock:443"),
+    (None, "http", b"localhost:80"),
+], ids=["address", "unix socket", "none"])
+def test_environment_has_every_key_that_pep_3333_asks_a_wsgi_server_for(tmp_path, caplog, server, scheme, expected):
+    # Code that read one, or handed the environment to another WSGI app, failed under ASGI only. ASGI can give no
+    # server, or one without a port, as for a unix socket.
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": PAGE_THAT_CHECKS_ITS_ENVIRONMENT})
+
+    status, _, body = asyncio.run(_serve(app, _scope(server=server, scheme=scheme)))
+
+    assert (status, body) == (200, expected)
+
+
 def _serve_two_at_once(app):
     async def both():
         return await asyncio.wait_for(asyncio.gather(_serve(app, _scope()), _serve(app, _scope())), timeout=10)
@@ -669,3 +693,152 @@ def test_app_that_the_server_cancels_while_a_chunk_is_made_ends_once_it_is_made_
     finally:
         loop.close()
     assert events == ["second made", "cleaned up"]
+
+
+async def _serve_and_cancel(app, waiting):
+    """Answer a GET as an ASGI server does, and cancel the app once waiting is set. Return the types of the messages
+    that it sent, once it has ended cancelled.
+
+    A message that the app sends waits until it is cancelled, as one to a client that reads slowly can, and sets waiting.
+    """
+    sent, request = [], [{"type": "http.request", "body": b"", "more_body": False}]
+
+    async def receive():
+        return request.pop() if request else await asyncio.Future()
+
+    async def send(message):
+        sent.append(message["type"])
+        waiting.set()
+        await asyncio.Future()
+
+    task = asyncio.create_task(app(_scope(), receive, send))
+    await asyncio.wait_for(waiting.wait(), timeout=10)
+    task.cancel()
+    await asyncio.wait({task}, timeout=10)
+    assert task.cancelled()
+    return sent
+
+
+ERROR_HANDLER_THAT_ABORTS_WITH_A_RESPONSE = """import werkzeug.wrappers
+
+def main(abort, events):
+    page = werkzeug.wrappers.Response("gone", 410)
+    page.call_on_close(lambda: events.append("its cleanup"))
+    abort(page)
+"""
+
+
+@pytest.mark.parametrize(("files", "sent", "cleaned_up"), [
+    ({"site.page.get.py": "import asyncio\n\nasync def main(waiting):\n    waiting.set()\n    await asyncio.Future()\n"}, [], ["cleaned up"]),
+    (
+        {"site.page.get.py": "def main(abort):\n    abort(404)\n", "site.404.py": ERROR_HANDLER_THAT_ABORTS_WITH_A_RESPONSE},
+        ["http.response.start"],
+        ["its cleanup", "cleaned up"],
+    ),
+], ids=["while the page runs", "while the start of a response that an error handler made is sent"])
+def test_request_that_the_server_cancels_before_it_has_been_answered_still_runs_its_cleanup(tmp_path, caplog, files, sent, cleaned_up):
+    # As Uvicorn does at the end of --timeout-graceful-shutdown. No server is given a response then, which it would
+    # close once it had sent it, and what call_on_close() registered never ran, on the response of app_map() nor on one
+    # that a file made. The log said 200 for a response that was never sent.
+    events, waiting = [], asyncio.Event()
+
+    def app_map(response):
+        response.call_on_close(lambda: events.append("cleaned up"))
+        return tmp_path, "site", {"events": events, "waiting": waiting}
+
+    for name, source in files.items():
+        (tmp_path / name).write_text(source)
+    app = cylinder.get_asgi_app(app_map, log_handler=caplog.handler)
+
+    assert asyncio.run(_serve_and_cancel(app, waiting)) == sent
+    assert events == cleaned_up
+    assert "| no response | request completed" in caplog.text
+
+
+class _ClientDisconnected(OSError):
+    """What a server raises from send() once the client has gone, as the ASGI spec asks of it."""
+
+
+@pytest.mark.parametrize(("failing", "sent", "made_after"), [
+    ("http.response.start", ["http.response.start"], ["cleaned up"]),
+    ("http.response.body", ["http.response.start", "http.response.body"], [1, "closed", "cleaned up"]),
+], ids=["at the start", "in the body"])
+def test_client_that_the_server_says_has_gone_from_send_gets_nothing_more_and_its_request_ends_without_an_error(tmp_path, caplog, failing, sent, made_after):
+    # Raised to the server, the OSError was a traceback in its log, for a request that had been answered. At the start
+    # of the response it was logged as a 500 as well, and what call_on_close() registered never ran.
+    made = []
+
+    def endless_body():
+        # here, and not in the handler file, where a line that never runs fails the coverage of the suite
+        try:
+            while True:
+                made.append(len(made) + 1)
+                yield b"abc"
+        finally:
+            made.append("closed")
+
+    (tmp_path / "site.page.get.py").write_text("def main(response, body):\n    response.response = body()\n    return response\n")
+
+    def app_map(response):
+        response.call_on_close(lambda: made.append("cleaned up"))
+        return tmp_path, "site", {"body": endless_body}
+
+    app = cylinder.get_asgi_app(app_map, log_handler=caplog.handler)
+    attempts = []
+
+    async def receive():
+        # the client has gone, and the server has yet to say so here
+        await asyncio.Future()
+
+    async def send(message):
+        attempts.append(message["type"])
+        if message["type"] == failing:
+            raise _ClientDisconnected("the client has gone")
+
+    asyncio.run(asyncio.wait_for(app(_scope(), receive, send), timeout=10))
+
+    # nothing more is sent to it, nor made for it, beside the chunk that it did not get
+    assert (attempts, made) == (sent, made_after)
+    assert [record.levelname for record in caplog.records if record.levelname != "DEBUG"] == ["INFO"]
+    assert "| 200 OK | request completed" in caplog.text
+
+
+class _PoolThatCancelsWhatItIsGiven(concurrent.futures.ThreadPoolExecutor):
+    """A pool that cancels each piece of work that it is given, as shutdown(cancel_futures=True) cancels what waits."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        future = concurrent.futures.Future()
+        future.cancel()
+        return future
+
+
+def _pool_that_has_been_shut_down():
+    pool = concurrent.futures.ThreadPoolExecutor()
+    pool.shutdown()
+    return pool
+
+
+@pytest.mark.parametrize(("make_pool", "raised"), [
+    (_pool_that_has_been_shut_down, RuntimeError),
+    (_PoolThatCancelsWhatItIsGiven, asyncio.CancelledError),
+], ids=["shut down", "cancels its work"])
+def test_request_whose_code_a_worker_thread_cannot_run_ends_and_does_not_wait_for_ever(tmp_path, caplog, make_pool, raised):
+    # A task cannot be cancelled while code runs for it on a worker thread: see run_in_thread(). So it was never woken
+    # where the code never ran, and the server could not end it, nor shut down.
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": "def main():\n    return 'home'\n"})
+
+    async def serve():
+        asyncio.get_running_loop().set_default_executor(make_pool())
+        task = asyncio.create_task(_serve(app, _scope()))
+        await asyncio.wait({task}, timeout=10)
+        return task
+
+    # Not asyncio.run(), which waits for every task when it ends, and so for ever for one that is never woken again.
+    loop = asyncio.new_event_loop()
+    try:
+        task = loop.run_until_complete(serve())
+    finally:
+        loop.close()
+    assert task.done()
+    with pytest.raises(raised):
+        task.result()

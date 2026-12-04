@@ -211,7 +211,8 @@ def app_map(request, response):
 
 -   The function runs after the response body has been sent, so a
     [streaming response](operations.md#streaming) can keep using the resource while it generates output.
--   It runs however the request ends: a normal response, `abort()`, a redirect, or an uncaught exception.
+-   It runs however the request ends: a normal response, `abort()`, a redirect, an uncaught exception, or
+    no response at all, as when a handler calls `sys.exit()`.
 -   You can register more than one function. They run in the order they were registered.
 -   That includes a failure in `app_map()` itself: a function it registered before raising still runs.
 

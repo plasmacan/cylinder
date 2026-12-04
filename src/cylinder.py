@@ -188,6 +188,19 @@ def get_asgi_app(
         """Answer an HTTP request, in a task that runs in context."""
         body = ReceivedBody(receive)
         request = werkzeug.wrappers.Request(environ_of(scope, body), shallow=True)
+        is_there = True
+
+        async def send_to_client(message):
+            # The ASGI spec has a server raise an OSError from send() once the client has gone. The request
+            # has been answered then, and there is no one to tell. So this returns False, and then nothing
+            # more is sent or made, and the body is closed, as when receive() says that the client has gone.
+            # Raised, it was an error in the server's log.
+            nonlocal is_there
+            try:
+                await send(message)
+            except OSError:
+                is_there = False
+            return is_there
 
         async def start(status, headers, exc_info=None):
             # ASGI sends a status without its reason, and the names of headers in lowercase. HTTP reads the
@@ -198,7 +211,7 @@ def get_asgi_app(
                 (name.lower().encode("latin1"), value.strip(" \t").encode("latin1"))
                 for name, value in headers
             ]
-            await send({"type": "http.response.start", "status": code, "headers": headers})
+            await send_to_client({"type": "http.response.start", "status": code, "headers": headers})
 
         async def call(func, *args):
             returned = await run_in_thread(context, func, *args)
@@ -215,7 +228,8 @@ def get_asgi_app(
 
         response, chunks = await respond(request, start, call)
         try:
-            await send_body(request, response, chunks, send, body, context)
+            if is_there:
+                await send_body(request, response, chunks, send_to_client, body, context)
         finally:
             # ASGI has no step in which the server closes the response, so what was registered with
             # call_on_close() runs once the body has been sent. A body that has no close(), as a list that
@@ -275,6 +289,8 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
         response = params["response"] = werkzeug.wrappers.Response()
         # set when the server is given the response: see the except below
         is_started = False
+        # set once the server has taken a response, this one or the 500 in its place: see the finally below
+        is_answered = False
         try:
             try:
                 site_dir, site_name, extras = unpack_app_map(
@@ -332,6 +348,7 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
             # waitress and wsgiref do for one that only a server may send, such as Connection.
             is_started = True
             await start_response(status, headers)
+            is_answered = True
 
         except Exception as error:
             # Not even handle_error() could answer, as when the headers of the response cannot be read, or
@@ -340,19 +357,26 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
             logger.error("".join(traceback.format_exception(error)))
             unanswered, response = response, werkzeug.exceptions.InternalServerError().get_response()
             response.call_on_close(unanswered.close)
+            params["response"] = response
             body, status, headers = response.get_wsgi_response(environ)
             # A server that has refused a response takes another only with the exception that it raised
             # (PEP 3333). One that was given none is not given it: werkzeug's test client raises it.
             await start_response(status, headers, sys.exc_info() if is_started else None)
+            is_answered = True
 
         finally:
             # params holds the exception, and its frames hold params. Emptied, it lets go at once of what
             # a failing handler held, such as a connection from a pool: the garbage collector is slower.
+            latest = params["response"]
             params.clear()
             ms = round((time.perf_counter() - start_time) * 1000)
-            logger.info(
-                "%s %s %s %s | %s | request completed in %s ms", *request_line, response.status, ms
-            )
+            status = response.status if is_answered else "no response"
+            logger.info("%s %s %s %s | %s | request completed in %s ms", *request_line, status, ms)
+            if not is_answered:
+                # Raised, as where the server cancels the request or a handler calls sys.exit(), respond() gives
+                # no server a response, which it would close once it had sent it. So the latest is closed here,
+                # which closes the ones that it took the place of: what call_on_close() registered still runs.
+                await call(latest.close)
 
         return response, body
 
@@ -415,14 +439,22 @@ def run_in_thread(context, func, *args):
     loop = asyncio.get_running_loop()
     done = ThreadDone(loop=loop)
 
+    # The task cannot be cancelled until done is, so done is given whatever the work comes to, or the task
+    # waited for ever: here work that the pool cancelled, as its shutdown(cancel_futures=True) does, and below
+    # a pool that has been shut down. Nothing is raised here: the frame would be in the traceback, and hold it.
     def finish(running):
-        if running.exception() is None:
+        if running.cancelled():
+            done.set_exception(asyncio.CancelledError())
+        elif running.exception() is None:
             done.set_result(running.result())
         else:
             done.set_exception(running.exception())
 
     def start():
-        loop.run_in_executor(None, context.run, func, *args).add_done_callback(finish)
+        try:
+            loop.run_in_executor(None, context.run, func, *args).add_done_callback(finish)
+        except Exception as error:
+            done.set_exception(error)
 
     loop.call_soon(start)
     return done
@@ -434,9 +466,10 @@ async def send_body(request, response, body, send, received, context):
     A body that is in memory is sent from the event loop. Any other is made by code of the webapp, such as a
     generator that reads a file, and each of its chunks is made on a worker thread in context, the context of
     the request, while the event loop watches for the client to leave: see watch_for_disconnect() of
-    ReceivedBody. No more of a body is asked for once the client has gone, or has all of it. Then its end is
-    sent at once, before a client that has it all can close the connection: at its Content-Length, where PEP
-    3333 asks a WSGI server to stop, and at the start where HTTP has no body.
+    ReceivedBody. send() returns False where the server says so by raising from it: see get_asgi_app(). No
+    more of a body is asked for once the client has gone, or has all of it. Then its end is sent at once,
+    before a client that has it all can close the connection: at its Content-Length, where PEP 3333 asks a
+    WSGI server to stop, and at the start where HTTP has no body.
     """
     status = response.status_code
     has_body = request.method != "HEAD" and status >= 200 and status not in (204, 304)  # noqa: PLR2004
@@ -455,7 +488,8 @@ async def send_body(request, response, body, send, received, context):
             if chunk is None:
                 break
             sent += len(chunk)
-            await send({"type": "http.response.body", "body": chunk, "more_body": True})
+            if not await send({"type": "http.response.body", "body": chunk, "more_body": True}):
+                return
         await send({"type": "http.response.body", "body": b"", "more_body": False})
     finally:
         if gone:
@@ -562,14 +596,22 @@ def environ_of(scope, body):
         "PATH_INFO": path.encode().decode("latin1"),
         "QUERY_STRING": scope["query_string"].decode("latin1"),
         "SERVER_PROTOCOL": f"HTTP/{scope['http_version']}",
+        # the rest of what PEP 3333 asks a server for: code may read it, or hand it on to another WSGI app
+        "wsgi.version": (1, 0),
         "wsgi.url_scheme": scope.get("scheme", "http"),
         "wsgi.input": body,
+        "wsgi.errors": sys.stderr,
+        "wsgi.multithread": True,
+        "wsgi.multiprocess": True,
+        "wsgi.run_once": False,
         "wsgi.input_terminated": True,
     }
     if scope.get("client"):
         environ["REMOTE_ADDR"], environ["REMOTE_PORT"] = scope["client"][0], str(scope["client"][1])
-    if scope.get("server"):
-        environ["SERVER_NAME"], environ["SERVER_PORT"] = scope["server"][0], str(scope["server"][1])
+    # PEP 3333 asks for both. ASGI can give no server, or one without a port, as for a unix socket.
+    server_name, server_port = scope.get("server") or ("localhost", None)
+    default_port = 443 if environ["wsgi.url_scheme"] == "https" else 80
+    environ["SERVER_NAME"], environ["SERVER_PORT"] = server_name, str(server_port or default_port)
     for name, raw_value in scope["headers"]:
         key = name.decode("latin1").upper()
         # A name with an underscore is dropped, as WSGI servers drop it. Here it would be the same as the name
@@ -751,15 +793,18 @@ async def handle_error(error, response, params, logger, call):
     Where the error cannot be answered either, as when the 500 handler raises, the answer is werkzeug's
     page for a 500. It takes the place of the response as any error does: the headers that were set are
     kept, what was registered with call_on_close() still runs, and respond() runs the late hooks on it. That
-    goes for what the handler that failed had set up as well: the response that is replaced is the last
-    one that a file was given, which process_module() keeps in params.
+    goes for what the handler that failed had set up as well: the response that is replaced is the latest,
+    which params keeps. process_module() puts there the one that a file is given, and this the one that it
+    returns, so that respond() can close the latest if it is never sent.
     """
     try:
-        return await answer_error(error, response, params, logger, call)
+        response = await answer_error(error, response, params, logger, call)
     except Exception as failure:
         logger.error("".join(traceback.format_exception(failure)))
         params["e"] = werkzeug.exceptions.InternalServerError(original_exception=failure)
-        return replace_response(params["response"], params["e"].get_response())
+        response = replace_response(params["response"], params["e"].get_response())
+    params["response"] = response
+    return response
 
 
 async def answer_error(error, response, params, logger, call):

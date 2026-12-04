@@ -159,6 +159,8 @@ the piece that it is making. So it is when the server cancels the request, as Uv
 
 What [`response.call_on_close()`](composition.md#cleaning-up-after-a-request) registered runs once the last
 of the body has been sent. ASGI has no step in which the server closes a response, as a WSGI server does.
+It runs as well where nothing more can be sent: when the client has gone, and when the server cancels the
+request before it has been answered.
 
 A cleanup function is a plain function. One that is an `async def` never runs: its coroutine is made and
 dropped, and Python warns that it was never awaited. That holds under WSGI too, where the request's event

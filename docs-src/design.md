@@ -63,10 +63,13 @@ would have had to be made twice. The whole suite runs against both apps, which h
     woken then, the task could not enter its context, and was never woken again. So a cancellation is
     raised once the thread has returned, and then the body is closed and its cleanup runs, where a
     generator that was still making a chunk could not be closed. A thread that never returns holds the
-    cancellation back for ever, but Python cannot stop a thread, and does not exit until it has.
-    `run_in_thread()` returns the future, and does not await it, so that no frame holds what the code
-    raised: a traceback holds the frame that raises it again, and the handler that failed kept what it
-    held, such as a connection from a pool, until the garbage collector ran.
+    cancellation back for ever, but Python cannot stop a thread, and does not exit until it has. Work that
+    never runs must not: the future is given the error of a pool that has been shut down, and the
+    cancellation of work that the pool cancelled, as `shutdown(cancel_futures=True)` does. Left unset, it
+    held the task for ever. `run_in_thread()` returns the future, and does not await it, and nothing in it
+    raises what the code raised, so that no frame holds it: a traceback holds the frame that raises it
+    again, and the handler that failed kept what it held, such as a connection from a pool, until the
+    garbage collector ran.
 -   **Under WSGI, a coroutine runs in a copy of the context.** A runner cannot run it in the context of the
     server's thread, which that thread is in. So `keep_context()` sets each variable back to its value in
     the copy once the coroutine returns, or raises, so that an error handler sees what a failing hook set.
@@ -85,15 +88,24 @@ would have had to be made twice. The whole suite runs against both apps, which h
     is given what was made, and reports it, as Uvicorn does.
 -   **Under ASGI, a streamed body stops when the client leaves.** Uvicorn takes what is sent to a client
     that has gone without a word, so an endless stream was made for ever, holding a worker thread, and
-    Uvicorn could not shut down. Only `receive()` says that the client has gone, so the event loop waits on
-    it while a worker thread makes each chunk, and the body is closed once it says so. A WSGI server learns
-    it when a write fails. What arrives of the request body during the watch is thrown away: kept for a
-    generator that might read it, a large body sent with a `GET` for a static file would fill the memory.
-    So under ASGI the body is read in `main()`, and a generator that reads it raises. A body that is in
-    memory is sent without the watch.
+    Uvicorn could not shut down. Uvicorn says that the client has gone only from `receive()`, so the event
+    loop waits on it while a worker thread makes each chunk, and the body is closed once it says so. A WSGI
+    server learns it when a write fails. What arrives of the request body during the watch is thrown away:
+    kept for a generator that might read it, a large body sent with a `GET` for a static file would fill
+    the memory. So under ASGI the body is read in `main()`, and a generator that reads it raises. A body
+    that is in memory is sent without the watch.
+-   **Under ASGI, an `OSError` from `send()` means that the client has gone.** The ASGI spec asks a server
+    to raise one then, though Uvicorn does not. It is no error: the request has been answered, and there is
+    no one to tell. So nothing more is sent or made, and the body is closed, as when `receive()` says so.
+    Raised, it was a traceback in the server's log, and at the start of the response it was logged as a
+    `500` as well.
 -   **Under ASGI, a header whose name has an underscore is dropped**, as Waitress, Gunicorn, and Werkzeug's
     development server drop it. In the WSGI environment `X_Real_Ip` and `X-Real-Ip` are one name, so a
     client could add its own value to a header that the proxy replaces.
+-   **Under ASGI, the WSGI environment has every key that PEP 3333 asks a server for**, so that code that
+    reads one, or hands the environment on to another WSGI app, works under either app. Where ASGI gives no
+    server, or one without a port, as for a unix socket, the name is `localhost`, and the port is the one
+    of the scheme.
 -   **Under ASGI, the spaces and tabs around the value of a header are not sent.** HTTP reads them as no
     part of the value, and h11, which Hypercorn uses, and Uvicorn where httptools is not installed, refuses
     a value that has them, after it has taken the response as started.
@@ -272,9 +284,9 @@ lost with the old response, and each was seen in a test: the headers that were s
 which were skipped, and what was registered with `call_on_close()`, which never ran. A site that closes its
 database connection that way left one open for each such request.
 
-**`app()` still has an `except` of its own.** It is for a response that cannot be read at all, as one whose
-headers were set to a dictionary cannot. Nothing is copied from such a response, and no late hook is given
-it. What it was told to do when it is closed is still done.
+**`respond()` still has an `except` of its own.** It is for a response that cannot be read at all, as one
+whose headers were set to a dictionary cannot. Nothing is copied from such a response, and no late hook is
+given it. What it was told to do when it is closed is still done.
 
 The same `except` is for a response that cannot be sent. What the server is given is made inside it, with
 `get_wsgi_response()`, and not by calling the response afterwards: Werkzeug reads a `Location` as a URL
@@ -292,6 +304,15 @@ response as started once it has refused it, sent nothing at all, and logged a `2
 refused a response takes the `500` only with the exception that it raised, as PEP 3333 asks. One that was
 given no response is not given the exception, because Werkzeug's test client raises any exception that it
 is given.
+
+**`respond()` closes a response that no server takes.** It raises where nothing answers: for an exception
+that Python raises to stop a program, such as the `SystemExit` of `sys.exit()`, where an ASGI server
+cancels the request, and where the server refuses the `500` as well. A server closes only what it was
+given, so the latest response is closed in the `finally`, which closes the ones that it took the place of.
+What was registered with `call_on_close()` once never ran then, and the log said `200` for a response that
+no client was sent: it says `no response`. The latest is the one in `params`, where `process_module()` puts
+the response that a file is given, and `handle_error()` the one that it returns. The one that `respond()`
+holds can be older: closed, it missed the cleanup of a response that an error handler aborted with.
 
 **A redirect is made when `abort()` is called.** `HTTPRedirect` makes its response there, and reads the URL
 with `iri_to_uri()`, as Werkzeug does when it writes the headers. So a redirect that cannot be sent fails

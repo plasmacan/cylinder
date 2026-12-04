@@ -2460,6 +2460,24 @@ def test_header_that_the_server_refuses_gets_a_bare_500_and_still_has_its_cleanu
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 
+def test_handler_that_stops_the_program_is_not_answered_and_still_has_its_cleanup(tmp_path, caplog):
+    # sys.exit() reaches the server. No response is given to the server then, which it would close once it had sent
+    # it, and what call_on_close() registered never ran. The log said 200 for a response that was never sent.
+    (tmp_path / "site.page.get.py").write_text("import sys\n\ndef main():\n    sys.exit(3)\n")
+    closed = []
+
+    def app_map_func(response):
+        response.call_on_close(lambda: closed.append("closed"))
+        return tmp_path, "site"
+
+    client = cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client()
+
+    with pytest.raises(SystemExit):
+        client.get("/")
+    assert closed == ["closed"]
+    assert "| no response | request completed" in caplog.text
+
+
 # What a handler can set that HTTP does not allow, or that a server cannot write, as it writes the status and the
 # headers in latin-1. Each is written with escapes, so the handler file is ASCII.
 SETTINGS_THAT_HTTP_DOES_NOT_ALLOW = {
