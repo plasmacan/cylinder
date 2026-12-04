@@ -64,8 +64,8 @@ A checklist to go through before an app faces the internet. Each line links to t
 
 ## Request size
 
--   The proxy or the server limits the size of a request body. Cylinder sets no limit, and under an ASGI
-    server an async page is given the whole body in memory. See
+-   The proxy or the server limits the size of a request body. Cylinder sets no limit, but for the body
+    that an async page is given in memory under an ASGI server: 16 MiB. See
     [Reading the body](async.md#reading-the-body).
 -   Under Uvicorn, a proxy that buffers request bodies is in front, and `--limit-concurrency` is set. See
     [Threads](async.md#threads).

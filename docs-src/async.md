@@ -70,6 +70,11 @@ takes time does not hold up other requests. The plain code of different requests
 what they share needs the same care as under a threaded WSGI server: see
 [Thread safety](operations.md#thread-safety).
 
+The thread is the request's own, so a `threading.local` is no place for what later requests use. A
+connection that a site keeps in one for each thread, as it may under a WSGI server, is opened again for
+every request under ASGI, and each is left for the garbage collector to close. Keep it in a pool, such as
+[SQLAlchemy's engine](composition.md#databases-and-sqlalchemy).
+
 Wherever each part runs, a [`ContextVar`](https://docs.python.org/3/library/contextvars.html) that
 `app_map()`, a hook, or a handler sets is seen by the code that runs after it in the same request. So a
 hook can bind a value for logging or tracing, and the page, its streamed body, and Cylinder's own log lines
@@ -120,11 +125,11 @@ the same by default.
 
 -   **An async page handler is given a body that has arrived in full.** Code on the event loop cannot wait
     for more of a body to arrive, so Cylinder receives all of it, into memory, before an async page handler
-    runs, whether or not the handler reads it. A page that takes large uploads is a plain function, which
-    reads the body as it arrives through [`request.stream`](operations.md#streaming-a-request). Uvicorn has
-    no limit on the size of a request, so set one in the proxy: see
-    [Request size](security.md#request-size). An early hook can also set Werkzeug's
-    `request.max_content_length`, and a body that grows past it is a `413`.
+    runs, whether or not the handler reads it. A body that grows past 16 MiB is a `413`. An early hook that
+    sets Werkzeug's `request.max_content_length` sets another limit, higher or lower. A page that takes
+    large uploads is a plain function, which reads the body as it arrives through
+    [`request.stream`](operations.md#streaming-a-request). Uvicorn has no limit on the size of a request,
+    so set one in the proxy too: see [Request size](security.md#request-size).
 -   **`app_map()`, a hook, or an error handler that reads the body is a plain function.** An async one runs
     on the event loop, which cannot wait for the body. Reading a body there that has not arrived raises a
     `RuntimeError`, and the request gets a `500`. See

@@ -390,6 +390,24 @@ def test_body_of_an_async_page_is_received_only_up_to_the_max_content_length(tmp
     assert (status, received) == (413, [b"123", b"456"])
 
 
+def test_body_of_an_async_page_is_received_only_up_to_16_mib_unless_a_hook_sets_another_limit(tmp_path, caplog):
+    # A body of any size was held in memory, also one sent with a GET to an async page that never reads it, and a
+    # client could fill the memory. A hook that sets request.max_content_length sets a limit higher or lower.
+    files = {
+        "site.hook.early.py": "def main(request, response):\n    if request.args:\n        request.max_content_length = 17 * 2**20\n    return response\n",
+        "site.page.post.py": "async def main(request):\n    return str(len(request.get_data()))\n",
+    }
+    app = _asgi_app(tmp_path, caplog, files)
+    mib, received = b"x" * 2**20, []
+
+    assert asyncio.run(_serve(app, _scope(method="POST"), [mib] * 16))[::2] == (200, b"16777216")
+    status, _, _ = asyncio.run(_serve(app, _scope(method="POST"), [mib] * 16 + [b"x", mib], received))
+    raised = asyncio.run(_serve(app, _scope(method="POST", query_string=b"raised"), [mib] * 16 + [b"x"]))
+
+    assert (status, len(received)) == (413, 17)
+    assert raised[::2] == (200, b"16777217")
+
+
 PAGE_THAT_TELLS_WHAT_IT_SAW = """def main(request):
     return "|".join([
         str(request.remote_addr), request.host, request.root_path, request.path, request.headers["Accept"],

@@ -17,8 +17,8 @@ Three of the [statuses that Cylinder produces itself](#status-codes-cylinder-pro
 async code and of the ASGI app, and are not promised: the `500` for a streamed body that only `async for`
 can read, the `500` for async code that reads the body under ASGI, and the `403` for a WebSocket. A release
 with a new minor number can make any of them work. Nor is the size of the body that the ASGI app receives
-for an [async page][async-read]: where `request.max_content_length` is not set, a release with a new minor
-number can set a limit of its own, past which the request is a `413`.
+for an [async page][async-read] where `request.max_content_length` is not set: a release with a new minor
+number can change its limit of 16 MiB, past which the request is a `413`.
 
 The `request` and `response` that a handler is passed are Werkzeug's own, and what they offer is Werkzeug's
 to change. A Werkzeug with a new minor number can take away what an earlier one deprecated. A release of
@@ -234,7 +234,7 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 | `404`                      | The URL has no page handler for any method, or `static_file` has no file              |
 | `405`                      | The URL has one, but not for the method of the request                                |
 | `501`                      | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`               |
-| `413`                      | A body past `request.max_content_length`, before an [async page][async-read]          |
+| `413`                      | A body past `request.max_content_length`, or 16 MiB, for an [async page][async-read]  |
 | `403`                      | A WebSocket, which the [ASGI app refuses][asgi-other]                                 |
 | `304`, `206`, `416`, `412` | `static_file`, for a [conditional or a range request][partial]                        |
 | others                     | Whatever a handler passes to `abort()`                                                |

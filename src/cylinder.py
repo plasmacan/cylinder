@@ -96,6 +96,11 @@ header_name = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 header_value = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
 content_length = re.compile(r"[\t ]*[0-9]+[\t ]*")
 
+# The most of a body that the ASGI app receives for an async page, where request.max_content_length is not set:
+# see get_asgi_app(). The body is held in memory, also for a page that never reads it, so without a limit a
+# client could fill the memory.
+async_body_limit = 16 * 2**20
+
 # The format of a log handler that has no formatter of its own: see configure_logging().
 log_formatter = logging.Formatter(
     "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n"
@@ -221,11 +226,13 @@ def get_asgi_app(
                 return returned
             # A coroutine runs on the event loop, where reading the body cannot wait for it to arrive. One that
             # is given a request that it can read, as a page handler is, is given one that has arrived in full,
-            # up to the limit that Werkzeug holds a sync one to. It is closed if it never runs, as when the
-            # client has gone, so that it is not reported as never awaited.
+            # up to request.max_content_length, which Werkzeug holds a sync one to, or async_body_limit where
+            # that is not set. It is closed if it never runs, as when the client has gone, so that it is not
+            # reported as never awaited.
             with contextlib.closing(returned):
                 if not request.shallow:
-                    await body.receive_all(request.max_content_length)
+                    limit = request.max_content_length
+                    await body.receive_all(async_body_limit if limit is None else limit)
                 return await returned
 
         try:
@@ -604,14 +611,14 @@ class ReceivedBody(io.RawIOBase):
     async def receive_all(self, max_length):
         """Receive what is left of the body, for code on the event loop to read.
 
-        Once more than max_length bytes are held, where it is not None, the request is a 413, and no more of
-        the body is received. Werkzeug answers a sync page that reads past request.max_content_length so,
-        and here the body is held in memory.
+        Once more than max_length bytes are held, the request is a 413, and no more of the body is received.
+        Werkzeug answers a sync page that reads past request.max_content_length so, and here the body is held
+        in memory.
         """
         held = sum(len(part) for part in self.parts)
         while self.more_body:
             held += await self.receive_part()
-            if max_length is not None and held > max_length:
+            if held > max_length:
                 raise werkzeug.exceptions.RequestEntityTooLarge()
 
     def watch_for_disconnect(self):

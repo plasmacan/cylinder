@@ -109,7 +109,9 @@ would have had to be made twice. The whole suite runs against both apps, which h
     was a traceback in the server's log for a request that any client can send.
 -   **An async page handler is given the whole body.** Werkzeug reads a body as a file, with no `await`, so
     code on the event loop cannot wait for it. Before a page is the one place where Cylinder knows that the
-    body may be read. It is received up to `request.max_content_length`, past which it is a `413`.
+    body may be read. It is received up to `request.max_content_length`, past which it is a `413`. Where
+    that is not set, the limit is 16 MiB. Without one, a client could send a body of any size, even with a
+    `GET`, to an async page that never reads it, and the body filled the memory.
 -   **The ASGI app has no test client.** Its test client would be the one framework code that never runs
     while a request is served. The tests keep one, in `tests/conftest.py`, and a user tests a site with the
     client of `get_app()`, which the suite holds to the same behaviour.
