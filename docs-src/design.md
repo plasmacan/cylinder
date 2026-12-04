@@ -69,6 +69,11 @@ would have had to be made twice. The whole suite runs against both apps, which h
     it runs on its thread runs in that same context, and not in a copy. So a token that `var.set()` returns
     in one file can be reset in another, as OpenTelemetry's `detach()` does in a late hook. Copies with
     each variable set back afterwards, as asgiref makes, lose the token.
+-   **The task returns a `SystemExit` or a `KeyboardInterrupt`**, and `app()` raises it, in the server's
+    own task. asyncio raises either one out of the event loop from the task that it is raised in, so a
+    handler that called `sys.exit()` stopped Uvicorn, with every request in progress, and its log had a
+    `CancelledError` and nothing of the `SystemExit`. Raised by `app()`, it reaches the server as from any
+    ASGI app: Uvicorn logs it, answers `500`, and goes on.
 -   **The task and its thread take turns in the context**, in `run_in_thread()`, because a context can be
     entered by one thread at a time. The thread starts once the task has stopped to wait for it, and the
     task is not woken until the thread is done, not even to be cancelled: woken early, it could not enter

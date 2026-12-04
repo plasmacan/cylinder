@@ -173,10 +173,16 @@ def get_asgi_app(
             await answer_other_than_http(scope, receive, send)
             return
         context = contextvars.copy_context()
-        await asyncio.create_task(answer(scope, receive, send, context), context=context)
+        stop = await asyncio.create_task(answer(scope, receive, send, context), context=context)
+        if stop is not None:
+            raise stop
 
     async def answer(scope, receive, send, context):
-        """Answer an HTTP request, in a task that runs in context, with a thread of its own for its sync code."""
+        """Answer an HTTP request, in a task that runs in context, with a thread of its own for its sync code.
+
+        Return the SystemExit or KeyboardInterrupt that the code of the webapp raised, if it raised one, for
+        app() to raise to the server.
+        """
         # One thread runs all of the sync code of the request, one call after another, as a WSGI server's thread
         # does. So an object that works only on the thread that made it, such as a sqlite3 connection that
         # app_map() opens, works in the page, its streamed body, and the cleanup. In a pool that the requests
@@ -234,6 +240,11 @@ def get_asgi_app(
                 close = getattr(chunks, "close", None)
                 if close:
                     await run_in_thread(thread, context, close)
+        except (SystemExit, KeyboardInterrupt) as stop:
+            # Raised from a task, either one is raised by asyncio out of the event loop, past the server, which
+            # catches what its app raises and goes on: the loop stopped, and the server with it, with every
+            # request in progress. Returned, it is raised by app(), in the server's own task.
+            return stop
         finally:
             # Nothing is left for the thread to run: each call was awaited until it was done. It ends at once,
             # without the event loop waiting for it.

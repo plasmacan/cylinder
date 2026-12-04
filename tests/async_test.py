@@ -1022,3 +1022,46 @@ def test_request_whose_thread_cannot_start_ends_and_does_not_wait_for_ever(tmp_p
     assert task.done()
     with pytest.raises(RuntimeError, match="can't start new thread"):
         task.result()
+
+
+STREAM_THAT_STOPS_THE_PROGRAM = """import sys
+
+def main(response):
+    def body():
+        yield b"part"
+        sys.exit(3)
+    response.response = body()
+    return response
+"""
+
+
+@pytest.mark.parametrize("page", [
+    "import sys\n\ndef main():\n    sys.exit(3)\n",
+    "import sys\n\nasync def main():\n    sys.exit(3)\n",
+    STREAM_THAT_STOPS_THE_PROGRAM,
+], ids=["a plain page", "an async page", "a streamed body"])
+def test_sys_exit_in_a_request_reaches_the_server_and_leaves_its_event_loop_running(tmp_path, caplog, page):
+    # A server such as Uvicorn catches what its app raises, logs it, and goes on. Raised in the task that answers the
+    # request, a SystemExit went past the server: asyncio raised it out of the event loop, which stopped, and so did
+    # the server, with every request in progress. Its log had a CancelledError, and nothing of the SystemExit.
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": page, "site/up.page.get.py": "def main():\n    return 'up'\n"})
+
+    async def serve(path):
+        request, sent = [{"type": "http.request", "body": b"", "more_body": False}], []
+
+        async def receive():
+            # the client stays until the response has been sent
+            return request.pop() if request else await asyncio.Future()
+
+        async def send(message):
+            sent.append(message.get("body"))
+
+        await app(_scope(path), receive, send)
+        return sent
+
+    async def server():
+        with pytest.raises(SystemExit):
+            await serve("/")
+        return await serve("/up")
+
+    assert asyncio.run(server()) == [None, b"up", b""]
