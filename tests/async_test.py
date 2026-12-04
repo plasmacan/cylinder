@@ -408,6 +408,27 @@ def test_body_of_an_async_page_is_received_only_up_to_16_mib_unless_a_hook_sets_
     assert raised[::2] == (200, b"16777217")
 
 
+@pytest.mark.parametrize(("files", "limit"), [
+    ({}, 16 * 2**20),
+    ({"site.hook.early.py": HOOK_THAT_LIMITS_THE_BODY}, 5),
+], ids=["16 MiB", "max_content_length"])
+def test_body_of_an_async_page_whose_content_length_is_past_the_limit_is_refused_before_any_of_it_is_received(tmp_path, caplog, files, limit):
+    # As Werkzeug refuses it for a sync page, from the header alone. It was received up to the limit first, and a
+    # client that waits for the server to say "100 Continue", which it does at the first receive(), sent all of that.
+    page = {"site.page.post.py": "async def main(request):\n    return str(len(request.get_data()))\n"}
+    app = _asgi_app(tmp_path, caplog, files | page)
+
+    def post(content_length, received=None):
+        headers = [(b"host", b"example.com"), (b"content-length", str(content_length).encode())]
+        return asyncio.run(_serve(app, _scope(method="POST", headers=headers), [b"12345"], received))
+
+    received = []
+    status, _, _ = post(limit + 1, received)
+
+    assert (status, received) == (413, [])
+    assert post(5)[::2] == (200, b"5")
+
+
 PAGE_THAT_TELLS_WHAT_IT_SAW = """def main(request):
     return "|".join([
         str(request.remote_addr), request.host, request.root_path, request.path, request.headers["Accept"],

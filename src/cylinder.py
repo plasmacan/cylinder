@@ -232,7 +232,9 @@ def get_asgi_app(
             with contextlib.closing(returned):
                 if not request.shallow:
                     limit = request.max_content_length
-                    await body.receive_all(async_body_limit if limit is None else limit)
+                    await body.receive_all(
+                        async_body_limit if limit is None else limit, request.content_length
+                    )
                 return await returned
 
         try:
@@ -608,13 +610,17 @@ class ReceivedBody(io.RawIOBase):
         self.more_body = message.get("more_body", False)
         return len(part)
 
-    async def receive_all(self, max_length):
+    async def receive_all(self, max_length, content_length):
         """Receive what is left of the body, for code on the event loop to read.
 
         Once more than max_length bytes are held, the request is a 413, and no more of the body is received.
         Werkzeug answers a sync page that reads past request.max_content_length so, and here the body is held
-        in memory.
+        in memory. A body whose Content-Length is past max_length is a 413 before any of it is received, as
+        Werkzeug refuses it from the header alone. Then a client that waits for the server to say "100
+        Continue", which it does at the first receive(), sends none of it.
         """
+        if content_length is not None and content_length > max_length:
+            raise werkzeug.exceptions.RequestEntityTooLarge()
         held = sum(len(part) for part in self.parts)
         while self.more_body:
             held += await self.receive_part()
