@@ -1,0 +1,67 @@
+/* Swagger UI is light only. Its colours are darker here where its text on them was too light to read
+   (WCAG's 4.5:1). */
+.swagger-ui .opblock.opblock-get .opblock-summary-method {
+    background: #1d4ed8;
+}
+.swagger-ui .opblock.opblock-post .opblock-summary-method {
+    background: #047857;
+}
+.swagger-ui .opblock.opblock-put .opblock-summary-method {
+    background: #b45309;
+}
+.swagger-ui .opblock.opblock-delete .opblock-summary-method {
+    background: #b91c1c;
+}
+.swagger-ui .info .title small {
+    background: #475569;
+}
+.swagger-ui .info .title small.version-stamp {
+    background: #3f6212;
+}
+.swagger-ui .btn.authorize {
+    border-color: #047857;
+    color: #047857;
+}
+.swagger-ui .btn.authorize svg {
+    fill: #047857;
+}
+.swagger-ui span.url {
+    color: #1d4ed8;
+}
+.swagger-ui .json-schema-2020-12-expand-deep-button {
+    color: #586679;
+}
+.swagger-ui .json-schema-2020-12__constraint--string {
+    background: #975a16;
+}
+/* an operation's link, tall enough to tap on a phone */
+.swagger-ui .opblock-summary-path a {
+    display: inline-block;
+    padding: 3px 0;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+body {
+    margin: 0;
+    color: #0f172a;
+    font:
+        1rem/1.5 system-ui,
+        sans-serif;
+}
+.docs {
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: 1rem 1rem 2rem;
+}
+.docs nav {
+    padding: 0 20px;
+    color: #526073;
+    font-size: 0.875rem;
+}
+.docs nav a {
+    color: inherit;
+}

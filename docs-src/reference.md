@@ -13,6 +13,13 @@ Adding a [parameter](#handler-parameters) that Cylinder passes is a change too. 
 have the name of one, so a new parameter could take a name that an app already uses. A parameter is added
 only in a release with a new major number.
 
+Three of the [statuses that Cylinder produces itself](#status-codes-cylinder-produces-itself) are limits of
+async code and of the ASGI app, and are not promised: the `500` for a streamed body that only `async for`
+can read, the `500` for async code that reads the body under ASGI, and the `403` for a WebSocket. A release
+with a new minor number can make any of them work. Nor is the size of the body that the ASGI app receives
+for an [async page][async-read] where `request.max_content_length` is not set: a release with a new minor
+number can change its limit of 16 MiB, past which the request is a `413`.
+
 The `request` and `response` that a handler is passed are Werkzeug's own, and what they offer is Werkzeug's
 to change. A Werkzeug with a new minor number can take away what an earlier one deprecated. A release of
 Cylinder that allows such a Werkzeug has a new minor number, and its changelog says so. Werkzeug warns
@@ -84,6 +91,9 @@ the files beside it whose names start with `webapp1.`
 [one]: hooks.md#every-hook-on-the-path-runs
 [scoped]: errors.md#different-error-pages-for-different-sections
 [nomatch]: routing.md#when-nothing-matches
+[async-body]: async.md#streamed-responses
+[async-read]: async.md#reading-the-body
+[asgi-other]: async.md#what-else-differs-under-asgi
 
 ## The order a request runs in
 
@@ -101,9 +111,17 @@ handler's file runs for a request that an early hook turned away. Each request r
 module, so nothing at the top of one is shared between requests: see
 [What belongs at the top of a handler file](handlers.md#what-belongs-at-the-top-of-a-handler-file).
 
+Under the ASGI app, the plain code of a request, from `app_map()` to its cleanup, runs on one thread of the
+request's own, one call after another, and its `async def` code on the server's event loop. All of a
+request runs in one context, so what one file sets in a `ContextVar` is seen by the files after it. So an
+object that works only on the thread that made it, such as a `sqlite3` connection that `app_map()` opens,
+works in the page, its streamed body, and its cleanup: see
+[Where the code runs](async.md#where-the-code-runs).
+
 ## Handler parameters
 
-A handler, hook, or error handler is a function named `main()`. It receives the parameters it names.
+A handler, hook, or error handler is a function named `main()`. It receives the parameters it names. It can
+also be an [`async def`](async.md), and so can `app_map()`.
 
 | Parameter    | Value                                                                                  |
 | ------------ | -------------------------------------------------------------------------------------- |
@@ -185,12 +203,13 @@ Every option but `app_map` is passed by name.
 Every app logs through the logger named `cylinder`. Its records carry two fields beside the standard ones,
 which a formatter can use: `request_id` and `timestamp`. See [Where logs go][fmt].
 
-`get_app()` returns the WSGI application. It has these attributes:
+`get_app()` returns the WSGI application. `cylinder.get_asgi_app()` takes the same options and returns an
+[ASGI application](async.md#running-under-an-asgi-server).
 
-| Attribute           | Purpose                                      |
-| ------------------- | -------------------------------------------- |
-| `app.test_client()` | Returns a Werkzeug [test client](testing.md) |
-| `app.logger`        | The app's logger                             |
+| Attribute           | Purpose                                                                   |
+| ------------------- | ------------------------------------------------------------------------- |
+| `app.test_client()` | Returns a Werkzeug [test client](testing.md). The app of `get_app()` only |
+| `app.logger`        | The app's logger                                                          |
 
 ## The file server
 
@@ -201,20 +220,24 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 
 ## Status codes Cylinder produces itself
 
-| Status                     | When                                                                        |
-| -------------------------- | --------------------------------------------------------------------------- |
-| `500`                      | An uncaught exception, an invalid return value, or an unavailable parameter |
-| `500`                      | Two placeholders in one directory, or one with the name of a parameter      |
-| `500`                      | An extra from `app_map()` with the name of a built-in parameter             |
-| `500`                      | A `site_dir` from `app_map()` that is not a directory                       |
-| `500`                      | A `site_name` from `app_map()` that names nothing in `site_dir`             |
-| `500`                      | `app_map()`, a hook, or an error handler reads the body without opting in   |
-| `500`                      | A response that [cannot be sent](errors.md#cylinder-always-answers)         |
-| `404`                      | The URL has no page handler for any method, or `static_file` has no file    |
-| `405`                      | The URL has one, but not for the method of the request                      |
-| `501`                      | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`     |
-| `304`, `206`, `416`, `412` | `static_file`, for a [conditional or a range request][partial]              |
-| others                     | Whatever a handler passes to `abort()`                                      |
+| Status                     | When                                                                                  |
+| -------------------------- | ------------------------------------------------------------------------------------- |
+| `500`                      | An uncaught exception, an invalid return value, or an unavailable parameter           |
+| `500`                      | A [streamed body][async-body] that only `async for` can read                          |
+| `500`                      | Two placeholders in one directory, or one with the name of a parameter                |
+| `500`                      | An extra from `app_map()` with the name of a built-in parameter                       |
+| `500`                      | A `site_dir` from `app_map()` that is not a directory                                 |
+| `500`                      | A `site_name` from `app_map()` that names nothing in `site_dir`                       |
+| `500`                      | `app_map()`, a hook, or an error handler reads the body without opting in             |
+| `500`                      | Under ASGI, an async `app_map()`, hook, or error handler [reads the body][async-read] |
+| `500`                      | A response that [cannot be sent](errors.md#cylinder-always-answers)                   |
+| `404`                      | The URL has no page handler for any method, or `static_file` has no file              |
+| `405`                      | The URL has one, but not for the method of the request                                |
+| `501`                      | An HTTP method that is not alphabetic, or the reserved method `DEFAULT`               |
+| `413`                      | A body past `request.max_content_length`, or 16 MiB, for an [async page][async-read]  |
+| `403`                      | A WebSocket, which the [ASGI app refuses][asgi-other]                                 |
+| `304`, `206`, `416`, `412` | `static_file`, for a [conditional or a range request][partial]                        |
+| others                     | Whatever a handler passes to `abort()`                                                |
 
 Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`. Each needs the URL to send the
 client to, as a `str`: without one, with one that Werkzeug cannot read, such as `//[`, or with a line break
@@ -225,4 +248,4 @@ in it, the redirect is a `500`.
 -   Python 3.11 or newer
 -   [Werkzeug](https://werkzeug.palletsprojects.com/) 3.1.7 or newer, and older than 3.2, which is
     installed with Cylinder
--   A WSGI server of your choice
+-   A WSGI server of your choice, or an [ASGI server](async.md#running-under-an-asgi-server)

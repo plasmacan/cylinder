@@ -1,10 +1,7 @@
 # Deployment
 
-This page covers putting a Cylinder app into production: finding the webapps, WSGI and ASGI servers,
-reverse proxies, and serving more requests at once. [Operations](operations.md) covers reloading, logging,
-streaming, and sharing state between requests.
-
-A Cylinder app is a standard WSGI application, so anything that can host one can host it.
+`get_app()` returns a standard WSGI application, so anything that can host one can host it. To run under an
+ASGI server instead, see [Async and ASGI](async.md).
 
 ## Find the webapps without relying on the working directory
 
@@ -23,27 +20,17 @@ def app_map(request):
 
 ## Expose the app for a WSGI server
 
-Servers such as Gunicorn and uWSGI import a module and look for the application object, so create it at
-module level:
+Servers such as Gunicorn and uWSGI import a module and look for the application in it. `cylinder_main.py`
+makes `app` at module level, so point the server at it, for example `gunicorn cylinder_main:app`.
+
+In production, a line for each request is usually enough, and a proxy may already give each request an ID:
 
 ```python
-# cylinder_main.py
-import logging
-import pathlib
-
-import cylinder
-
-WEBAPPS = pathlib.Path(__file__).parent / "my_webapps"
-
-def app_map(request):
-    return WEBAPPS, "webapp1"
-
 app = cylinder.get_app(app_map, log_level=logging.INFO, request_id_header="X-Request-ID")
 ```
 
-and point the server at it, for example `gunicorn cylinder_main:app`. Name a `request_id_header` only where
-[a proxy sets that header](operations.md#request-ids) on every request, as the nginx example below does,
-and leave the option out with no proxy.
+Name a `request_id_header` only where [a proxy sets that header](operations.md#request-ids) on every
+request, and leave the option out with no proxy.
 
 ## Behind a reverse proxy
 
@@ -104,70 +91,27 @@ and passing
 [`asyncore_use_poll=True`](https://docs.pylonsproject.org/projects/waitress/en/stable/arguments.html)
 removes it.
 
-Other servers have the same setting under another name:
-
--   Gunicorn starts with one worker that handles one request at a time.
-    `gunicorn --threads 100 cylinder_main:app` gives it 100 threads.
--   Under [an ASGI server](#running-under-an-asgi-server), the threads belong to the adapter. It starts
-    with 10 threads, and `WSGIMiddleware(app, workers=100)` gives it 100 threads.
+Gunicorn starts with one worker that handles one request at a time.
+`gunicorn --threads 100 cylinder_main:app` gives it 100 threads.
 
 ## A process for each core
 
 More threads help handlers that wait. They do not help handlers that compute: in the standard build of
 Python, only one thread in a process runs Python code at a time, so a process uses one core however many
-threads it has. To use every core, run a process for each and share the requests among them.
+threads it has. To use every core, run a process for each.
 
-Gunicorn, which does not run on Windows, can do this by itself with `--workers 4`. Waitress runs as a
-single process, so start it once for each core, each on its own port:
+Gunicorn does this itself. Give it a worker for each core, and threads for the requests that wait:
 
-```python
-# cylinder_main.py
-import sys
-
-import cylinder
-import waitress
-
-def main():
-    app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=int(sys.argv[1]))
-
-def app_map(request):
-    return "my_webapps", "webapp1"
-
-if __name__ == "__main__":
-    main()
+```bash
+gunicorn --workers 4 --threads 25 cylinder_main:app
 ```
 
-Run `python cylinder_main.py 8081`, and again for `8082`, `8083`, and `8084`. Then have nginx share the
-requests among them, with this in the `http` block of its configuration:
+On a machine with four cores, that is four processes of 25 threads each, so 100 requests can be in progress
+at once.
 
-```nginx
-upstream cylinder {
-    least_conn;
-    server 127.0.0.1:8081;
-    server 127.0.0.1:8082;
-    server 127.0.0.1:8083;
-    server 127.0.0.1:8084;
-}
-
-server {
-    listen 80;
-
-    location / {
-        proxy_pass http://cylinder;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        # the app above names this header as its request ID, so a client must not be the one to set it
-        proxy_set_header X-Request-ID $request_id;
-    }
-}
-```
-
-`least_conn` sends each request to the process with the fewest in progress, which suits requests that take
-different lengths of time. The three headers are the ones to trust
-[behind a reverse proxy](#behind-a-reverse-proxy), so add the `trusted_proxy` settings from that section to
-the `waitress.serve()` call.
+Gunicorn does not run on Windows. There, start Waitress once for each core, each on its own port, and put a
+reverse proxy that balances the load in front of them, trusted as
+[Behind a reverse proxy](#behind-a-reverse-proxy) says.
 
 A few things change with more than one process:
 
@@ -175,90 +119,8 @@ A few things change with more than one process:
     [Thread safety](operations.md#thread-safety) has more on this.
 -   **A handler edit still needs no restart.** Every process loads handler files as requests arrive. A
     change to a module needs every process restarted.
--   **Give each process its own log file.** Python's logging does not support several processes writing to
-    one file, so put the port in the file name.
--   **nginx on Windows is limited.** nginx calls
-    [its Windows build](https://nginx.org/en/docs/windows.html) a beta that should not be expected to
-    scale, so a busy site is better served by a proxy on Linux.
-
-## Running under an ASGI server
-
-Cylinder is a WSGI framework, and it also runs under any ASGI server through an adapter. That lets you use
-servers such as Uvicorn or Hypercorn, deploy to hosting that expects ASGI, and run a Cylinder site in the
-same process as async code.
-
-Install [a2wsgi](https://pypi.org/project/a2wsgi/) and wrap the app:
-
-```python
-# cylinder_main.py
-import cylinder
-from a2wsgi import WSGIMiddleware
-
-def app_map(request):
-    return "my_webapps", "webapp1"
-
-app = cylinder.get_app(app_map)
-asgi_app = WSGIMiddleware(app)
-```
-
-Then point the ASGI server at the wrapped app, for example `uvicorn cylinder_main:asgi_app`.
-
-The adapter runs each request on a worker thread, so nothing about your handlers changes. These were
-checked with a2wsgi 1.10 on Uvicorn 0.55: pages, form and JSON posts, `abort()` and redirects, static files
-with conditional and range requests, `HEAD`, responses streamed a piece at a time, and
-[cleanup callbacks](composition.md#cleaning-up-after-a-request).
-
-### Next to async code
-
-The main reason to do this is to put a Cylinder site beside something that needs async, such as a WebSocket
-endpoint. Mount the wrapped app inside an async framework. With [Starlette](https://www.starlette.io/):
-
-```python
-import cylinder
-from a2wsgi import WSGIMiddleware
-from starlette.applications import Starlette
-from starlette.routing import Mount, WebSocketRoute
-
-def app_map(request):
-    return "my_webapps", "webapp1"
-
-async def echo(websocket):
-    await websocket.accept()
-    async for message in websocket.iter_text():
-        await websocket.send_text(f"echo: {message}")
-
-cylinder_app = cylinder.get_app(app_map)
-
-asgi_app = Starlette(
-    routes=[
-        WebSocketRoute("/ws", echo),
-        Mount("/", app=WSGIMiddleware(cylinder_app)),
-    ]
-)
-```
-
-`/ws` is handled by the async endpoint, and every other URL goes to Cylinder.
-
-### What the adapter does not change
-
--   **Handlers are still synchronous.** A handler cannot be `async def`. Each request in progress occupies
-    a worker thread, so this brings no extra concurrency. To serve more requests at once, give the adapter
-    [more threads](#many-slow-requests-at-once).
--   **Cylinder itself does not handle WebSockets.** They belong to the async app you mount it in.
--   **A request body sent without a `Content-Length` arrives empty.** Werkzeug only reads a chunked body
-    when the server says the input stream ends cleanly, and the adapter does not say so. It does end
-    cleanly, so you can say it yourself:
-
-    ```python
-    def input_terminated(environ, start_response):
-        environ["wsgi.input_terminated"] = True
-        return app(environ, start_response)
-
-    asgi_app = WSGIMiddleware(input_terminated)
-    ```
-
-    Browsers and most clients send a `Content-Length`, so this only matters for clients that stream an
-    upload.
+-   **A log file is for one process.** Python's logging does not support several processes writing to one
+    file, so put the process ID in its name.
 
 ## Static files in production
 

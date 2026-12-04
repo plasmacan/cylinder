@@ -1,8 +1,9 @@
 # Testing
 
 A Cylinder app is easy to test for the same reason it is easy to read: a request goes to one file, and that
-file is a plain function. Every app comes with a test client, so tests exercise the real routing, hooks,
-and error handlers without starting a server.
+file is a plain function. The app of `get_app()` comes with a test client, so tests exercise the real
+routing, hooks, and error handlers without starting a server. A site served by an ASGI server is
+[tested with it too](async.md#testing).
 
 ## The test client
 
@@ -101,8 +102,7 @@ The handler keeps the formatter that pytest gave it, so `caplog.text` is in pyte
 ## Cleanup callbacks
 
 Functions registered with [`response.call_on_close()`](composition.md#cleaning-up-after-a-request) run when
-the WSGI server closes the response. With the test client, that happens when the test calls
-`response.close()`:
+the server closes the response. With the test client, that happens when the test calls `response.close()`:
 
 ```python
 def test_connection_is_closed(client):

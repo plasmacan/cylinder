@@ -1,7 +1,7 @@
 # Building a JSON API
 
-This page builds a small JSON API. It uses nothing that the other pages have not covered; it shows how
-routing, hooks, and error handlers fit together so that each handler stays a few lines long.
+A small JSON API, to show how routing, hooks, and error handlers fit together so that each handler stays a
+few lines long.
 
 ## The layout
 
@@ -198,20 +198,10 @@ resource that only makes sense inside its parent, and give one that stands by it
 `cylinder_main.py` supplies the `users` store:
 
 ```python
-import cylinder
-import waitress
-
 users = {}
-
-def main():
-    app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=8080)
 
 def app_map(request):
     return "my_webapps", "webapp1", {"users": users}
-
-if __name__ == "__main__":
-    main()
 ```
 
 A dictionary shared between requests is fine for a demonstration. A real API would pass a
@@ -229,15 +219,3 @@ curl -i -X DELETE http://127.0.0.1:8080/API/users/1
 ```
 
 The fourth request returns a `404` with a JSON body, and the fifth a `405` with an `Allow` header.
-
-## What to notice
-
--   Each handler does one thing and is short enough to read at a glance.
--   Cross-cutting behavior is in the tree, where you can see what it covers: one hook for the content type,
-    one error handler per status.
--   The shape of every URL is in the tree too. No handler takes a path apart. A URL that has no file is a
-    `404` and a method that has no file is a `405`, both without any code.
--   Adding `/API/orders` means adding `orders.page.get.py`. The content type and error format already apply
-    to it.
--   Protecting the API takes one more file, an
-    [early hook](hooks.md#example-protecting-a-section-of-a-site) named `API.hook.early.py`.

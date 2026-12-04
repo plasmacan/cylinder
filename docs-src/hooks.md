@@ -255,8 +255,8 @@ that the hook leaves as it is, such as one with a `..` in it, is still a `404`.
 `quote()` is not optional. `request.path` is the path with the client's percent-encoding undone, so it can
 hold characters that mean something else in a `Location`. Sent back as it is, `/%09/evil.example/` becomes
 a redirect to `//evil.example`, which a browser reads as another site, and `/a%3Fb/` becomes one to `/a?b`.
-Encoded again, each stays a path on this site. [Security](security.md#redirect-only-where-you-mean-to) has
-the general rule.
+Encoded again, each stays a path on this site. See
+[Redirecting to a URL from the request](errors.md#redirecting-to-a-url-from-the-request).
 
 ## Example: answering a preflight request
 

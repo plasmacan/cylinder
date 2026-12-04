@@ -1,8 +1,8 @@
 # Routing
 
-In Cylinder the directory tree is the routing table. This page explains how a request is matched to a file.
-Once you know the rule, you can predict where any request will go by looking at a directory listing, and
-you can find the code for any URL without searching.
+In Cylinder the directory tree is the routing table. Once you know how a request is matched to a file, you
+can predict where any request will go by looking at a directory listing, and find the code for any URL
+without searching.
 
 ## The shape of a webapp
 

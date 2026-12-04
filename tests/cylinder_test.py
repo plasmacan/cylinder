@@ -27,6 +27,9 @@ import werkzeug.test
 import cylinder
 from types import SimpleNamespace
 
+# every test runs against the app of get_app() and against the app of get_asgi_app(): see conftest.py
+pytestmark = pytest.mark.usefixtures("protocol")
+
 HOME_PAGE = 'def main():\n    return "home"\n'
 PAGE_THAT_SHOWS_REMAINDER = 'def main(remainder):\n    return "saw " + "/".join(remainder)\n'
 PAGE_THAT_FAILS = "def main():\n    return 1 / 0\n"
@@ -63,6 +66,12 @@ def _hook(name, body="return response"):
 
 def _status_and_allow(response):
     return response.status_code, response.headers.get("Allow")
+
+
+def _wsgi_app_of(app):
+    """Return what a WSGI server calls for an app: the app of get_app() itself, or what drives the app of
+    get_asgi_app() in its test client."""
+    return app.test_client().application
 
 
 def _logged_request_ids(caplog):
@@ -186,17 +195,19 @@ def test_what_app_map_returns_is_passed_to_every_hook_and_handler_of_the_request
 
 
 class _LinesAndTheirThreads(logging.Handler):
-    """A log handler that keeps each line it is given, with the thread that gave it."""
+    """A log handler that keeps each line it is given, with the thread that gave it, and the thread that logged it."""
 
     def __init__(self):
         super().__init__()
         self.written = []
+        self.logged_by = []
 
     def emit(self, record):
         self.written.append((threading.get_ident(), self.format(record)))
+        self.logged_by.append(record.thread)
 
 
-def test_log_lines_of_a_request_are_written_by_the_request():
+def test_log_lines_of_a_request_are_written_by_the_request(protocol):
     def app_map_func(request):
         return "test_sites", "minimum_site"
 
@@ -205,9 +216,14 @@ def test_log_lines_of_a_request_are_written_by_the_request():
 
     client.get("/")
 
-    # nothing is waited for: the lines are there, and the thread that wrote them is the one that asked
-    assert {thread for thread, line in handler.written} == {threading.get_ident()}
+    # nothing is waited for: the lines are there, and each was written by the thread that logged it
+    assert [thread for thread, line in handler.written] == handler.logged_by
     assert "request completed" in handler.written[-1][1]
+    # Cylinder's own lines are logged by the thread that asked, and so is the line of the page under WSGI.
+    # Under ASGI a sync page runs on a worker thread, and logs from there.
+    page_threads = {thread for thread, line in handler.written if "it worked!" in line}
+    assert {thread for thread, line in handler.written if "it worked!" not in line} == {threading.get_ident()}
+    assert (page_threads == {threading.get_ident()}) == (protocol == "wsgi")
 
 
 def test_log_goes_to_standard_error_by_default(capsys):
@@ -285,7 +301,7 @@ def test_request_with_a_host_that_is_not_one_is_answered_and_logged(host):
 
     # The app is called as a server calls it, and the exception that request.url raises does not reach
     # the caller. Werkzeug's test client reads the URL itself before it calls the app, and raises.
-    body, status, headers = werkzeug.test.run_wsgi_app(app, environ)
+    body, status, headers = werkzeug.test.run_wsgi_app(_wsgi_app_of(app), environ)
 
     assert status == "200 OK"
     assert "| 200 OK | request completed" in handler.written[-1][1]
@@ -503,7 +519,10 @@ def test_head_static_file(head_site_client):
 
 def _get_and_close(close_site, path):
     response = close_site.client.get(path)
-    assert close_site.closed == []  # the callback must wait for the WSGI server to close the response
+    # A WSGI server closes the response once it has sent it, and the callback waits for that. ASGI has no such
+    # step: the callback runs once the body has been sent, which the test client of an ASGI app does before it
+    # returns.
+    assert close_site.closed == ([] if close_site.protocol == "wsgi" else [path])
     response.close()
     return response
 
@@ -1290,6 +1309,22 @@ def test_500_handler_is_passed_the_exception_that_was_raised_and_the_late_hook_r
 
     assert (response.status_code, response.headers.getlist("Ran")) == (500, ["root-late"])
     assert response.text == "InternalServerError for ZeroDivisionError('division by zero')"
+
+
+@pytest.mark.parametrize("failing_handler", ["site.500.py", "site.404.py"])
+def test_late_hook_after_a_failing_error_handler_is_passed_the_exception_that_the_handler_raised(
+    tmp_path, caplog, failing_handler
+):
+    # It was given Cylinder's own wrapper of it, an InternalServerError, where the 500 handler was the one that failed.
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": PAGE_THAT_FAILS,
+        failing_handler: "def main():\n    {}['missing']\n",
+        "site.hook.late.py": 'def main(response, e):\n    response.headers["Original"] = repr(e.original_exception)\n    return response\n',
+    })
+
+    response = client.get("/" if failing_handler == "site.500.py" else "/nothing-here")
+
+    assert (response.status_code, response.headers["Original"]) == (500, "KeyError('missing')")
 
 
 def test_late_hook_that_fails_is_answered_by_the_500_handler(tmp_path, caplog):
@@ -2414,11 +2449,21 @@ def test_response_that_cannot_be_sent_gets_a_bare_500_and_still_has_its_cleanup(
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 
+class _HandlerThatRefusesAHeader(wsgiref.handlers.SimpleHandler):
+    """wsgiref, with a rule of its own: it refuses X-Refused when it is given the headers, before app() returns."""
+
+    def start_response(self, status, headers, exc_info=None):
+        # in any letter case: the app of get_asgi_app() gives a server the names in lowercase
+        if any(name.lower() == "x-refused" for name, _ in headers):
+            raise AssertionError("X-Refused is refused here")
+        return super().start_response(status, headers, exc_info)
+
+
 def test_header_that_the_server_refuses_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog):
-    # wsgiref refuses a header that only a server may send when it is given the headers, before app() returns,
-    # and so does waitress. The server once sent a 500 of its own for it: the log said 200, and nothing that
-    # was registered with call_on_close() ran.
-    page = 'def main(response):\n    response.headers["Connection"] = "close"\n    return "page"\n'
+    # A server can refuse what Cylinder lets through: wsgiref and waitress once refused a header that only a server
+    # may send, which Cylinder now refuses itself. The server once sent a 500 of its own for it: the log said 200,
+    # and nothing that was registered with call_on_close() ran.
+    page = 'def main(response):\n    response.headers["X-Refused"] = "yes"\n    return "page"\n'
     (tmp_path / "site.page.get.py").write_text(page)
     closed = []
 
@@ -2429,30 +2474,62 @@ def test_header_that_the_server_refuses_gets_a_bare_500_and_still_has_its_cleanu
     app = cylinder.get_app(app_map_func, log_handler=caplog.handler)
     sent, server_errors = io.BytesIO(), io.StringIO()
     environ = werkzeug.test.EnvironBuilder(path="/").get_environ()
-    wsgiref.handlers.SimpleHandler(io.BytesIO(), sent, server_errors, environ).run(app)
+    _HandlerThatRefusesAHeader(io.BytesIO(), sent, server_errors, environ).run(_wsgi_app_of(app))
 
     # the server takes the 500 in place of the response that it refused, and has nothing to report
     assert sent.getvalue().startswith(b"HTTP/1.0 500 INTERNAL SERVER ERROR\r\n")
     assert b"<h1>Internal Server Error</h1>" in sent.getvalue()
-    assert b"Connection" not in sent.getvalue()
+    assert b"x-refused" not in sent.getvalue().lower()
     assert server_errors.getvalue() == ""
     assert closed == ["closed"]
-    assert "Hop-by-hop header" in caplog.text
+    assert "X-Refused is refused here" in caplog.text
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 
-# What a handler can set that a server cannot write, as it writes the status and the headers in latin-1. Each is
-# written with escapes, so the handler file is ASCII.
-SETTINGS_THAT_LATIN_1_CANNOT_HOLD = {
+def test_handler_that_stops_the_program_is_not_answered_and_still_has_its_cleanup(tmp_path, caplog):
+    # sys.exit() reaches the server. No response is given to the server then, which it would close once it had sent
+    # it, and what call_on_close() registered never ran. The log said 200 for a response that was never sent.
+    (tmp_path / "site.page.get.py").write_text("import sys\n\ndef main():\n    sys.exit(3)\n")
+    closed = []
+
+    def app_map_func(response):
+        response.call_on_close(lambda: closed.append("closed"))
+        return tmp_path, "site"
+
+    client = cylinder.get_app(app_map_func, log_handler=caplog.handler).test_client()
+
+    with pytest.raises(SystemExit):
+        client.get("/")
+    assert closed == ["closed"]
+    assert "| no response | request completed" in caplog.text
+
+
+# What a handler can set that HTTP does not allow, that only a server may send, or that a server cannot write, as it
+# writes the status and the headers in latin-1. Each is written with escapes, so the handler file is ASCII.
+SETTINGS_THAT_HTTP_DOES_NOT_ALLOW = {
     "a filename in a header": 'response.headers["Content-Disposition"] = "attachment; filename=\\u65e5\\u672c.pdf"',
     "a status": 'response.status = "200 \\u65e5\\u672c"',
+    "a control character in a value": 'response.headers["X-Note"] = "a\\x01b"',
+    "a control character in the status": 'response.status = "200 O\\x7fK"',
+    "a space in a name": 'response.headers["X Note"] = "a"',
+    "a name that is not ASCII": 'response.headers["X-\\xe9"] = "a"',
+    "an interim status": "response.status_code = 103",
+    "a status past 599": "response.status_code = 600",
+    "a status code that is not three digits": 'response.status = "+200 OK"',
+    "a Content-Length that is not a number": 'response.headers["Content-Length"] = "abc"',
+    "two Content-Lengths": 'response.headers.extend([("Content-Length", "0"), ("Content-Length", "0")])',
+    "a header that only a server may send": 'response.headers["Connection"] = "close"',
+    "a transfer coding": 'response.headers["Transfer-Encoding"] = "gzip"',
 }
 
 
-@pytest.mark.parametrize("line", SETTINGS_THAT_LATIN_1_CANNOT_HOLD.values(), ids=SETTINGS_THAT_LATIN_1_CANNOT_HOLD)
-def test_response_that_latin_1_cannot_hold_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog, line):
-    # A server finds the character only when it writes the headers, after app() has returned. The client got a
-    # broken response, the log said 200, and the test client saw nothing wrong.
+@pytest.mark.parametrize("line", SETTINGS_THAT_HTTP_DOES_NOT_ALLOW.values(), ids=SETTINGS_THAT_HTTP_DOES_NOT_ALLOW)
+def test_response_that_http_does_not_allow_gets_a_bare_500_and_still_has_its_cleanup(tmp_path, caplog, line):
+    # A server finds what it cannot send only when it writes the headers, where nothing can answer. Given a
+    # character that latin-1 does not have, the client got a broken response, the log said 200, and the test client
+    # saw nothing wrong. Given one that HTTP does not allow, Waitress sent it, and Uvicorn sent nothing at all.
+    # Uvicorn sent nothing either for a status that is not a final one from 200 to 599, a Content-Length that is not
+    # one number, or a Transfer-Encoding. Waitress and wsgiref refused a Connection, which Uvicorn sent.
     (tmp_path / "site.page.get.py").write_text(f"def main(response):\n    {line}\n    return response\n")
     closed = []
 
@@ -2464,9 +2541,9 @@ def test_response_that_latin_1_cannot_hold_gets_a_bare_500_and_still_has_its_cle
     response.close()
 
     assert (response.status_code, "<h1>Internal Server Error</h1>" in response.text) == (500, True)
-    assert "Content-Disposition" not in response.headers
+    assert {name.lower() for name in response.headers.keys()} == {"content-type", "content-length"}
     assert closed == ["closed"]
-    assert "no server can send a character that latin-1 does not have" in caplog.text
+    assert "a response cannot be sent with this line in its head" in caplog.text
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 

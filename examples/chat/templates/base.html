@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>{% block title %}{% endblock %}</title>
+        <meta name="description" content="{% block description %}{% endblock %}" />
+        <link rel="icon" href="/static/favicon.svg" />
+        <link rel="stylesheet" href="/static/page.css" />
+        <script src="/static/page.js" nonce="{{ nonce }}"></script>
+        {% block scripts %}{% endblock %}
+        <!-- UnoCSS and Alpine's CSP build (MIT, and Lucide's icons, ISC: their licenses are beside them) -->
+        <script src="/static/vendor/unocss-preset-wind4-66.13.0.global.js.br" defer></script>
+        <script src="/static/vendor/unocss-preset-icons-66.13.0.global.js.br" defer></script>
+        <script src="/static/vendor/unocss-runtime-core-66.13.0.global.js.br" defer></script>
+        <script src="/static/vendor/alpine-csp-3.17.5.min.js.br" defer></script>
+    </head>
+    <body class="bg-page font-sans text-text" un-cloak x-data="{% block component %}{% endblock %}">
+        {% block content %}{% endblock %}
+    </body>
+</html>

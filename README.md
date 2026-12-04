@@ -6,15 +6,13 @@
 [![code quality](https://img.shields.io/endpoint?url=https://plasmacan.github.io/cylinder/shields/quality_shield.json)](https://plasmacan.github.io/cylinder/reports/ruff-report.txt)
 [![PyPI version](https://badge.fury.io/py/cylinder.svg)](https://badge.fury.io/py/cylinder)
 
-**A small WSGI web framework where the filesystem is the routing table.**
+<!-- The home page of the documentation, docs-src/index.md, includes this file from here on. -->
+
+**A small web framework for WSGI and ASGI, where the filesystem is the routing table.**
 
 Cylinder is built on [Werkzeug](https://werkzeug.palletsprojects.com) and adds one opinion: a URL is
 handled by the file whose path matches it. There is no route table to maintain and no decorators to hunt
 for. To find the code behind `/foo/bar`, open `foo/bar`.
-
-The whole framework is a single file with
-[less than 450 lines of code](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py), so you can
-read it in one sitting.
 
 ## Why Cylinder
 
@@ -27,9 +25,9 @@ tree is the list of routes.
     every URL that exists.
 -   **It grows by adding files.** "Small" describes the framework, not what you can build with it. Adding a
     page is adding a file, and there is no route table or registration module that every feature edits and
-    every merge collides in. See
+    every merge collides in. Routing a request costs the same with ten pages as with ten thousand. See
     [Large applications](https://plasmacan.github.io/cylinder/large-applications/).
--   **A handler's signature says what it uses.** A handler is a plain function. It is passed Werkzeug's own
+-   **A handler's signature says what it uses.** A handler is a function. It is passed Werkzeug's own
     `request` and `response`, and anything else it names. There is no application context, no global
     `request` to import, and nothing to subclass.
 -   **No restart while you work.** Handler files are loaded when a request arrives, so an edit takes effect
@@ -52,7 +50,8 @@ Cylinder is not the only file-based router. How it compares with the others is f
 pip install cylinder waitress
 ```
 
-Cylinder works with any WSGI server. The examples use [Waitress](https://pypi.org/project/waitress/).
+Cylinder works with any WSGI server, and [with ASGI servers](https://plasmacan.github.io/cylinder/async/)
+too. The examples use [Waitress](https://pypi.org/project/waitress/).
 
 ## A complete app in two files
 
@@ -70,11 +69,13 @@ import cylinder
 import waitress
 
 def app_map(request):
-    # return the directory that holds your webapps, and the webapp to use
+    # the directory that holds your webapps, and the webapp that answers this request
     return "my_webapps", "webapp1"
 
 app = cylinder.get_app(app_map)
-waitress.serve(app, host="127.0.0.1", port=8080)
+
+if __name__ == "__main__":
+    waitress.serve(app, host="127.0.0.1", port=8080)
 ```
 
 `webapp1.page.get.py` handles `GET /`:
@@ -184,41 +185,12 @@ Cylinder is a framework that is built on the idea, and it differs in these ways:
 -   **A handler file keeps nothing between requests.** It is run again for each request, so a variable at
     the top of one is never shared between two visitors.
 
-## More in the documentation
+## Next steps
 
-The [full documentation](https://plasmacan.github.io/cylinder/) covers each of these with examples:
-
--   **[Routing](https://plasmacan.github.io/cylinder/routing/):**
-    [method files](https://plasmacan.github.io/cylinder/routing/#http-method-routing),
-    [static files](https://plasmacan.github.io/cylinder/static-files/), and
-    [paths with dynamic parts](https://plasmacan.github.io/cylinder/routing/#dynamic-paths) such as
-    `/users/123`
--   **[Hooks](https://plasmacan.github.io/cylinder/hooks/):** shared logic that runs before or after every
-    handler in a directory
--   **[Error handling](https://plasmacan.github.io/cylinder/errors/):**
-    [`abort()`](https://plasmacan.github.io/cylinder/errors/#abort),
-    [redirects](https://plasmacan.github.io/cylinder/errors/#redirects), and
-    [custom error pages](https://plasmacan.github.io/cylinder/errors/#error-handler-files) for part or all
-    of a site
--   **[Composition](https://plasmacan.github.io/cylinder/composition/):**
-    [Jinja2 templates](https://plasmacan.github.io/cylinder/composition/#html-templates-and-jinja2),
-    [SQLAlchemy](https://plasmacan.github.io/cylinder/composition/#databases-and-sqlalchemy),
-    [sessions](https://plasmacan.github.io/cylinder/composition/#sessions), and
-    [configuration](https://plasmacan.github.io/cylinder/composition/#configuration-and-environments)
--   **[Operations](https://plasmacan.github.io/cylinder/operations/):**
-    [testing](https://plasmacan.github.io/cylinder/testing/) with the built-in test client,
-    [logging](https://plasmacan.github.io/cylinder/operations/#logging),
-    [streaming](https://plasmacan.github.io/cylinder/operations/#streaming), and
-    [thread safety](https://plasmacan.github.io/cylinder/operations/#thread-safety)
-
-The documentation also has a [quickstart](https://plasmacan.github.io/cylinder/quickstart/), a guide to
-[building a JSON API](https://plasmacan.github.io/cylinder/json-apis/), a guide to
-[large applications](https://plasmacan.github.io/cylinder/large-applications/), a
-[deployment guide](https://plasmacan.github.io/cylinder/deployment/), a
-[reference](https://plasmacan.github.io/cylinder/reference/), a
-[security checklist](https://plasmacan.github.io/cylinder/security/), a page on
-[what Cylinder does not do](https://plasmacan.github.io/cylinder/limits/), and a
-[skill file for AI coding assistants](https://plasmacan.github.io/cylinder/ai-assistants/).
+The [quickstart](https://plasmacan.github.io/cylinder/quickstart/) builds a small site one file at a time,
+and the [reference](https://plasmacan.github.io/cylinder/reference/) has every rule on one page.
+[A chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat), with server-sent events and
+an admin page, is an example app that uses most of what the documentation describes.
 
 ## Contributing
 

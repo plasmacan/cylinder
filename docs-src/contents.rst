@@ -22,6 +22,7 @@ Table Of Contents
     testing
     operations
     deployment
+    async
 
 .. toctree::
     :caption: Reference
@@ -31,7 +32,6 @@ Table Of Contents
     limits
     design
     changelog
-    changelog-older
     ai-assistants
 
 .. toctree::

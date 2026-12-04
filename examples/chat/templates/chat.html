@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Chat room{% endblock %}
+{% block description %}A chat room, made with Cylinder and server-sent events.{% endblock %}
+{% block scripts %}<script src="/static/chat.js" defer></script>{% endblock %}
+{% block component %}chat{% endblock %}
+{% block content %}
+<div class="mx-auto flex h-dvh max-w-3xl flex-col sm:px-4">
+    <header
+        class="flex items-center gap-3 border-b border-line bg-card px-4 py-3 sm:rounded-b-2xl sm:border-x"
+    >
+        <span class="i-lucide-message-circle size-7 text-accent" aria-hidden="true"></span>
+        <div class="flex-1">
+            <h1>Chat room</h1>
+            <p class="flex items-center gap-1.5 text-xs text-muted">
+                <span class="size-2 rounded-full" :class="dot"></span>
+                <span x-text="status"></span>
+            </p>
+        </div>
+        <nav class="flex items-center gap-4 text-sm">
+            <button
+                class="grid size-8 place-items-center rounded-lg text-muted media-hover:hover:text-text"
+                :aria-label="soundLabel"
+                :title="soundLabel"
+                @click="toggleSound"
+            >
+                <span class="size-5" :class="soundIcon" aria-hidden="true"></span>
+            </button>
+            <a href="/api">API</a>
+            <a href="/admin">Admin</a>
+        </nav>
+    </header>
+
+    <main class="flex-1 overflow-y-auto px-4 py-6">
+        <div role="log" aria-label="Messages">
+            <p class="note mt-16 text-center" x-show="!messages.length">No messages yet. Say hello!</p>
+            <ol class="flex flex-col gap-4">
+                <template x-for="message in messages" :key="message.id">
+                    <li class="flex items-end gap-2" :class="message.row">
+                        <span
+                            class="grid size-8 shrink-0 place-items-center rounded-full bg-accent/15 text-sm font-semibold text-accent"
+                            aria-hidden="true"
+                            x-text="message.initial"
+                        ></span>
+                        <div class="flex max-w-[80%] flex-col gap-1" :class="message.side">
+                            <p class="px-1 text-xs text-muted">
+                                <span class="font-semibold" x-text="message.username"></span> ·
+                                <time :datetime="message.at" x-text="message.time"></time>
+                            </p>
+                            <p
+                                class="whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2"
+                                :class="message.bubble"
+                                x-text="message.text"
+                            ></p>
+                        </div>
+                    </li>
+                </template>
+            </ol>
+            <div x-ref="end"></div>
+        </div>
+    </main>
+
+    <form
+        class="flex flex-col gap-2 border-t border-line bg-card p-3 sm:mb-4 sm:rounded-2xl sm:border"
+        @submit.prevent="send"
+    >
+        <p class="problem px-1" role="alert" x-show="problem" x-text="problem"></p>
+        <div class="flex flex-wrap gap-2 sm:flex-nowrap">
+            <label class="sr-only" for="username">Your name</label>
+            <input
+                id="username"
+                x-ref="name"
+                class="field sm:w-40"
+                x-model="username"
+                placeholder="Your name"
+                required
+                minlength="2"
+                maxlength="20"
+                autocomplete="nickname"
+            />
+            <div class="flex flex-1 gap-2">
+                <label class="sr-only" for="text">Message</label>
+                <input
+                    id="text"
+                    x-ref="text"
+                    class="field"
+                    x-model="text"
+                    placeholder="Say something…"
+                    required
+                    maxlength="500"
+                    autocomplete="off"
+                />
+                <button class="button shrink-0" :disabled="sending" aria-label="Send">
+                    <span class="i-lucide-send size-5" aria-hidden="true"></span>
+                </button>
+            </div>
+        </div>
+    </form>
+</div>
+{% endblock %}

@@ -4,22 +4,19 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
 
 ## What Cylinder leaves to other software
 
--   **Async handlers and WebSockets.** Cylinder is a WSGI framework. A handler is synchronous, and Cylinder
-    does not handle WebSockets itself. It can
-    [run under an ASGI server](deployment.md#running-under-an-asgi-server), mounted beside async code that
-    does. If you want async handlers throughout, a different framework will serve you better.
+-   **WebSockets.** Cylinder answers HTTP requests. Under an ASGI server it can be
+    [mounted in an async framework](async.md#next-to-async-code) that handles WebSockets beside it.
 -   **Templates, databases, and sessions.** Cylinder includes none of them, and it brings no ORM, forms, or
     admin interface. You choose those libraries and pass them in.
     [Composing an application](composition.md) shows how with Jinja2, SQLAlchemy, and a session.
--   **Input validation.**
-    [Nothing in a request is checked](security.md#nothing-in-a-request-is-checked-for-you) or converted. A
-    handler checks what it uses, by itself or with a validation library.
+-   **Input validation.** [Nothing in a request is checked](security.md#what-a-client-sends) or converted.
+    A handler checks what it uses, by itself or with a validation library.
 -   **An OpenAPI document.** Cylinder does not write one from your code. A document that you write is a
     file like any other, and a [file server](static-files.md) sends it.
 -   **Protection against cross-site request forgery.** A site that uses cookies for authentication and
     accepts form posts [needs its own](security.md#sessions-and-cookies).
 -   **TLS, and a limit on the size of a request.** Both belong to the
-    [proxy or the WSGI server](security.md#behind-a-proxy). Cylinder does keep a hook from
+    [proxy or the server](security.md#behind-a-proxy). Cylinder does keep a hook from
     [reading the body](security.md#request-size) of a request that it has not let in.
 
 ## What follows from the routing
@@ -29,8 +26,7 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
 -   **A `.tree.` handler answers for every path beneath it.** It should
     [turn down the ones it does not serve](routing.md#paths-a-handler-does-not-serve).
 -   **A placeholder's value is not converted or checked.** It is a string: the segment of the path, as the
-    server decoded it. A handler that wants a number
-    [checks for one](security.md#a-placeholders-value-comes-from-the-client).
+    server decoded it. A handler that wants a number [checks for one](security.md#what-a-client-sends).
 -   **A directory holds one placeholder.** `{order_id}` and `{invoice_id}` cannot share a directory,
     because nothing in a URL says which of them a value is for.
 -   **A URL is served in one spelling.** `/foo/bar/` is not `/foo/bar`, and gets a `404`. See

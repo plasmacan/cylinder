@@ -18,6 +18,13 @@ repos:
       - id: ruff-format
         exclude: (?x)^( tests/ | test_sites/)
 
+  # the cognitive complexity of each function of the framework, up to the limit in pyproject.toml
+  - repo: https://github.com/rohaquinlop/complexipy-pre-commit
+    rev: v9.0.0
+    hooks:
+      - id: complexipy
+        files: ^src/
+
   - repo: https://github.com/codespell-project/codespell
     rev: v2.4.0
     hooks:

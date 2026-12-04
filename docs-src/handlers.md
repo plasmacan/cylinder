@@ -1,8 +1,7 @@
 # Handlers
 
 A handler is a Python function named `main()` in a file that [routing](routing.md) has matched to the
-request. There is no base class, no decorator, and no registration step. This page covers what a handler
-receives, what it returns, and the few rules Cylinder enforces.
+request. There is no base class, no decorator, and no registration step.
 
 ## The request and response objects
 
@@ -147,6 +146,11 @@ def main(request: Request, response: Response):
     return response
 ```
 
+## Async handlers
+
+`main()` can also be an `async def`. A plain function is simpler, and it is what this guide uses.
+[Async and ASGI](async.md) says when to choose one, and what changes with it.
+
 ## What belongs at the top of a handler file
 
 A handler file is an ordinary Python module, so it can contain imports, constants, and helper functions
@@ -162,21 +166,10 @@ has consequences for code outside `main()`:
     handler file is created again for each request, so it never accumulates anything.
 -   **Code that must only run once will misbehave.** Declaring a SQLAlchemy model in a handler file is a
     common example: the second request raises an error because the table is already defined.
--   **A class is built again for each request.** A dataclass, or any other class, can be defined in a
-    handler file, and is a new class every time the file runs. Building one takes time: where it was
-    measured, a dataclass with three fields took about 160 microseconds to build, which is longer than a
-    small page took to serve on Linux. An object that outlives its request, in a cache or a session, is not
-    an instance of the class that the next request builds.
--   **Python can find a handler file by name only while its top-level code runs.** For that long the file
-    is in `sys.modules` under its `__name__`, as a module that is being imported is. That is when
-    `dataclasses` looks there, to read an annotation that is a string. Code in `main()` that looks up the
-    module of a class does not find it: `pickle` cannot store an object of a class from a handler file, and
-    `typing.get_type_hints()` cannot resolve a name that the file defines.
--   **`__name__` is the path of the file, and can have a number after it.** Each request runs a file as a
-    module of its own, and each module needs a name that no other has. So while another request is running
-    the top-level code of the same file, the name is the path with a number after it, such as
-    `users.page.get.py#2`. Neither request waits for the other. For the path, use `__file__`, as Cylinder
-    does in its own log lines and errors.
+-   **A class is built again for each request.** A class defined in a handler file is a new class every
+    time the file runs, which takes time, and an object that outlives its request, in a cache or a session,
+    is not an instance of the class that the next request builds. `pickle` cannot store one.
+-   **For the path of the file, use `__file__`.** `__name__` can have a number after the path.
 -   **A file runs when its turn comes, from its first line.** The top of a page handler does not run until
     the early hooks have let the request in, so nothing in the file runs for a request that a hook turned
     away. An error at the top, such as a syntax error or an import that fails, is answered like

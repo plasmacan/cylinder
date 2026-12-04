@@ -1,19 +1,19 @@
 ---
 name: cylinder
 description: >-
-    Build, modify, and debug web applications that use Cylinder, the Python WSGI framework from Plasma with
-    file-based routing on top of Werkzeug. Use whenever a project imports `cylinder`, calls
-    `cylinder.get_app()`, has an `app_map()` function, or contains handler files named like
-    `name.page.get.py`, `name.tree.get.py`, `name.hook.early.py`, `name.hook.late.py`, or `name.404.py`.
-    Read it before starting a Cylinder project, and before adding or changing a page, a URL, a hook, an
-    error page, or a static file in one, even when the request does not name Cylinder.
+    Build, modify, and debug web applications that use Cylinder, the Python WSGI and ASGI framework from
+    Plasma with file-based routing on top of Werkzeug. Use whenever a project imports `cylinder`, calls
+    `cylinder.get_app()` or `cylinder.get_asgi_app()`, has an `app_map()` function, or contains handler
+    files named like `name.page.get.py`, `name.tree.get.py`, `name.hook.early.py`, `name.hook.late.py`, or
+    `name.404.py`. Read it before starting a Cylinder project, and before adding or changing a page, a URL,
+    a hook, an error page, or a static file in one, even when the request does not name Cylinder.
 ---
 
 # Cylinder
 
-Cylinder is a small WSGI framework built on Werkzeug. A URL is handled by the file whose path matches it.
-There is no route table and there are no decorators. To add a page, add a file. To find the code for a URL,
-open the file at that path.
+Cylinder is a small WSGI and ASGI framework built on Werkzeug. A URL is handled by the file whose path
+matches it. There is no route table and there are no decorators. To add a page, add a file. To find the
+code for a URL, open the file at that path.
 
 This file holds what most tasks need. The [references](#references) at the end are the pages of the
 framework's documentation as raw Markdown. Fetch one only when a task needs that detail.
@@ -21,7 +21,7 @@ framework's documentation as raw Markdown. Fetch one only when a task needs that
 ## Project layout
 
 Install with `pip install cylinder waitress`. Cylinder needs Python 3.11 or newer, and runs under any WSGI
-server.
+server. For an ASGI server such as Uvicorn, see the [async reference](#references).
 
 ```text
 my_project
@@ -130,6 +130,9 @@ def main(request, response, abort, logger):
 | `request_id` | The ID that the request's log records carry, as a `str`                          |
 | extras       | Any key of the dictionary that `app_map()` returns as its third value            |
 
+-   Write `main()` as a plain function. It can be an `async def`, and so can `app_map()`, but only where
+    the task needs an async library or an ASGI server: then fetch the [async reference](#references) first,
+    because async code has rules of its own for the request body, cleanup, and streamed responses.
 -   `request` and `response` are Werkzeug's own objects, with nothing wrapped. `request.args`,
     `request.form`, `request.get_json()`, `request.cookies`, `response.headers`, `response.status_code`,
     and `response.set_cookie()` work as Werkzeug documents them.
@@ -242,7 +245,8 @@ Cylinder routes requests and nothing more. Do not look for these in it:
 -   **Protection against cross-site request forgery.** A site that signs users in with a cookie and accepts
     form posts needs its own check, in an early hook.
 -   **A function that builds URLs.** A URL is the path of its file, so write the link out.
--   **Async handlers and WebSockets.** A handler is an ordinary function, never `async def`.
+-   **WebSockets.** Cylinder answers HTTP requests. Under an ASGI server, mount it in an async framework
+    such as Starlette, beside the WebSocket endpoints.
 
 ## Common tasks
 
@@ -340,7 +344,7 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 | `405` for one method                            | No file for that method; `Allow` lists the ones with a file |
 | `500` with "site_dir that is not a directory"   | A wrong `site_dir`, or a relative one; use an absolute path |
 | `500` with "site_name that names nothing"       | A misspelled webapp name, or a path in it                   |
-| `500` with "latin-1" or "hop-by-hop"            | Non-Latin-1 text in a header, or a header like `Connection` |
+| `500` with "cannot be sent with this line"      | A bad header, status, or `Content-Length`, or `Connection`  |
 | `500` with "more than one placeholder"          | Two different `{names}` in one directory                    |
 | `500` with "has the name of another parameter"  | A placeholder or an `app_map()` extra with a name in use    |
 | `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |
@@ -374,8 +378,10 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
 -   The test client and pytest: <https://plasmacan.github.io/cylinder/_sources/testing.md.txt>
 -   Restarting during development, logging, request IDs, streaming, thread safety:
     <https://plasmacan.github.io/cylinder/_sources/operations.md.txt>
--   Deployment, reverse proxies, worker threads and processes, running under ASGI:
+-   Deployment, reverse proxies, worker threads and processes:
     <https://plasmacan.github.io/cylinder/_sources/deployment.md.txt>
+-   `async def` handlers, ASGI servers, mounting beside WebSockets:
+    <https://plasmacan.github.io/cylinder/_sources/async.md.txt>
 -   Every filename, parameter, and option in tables:
     <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>
 -   A checklist to go through before an app faces the internet:

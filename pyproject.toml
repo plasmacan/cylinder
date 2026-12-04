@@ -6,13 +6,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cylinder"
 dynamic = ["version"]
-description = "A small WSGI web framework where the filesystem is the routing table"
+description = "A small web framework for WSGI and ASGI, where the filesystem is the routing table"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = "Apache-2.0"
 requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Operating System :: OS Independent",
+    "Framework :: AsyncIO",
     "Topic :: Internet :: WWW/HTTP :: WSGI :: Application",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -54,11 +55,15 @@ exclude = [
 ]
 
 [tool.ruff.lint]
+# a preview rule runs only where select names it by its code: here PLR1702
+preview = true
+explicit-preview-rules = true
 select = [
     "E", "F", "W",      # pycodestyle / pyflakes
     "A",                # redefined builtins
     "C90",              # mccabe / too-complex
     "PLE", "PLW", "PLR",# pylint error / warning / refactor
+    "PLR1702",          # too-many-nested-blocks
     "COM818",           # trailing-comma-tuple equivalent
     "B006", "B015", "B018",  # dangerous-default-value / pointless-statement-ish
 ]
@@ -69,23 +74,22 @@ ignore = [
     "F401",    # flake8 ignored unused imports
 
     "PLR0911", # too-many-return-statements
-    "PLR0913", # too-many-arguments
     "PLR1714", # consider-using-in
     "PLR1716", # chained-comparison
     "PLW1510", # subprocess-run-check
 ]
 dummy-variable-rgx = "_$|dummy"
 
+# The limits on complexity. Cognitive complexity is checked by complexipy (see .pre-commit-config.yaml), and
+# the executable lines of the framework by tests/complexity_test.py.
 [tool.ruff.lint.mccabe]
 max-complexity = 15
 
 [tool.ruff.lint.pylint]
-max-args = 5
-max-positional-args = 5
-max-locals = 30
-max-returns = 6
+max-args = 8
 max-branches = 20
 max-statements = 70
-max-public-methods = 20
-max-bool-expr = 5
 max-nested-blocks = 5
+
+[tool.complexipy]
+max-complexity-allowed = 25
