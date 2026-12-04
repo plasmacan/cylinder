@@ -104,7 +104,8 @@ def test_every_file_that_a_page_names_is_served(chat):
             assert chat.get(path).status_code == 200, path
 
     swagger = chat.get("/static/vendor/swagger-ui-5.34.1/swagger-ui-bundle.js.br")
-    assert swagger.mimetype == "text/javascript"
+    # Python's own table says text/javascript from 3.12, and application/javascript before: a browser runs either
+    assert swagger.mimetype in ("text/javascript", "application/javascript")
     assert swagger.headers["Content-Encoding"] == "br"
 
 
