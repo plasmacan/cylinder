@@ -189,6 +189,8 @@ Cylinder is a framework that is built on the idea, and it differs in these ways:
 
 The [quickstart](https://plasmacan.github.io/cylinder/quickstart/) builds a small site one file at a time,
 and the [reference](https://plasmacan.github.io/cylinder/reference/) has every rule on one page.
+[A chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat), with server-sent events and
+an admin page, is an example app that uses most of what the documentation describes.
 
 ## Contributing
 

@@ -1,0 +1,286 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "Chat room",
+        "version": "1",
+        "description": "A chat room, with an admin who bans names and addresses. A request with a body sends JSON, with `Content-Type: application/json`. An error is JSON too: `{\"error\": \"what went wrong\"}`."
+    },
+    "tags": [
+        { "name": "chat", "description": "For everyone whose address is not banned." },
+        { "name": "admin", "description": "For the admin, after signing in." }
+    ],
+    "paths": {
+        "/api/chat/events": {
+            "get": {
+                "tags": ["chat"],
+                "summary": "Stream the messages",
+                "description": "Server-sent events, for `EventSource`: the newest 50 messages, then each new one as it is said. Each event's `id` is the message's, and its `data` is the message as JSON. A comment line every 15 seconds keeps a quiet stream open.",
+                "parameters": [
+                    {
+                        "name": "Last-Event-ID",
+                        "in": "header",
+                        "description": "The id of the last message received. EventSource sends it as it reconnects, and the stream starts after it.",
+                        "schema": { "type": "string", "examples": ["42"] }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The stream, which does not end.",
+                        "content": {
+                            "text/event-stream": {
+                                "schema": { "type": "string" },
+                                "example": "id: 42\ndata: {\"id\": 42, \"username\": \"ada\", \"text\": \"Hello!\", \"at\": \"2026-12-04T17:48:54Z\"}\n\n"
+                            }
+                        }
+                    },
+                    "403": { "$ref": "#/components/responses/Banned" }
+                }
+            }
+        },
+        "/api/chat/messages": {
+            "post": {
+                "tags": ["chat"],
+                "summary": "Say something",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["username", "text"],
+                                "properties": {
+                                    "username": { "$ref": "#/components/schemas/Username" },
+                                    "text": { "type": "string", "minLength": 1, "maxLength": 500 }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "204": { "description": "Said, and sent to every stream." },
+                    "400": { "$ref": "#/components/responses/Invalid" },
+                    "403": { "$ref": "#/components/responses/Banned" },
+                    "415": { "$ref": "#/components/responses/NotJson" }
+                }
+            }
+        },
+        "/api/session": {
+            "get": {
+                "tags": ["admin"],
+                "summary": "Whether you are signed in as the admin",
+                "responses": {
+                    "200": {
+                        "description": "Whether the request carries the cookie of a signed-in admin.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["admin"],
+                                    "properties": { "admin": { "type": "boolean" } }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "tags": ["admin"],
+                "summary": "Sign out",
+                "responses": { "204": { "description": "Signed out, if you were signed in." } }
+            },
+            "post": {
+                "tags": ["admin"],
+                "summary": "Sign in as the admin",
+                "description": "The password is `admin` until it is changed.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["password"],
+                                "properties": { "password": { "type": "string" } }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "204": {
+                        "description": "Signed in: the `admin` cookie is set for everything under /api.",
+                        "headers": { "Set-Cookie": { "schema": { "type": "string" } } }
+                    },
+                    "400": { "$ref": "#/components/responses/Invalid" },
+                    "401": { "$ref": "#/components/responses/SignIn" },
+                    "415": { "$ref": "#/components/responses/NotJson" }
+                }
+            }
+        },
+        "/api/admin": {
+            "get": {
+                "tags": ["admin"],
+                "summary": "What the dashboard shows",
+                "security": [{ "admin": [] }],
+                "responses": {
+                    "200": {
+                        "description": "Whether the password is still the default one, and the bans, newest first.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["default_password", "bans"],
+                                    "properties": {
+                                        "default_password": { "type": "boolean" },
+                                        "bans": {
+                                            "type": "array",
+                                            "items": { "$ref": "#/components/schemas/Ban" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": { "$ref": "#/components/responses/SignIn" }
+                }
+            }
+        },
+        "/api/admin/events": {
+            "get": {
+                "tags": ["admin"],
+                "summary": "Stream the messages, with their addresses",
+                "description": "As /api/chat/events, with the `ip` that each message came from.",
+                "security": [{ "admin": [] }],
+                "parameters": [
+                    {
+                        "name": "Last-Event-ID",
+                        "in": "header",
+                        "schema": { "type": "string" }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The stream, which does not end.",
+                        "content": { "text/event-stream": { "schema": { "type": "string" } } }
+                    },
+                    "401": { "$ref": "#/components/responses/SignIn" }
+                }
+            }
+        },
+        "/api/admin/password": {
+            "put": {
+                "tags": ["admin"],
+                "summary": "Change the password",
+                "security": [{ "admin": [] }],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["password"],
+                                "properties": { "password": { "type": "string", "minLength": 8 } }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "204": { "description": "Changed." },
+                    "400": { "$ref": "#/components/responses/Invalid" },
+                    "401": { "$ref": "#/components/responses/SignIn" },
+                    "415": { "$ref": "#/components/responses/NotJson" }
+                }
+            }
+        },
+        "/api/admin/bans": {
+            "post": {
+                "tags": ["admin"],
+                "summary": "Ban a name or an address",
+                "description": "A name is banned in any letter case. Banning what is banned already changes nothing.",
+                "security": [{ "admin": [] }],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["kind", "value"],
+                                "properties": {
+                                    "kind": { "type": "string", "enum": ["username", "ip"] },
+                                    "value": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "examples": ["ada", "203.0.113.7"]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "204": { "description": "Banned." },
+                    "400": { "$ref": "#/components/responses/Invalid" },
+                    "401": { "$ref": "#/components/responses/SignIn" },
+                    "415": { "$ref": "#/components/responses/NotJson" }
+                }
+            }
+        },
+        "/api/admin/bans/{ban_id}": {
+            "delete": {
+                "tags": ["admin"],
+                "summary": "Lift a ban",
+                "security": [{ "admin": [] }],
+                "parameters": [
+                    { "name": "ban_id", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": {
+                    "204": { "description": "Lifted, or there was no such ban." },
+                    "401": { "$ref": "#/components/responses/SignIn" }
+                }
+            }
+        }
+    },
+    "components": {
+        "securitySchemes": {
+            "admin": {
+                "type": "apiKey",
+                "in": "cookie",
+                "name": "admin",
+                "description": "The cookie that POST /api/session sets."
+            }
+        },
+        "schemas": {
+            "Username": { "type": "string", "pattern": "^[A-Za-z0-9_-]{2,20}$" },
+            "Ban": {
+                "type": "object",
+                "required": ["id", "kind", "value"],
+                "properties": {
+                    "id": { "type": "integer" },
+                    "kind": { "type": "string", "enum": ["username", "ip"] },
+                    "value": { "type": "string" }
+                }
+            },
+            "Error": {
+                "type": "object",
+                "required": ["error"],
+                "properties": { "error": { "type": "string" } }
+            }
+        },
+        "responses": {
+            "Invalid": {
+                "description": "Something in the request is not as it should be.",
+                "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+            },
+            "Banned": {
+                "description": "The address or the name is banned.",
+                "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+            },
+            "SignIn": {
+                "description": "Not signed in, or the wrong password.",
+                "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+            },
+            "NotJson": {
+                "description": "The body is not sent as JSON.",
+                "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+            }
+        }
+    }
+}

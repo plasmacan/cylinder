@@ -1,0 +1,2 @@
+# Jinja templates: Prettier reads them as HTML, and runs their tags together
+examples/chat/templates/

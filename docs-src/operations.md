@@ -216,7 +216,9 @@ def countdown():
 Each value the generator yields is sent to the client as it is produced.
 
 Hooks still run in the normal way. They run before the body is sent, so a late hook can set headers on a
-streamed response but does not see its content.
+streamed response but does not see its content. A late hook that reads `response.data` waits for every
+piece and holds them all in memory, and for a stream that does not end it waits for ever. One that reads
+the body, to make an `ETag` for example, checks `response.is_streamed` first.
 
 If the generator uses a resource that must be released afterwards, register the cleanup with
 [`response.call_on_close()`](composition.md#cleaning-up-after-a-request), which runs after the last piece
@@ -228,6 +230,76 @@ when the client leaves, once the server learns of it.
 A generator runs after Cylinder has answered. An exception in it is not a `500`, because the status has
 been sent: no error handler runs, Cylinder does not log it, and the server reports it. The line that
 Cylinder logs for the request has the time until the body starts, and not the time to send it.
+
+### Server-sent events
+
+A page hears of something as it happens through a stream that does not end:
+[server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events), which a browser
+reads with `EventSource`. The page handler gives the stream its type:
+
+```python
+def main(request, response, store, bell):
+    response.mimetype = "text/event-stream"
+    response.response = stream(store, bell, request.headers.get("Last-Event-ID"))
+    return response
+```
+
+`store` and `bell` are [extra parameters](composition.md#extra-parameters-on-main). The stream is a
+generator in an ordinary module:
+
+```python
+import json
+import re
+import threading
+
+class Bell:
+    """Wakes every open stream once a message has been stored."""
+
+    def __init__(self):
+        self.rings = 0
+        self._rung = threading.Condition()
+
+    def ring(self):
+        with self._rung:
+            self.rings += 1
+            self._rung.notify_all()
+
+    def wait(self, rings):
+        with self._rung:
+            return self._rung.wait_for(lambda: self.rings != rings, 15)
+
+def stream(store, bell, last_event_id):
+    after = int(last_event_id) if re.fullmatch(r"[0-9]{1,18}", last_event_id or "") else 0
+    while True:
+        rings = bell.rings
+        for message in store.messages(after):
+            after = message["id"]
+            yield f"id: {after}\ndata: {json.dumps(message)}\n\n"
+        if not bell.wait(rings):
+            yield ": ping\n\n"
+```
+
+The handler that stores a message calls `bell.ring()`.
+
+-   **The database is the record, and the bell says when to look at it.** No stream keeps a queue of its
+    own, so there is nothing to clean up when a client leaves. `EventSource` reconnects by itself and sends
+    the `id` of the last event that it had, so the same query gives it what it missed.
+-   **Send something every few seconds.** A stream is closed only once it has made a piece, so one that
+    waits for an event that does not come holds its thread after its client has gone. The ping, a line that
+    `EventSource` ignores, also keeps a quiet connection from being closed by a proxy or by Waitress, which
+    closes one after two minutes. Behind nginx, turn off `proxy_buffering` for the stream, or each event
+    waits in nginx's buffer.
+-   **Each open stream holds a thread.** Give the server a thread for each visitor who may have the page
+    open, as [Many slow requests at once](deployment.md#many-slow-requests-at-once) says, and connections
+    to match. The werkzeug development server needs `threaded=True`, or one stream holds up every other
+    request.
+-   **A bell rings in its own process.** Where a server runs several processes, wake their streams through
+    something that they all hear, such as PostgreSQL's `LISTEN` and `NOTIFY` or Redis.
+-   **A test reads the stream a piece at a time.** `client.get(url, buffered=False)` returns before the
+    body is made. Take the events from `iter(response.response)` and call `response.close()` at the end.
+
+The [chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat) in the repository is a whole
+app built this way, with SQLite and an admin page.
 
 ### Streaming a request
 

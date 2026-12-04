@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<main class="grid min-h-dvh place-items-center p-4">
+    <div class="card max-w-sm items-center text-center">
+        <span class="i-lucide-message-circle size-10 text-accent" aria-hidden="true"></span>
+        <h1>{{ title }}</h1>
+        <p class="note">{{ text }}</p>
+        <a class="button no-underline" href="/">Go to the chat room</a>
+    </div>
+</main>
+{% endblock %}

@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Chat room admin{% endblock %}
+{% block description %}Watch the chat room, and ban names and addresses.{% endblock %}
+{% block scripts %}<script src="/static/admin.js" defer></script>{% endblock %}
+{% block component %}admin{% endblock %}
+{% block content %}
+<header class="border-b border-line bg-card">
+    <div class="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3">
+        <span class="i-lucide-shield size-7 text-accent" aria-hidden="true"></span>
+        <h1 class="flex-1">Chat room admin</h1>
+        <nav class="flex items-center gap-4 text-sm">
+            <a href="/">Chat room</a>
+            <button class="button-quiet" x-show="signedIn" @click="signOut">
+                <span class="i-lucide-log-out" aria-hidden="true"></span>Sign out
+            </button>
+        </nav>
+    </div>
+</header>
+
+<main class="mx-auto flex max-w-5xl flex-col gap-4 p-4">
+    <p class="problem" role="alert" x-show="problem" x-text="problem"></p>
+
+    <form class="card mx-auto mt-12 w-full max-w-sm" x-show="signedOut" @submit.prevent="signIn">
+        <h2>Sign in</h2>
+        <label class="flex flex-col gap-1 text-sm font-medium">
+            Password
+            <input
+                class="field"
+                type="password"
+                x-model="password"
+                required
+                autocomplete="current-password"
+            />
+        </label>
+        <button class="button">Sign in</button>
+        <p class="note">The password is <code>admin</code> until you change it.</p>
+    </form>
+
+    <div class="grid items-start gap-4 lg:grid-cols-[1fr_22rem]" x-show="signedIn">
+        <section class="card" aria-labelledby="recent">
+            <h2 id="recent">Recent messages</h2>
+            <p class="note" x-show="!messages.length">Nothing has been said yet.</p>
+            <ul class="flex flex-col divide-y divide-line">
+                <template x-for="message in messages" :key="message.id">
+                    <li class="flex flex-col gap-2 py-3 sm:flex-row sm:items-center">
+                        <div class="min-w-0 flex-1">
+                            <p class="text-sm">
+                                <span class="font-semibold" x-text="message.username"></span>
+                                <span class="text-muted">
+                                    · <time :datetime="message.at" x-text="message.time"></time> ·
+                                    <span class="font-mono" x-text="message.ip"></span>
+                                </span>
+                            </p>
+                            <p class="break-words" x-text="message.text"></p>
+                        </div>
+                        <div class="flex shrink-0 gap-2">
+                            <button class="button-quiet" @click="banUsername(message)">
+                                <span class="i-lucide-ban" aria-hidden="true"></span>Ban name
+                            </button>
+                            <button class="button-quiet" @click="banIp(message)">
+                                <span class="i-lucide-ban" aria-hidden="true"></span>Ban IP
+                            </button>
+                        </div>
+                    </li>
+                </template>
+            </ul>
+        </section>
+
+        <div class="flex flex-col gap-4">
+            <section class="card" aria-labelledby="bans">
+                <h2 id="bans">Bans</h2>
+                <form class="flex gap-2" @submit.prevent="addBan">
+                    <label class="sr-only" for="kind">What to ban</label>
+                    <select id="kind" class="field w-auto" x-model="kind">
+                        <option value="username">Name</option>
+                        <option value="ip">IP</option>
+                    </select>
+                    <label class="sr-only" for="value">The name or the address</label>
+                    <input
+                        id="value"
+                        class="field"
+                        x-model="value"
+                        placeholder="Name or address"
+                        required
+                    />
+                    <button class="button shrink-0" aria-label="Ban">
+                        <span class="i-lucide-ban size-5" aria-hidden="true"></span>
+                    </button>
+                </form>
+                <p class="note" x-show="!bans.length">No one is banned.</p>
+                <ul class="flex flex-col gap-2">
+                    <template x-for="ban in bans" :key="ban.id">
+                        <li class="flex items-center gap-2 rounded-xl bg-page py-1.5 pl-3 pr-1.5">
+                            <span
+                                class="rounded-full bg-danger/15 px-2 text-xs font-semibold text-danger"
+                                x-text="ban.label"
+                            ></span>
+                            <span
+                                class="min-w-0 flex-1 truncate font-mono text-sm"
+                                x-text="ban.value"
+                            ></span>
+                            <button
+                                class="grid size-8 place-items-center rounded-lg text-muted media-hover:hover:text-danger"
+                                :aria-label="ban.unbanLabel"
+                                @click="unban(ban)"
+                            >
+                                <span class="i-lucide-x size-5" aria-hidden="true"></span>
+                            </button>
+                        </li>
+                    </template>
+                </ul>
+            </section>
+
+            <form class="card" @submit.prevent="changePassword">
+                <h2>Password</h2>
+                <p class="rounded-xl bg-warn/15 p-3 text-sm" x-show="defaultPassword">
+                    This is still the default password, <code>admin</code>. Choose one of your own.
+                </p>
+                <label class="flex flex-col gap-1 text-sm font-medium">
+                    New password
+                    <input
+                        class="field"
+                        type="password"
+                        x-model="newPassword"
+                        required
+                        minlength="8"
+                        autocomplete="new-password"
+                    />
+                </label>
+                <button class="button">Change the password</button>
+                <p class="note" role="status" x-text="notice"></p>
+            </form>
+        </div>
+    </div>
+</main>
+{% endblock %}
