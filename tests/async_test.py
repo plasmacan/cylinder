@@ -6,9 +6,11 @@ The rest of the suite runs against both apps too: see the protocol fixture in co
 import asyncio
 import concurrent.futures
 import contextvars
+import gc
 import itertools
 import sys
 import threading
+import warnings
 from types import SimpleNamespace
 
 import pytest
@@ -846,6 +848,43 @@ def test_app_that_the_server_cancels_while_a_chunk_is_made_ends_once_it_is_made_
     finally:
         loop.close()
     assert events == ["second made", "cleaned up"]
+
+
+ASYNC_PAGE_WHOSE_FILE_WAITS_AT_THE_TOP = """import the_test
+
+the_test.started.set()
+the_test.release.wait(10)
+main = the_test.main
+"""
+
+
+def test_async_page_that_the_server_cancels_while_its_file_runs_is_not_reported_as_never_awaited(tmp_path, caplog, monkeypatch):
+    # As Uvicorn does at the end of --timeout-graceful-shutdown. The file runs on the request's thread, and a task that
+    # is cancelled meanwhile is woken with the cancellation once the thread is done, and not with the coroutine of
+    # main(). That was dropped, and Python warned that it was never awaited.
+    started, release = threading.Event(), threading.Event()
+
+    async def main():
+        # here, and not in the handler file, where a line that never runs fails the coverage of the suite
+        return "home"
+
+    monkeypatch.setitem(sys.modules, "the_test", SimpleNamespace(started=started, release=release, main=main))
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": ASYNC_PAGE_WHOSE_FILE_WAITS_AT_THE_TOP})
+
+    async def serve():
+        task = asyncio.create_task(_serve(app, _scope()))
+        await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        release.set()
+        await asyncio.wait({task}, timeout=10)
+        return task.cancelled()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert asyncio.run(serve())
+        gc.collect()
+    assert [str(warning.message) for warning in caught] == []
+    assert "| no response | request completed" in caplog.text
 
 
 async def _serve_and_cancel(app, waiting):

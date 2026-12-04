@@ -427,11 +427,21 @@ class ThreadDone(asyncio.Future):
     """What a task awaits while code runs in the task's context on the request's thread: see run_in_thread().
 
     It cannot be cancelled. A task that is cancelled while it waits for one is woken once it is done, and the
-    cancellation is raised then.
+    cancellation is raised then, in place of what the code returned. A coroutine that it returned, as the
+    file of an async def main() does, is closed, so that it is not reported as never awaited.
     """
 
     def cancel(self, msg=None):
+        # called when the task is cancelled, which can be after the code is done: a future that is done still
+        # runs a callback that is added to it
+        self.add_done_callback(close_returned_coroutine)
         return False
+
+
+def close_returned_coroutine(future):
+    """Close the coroutine that a future holds as its result, if it holds one. A done callback."""
+    if future.exception() is None and inspect.iscoroutine(future.result()):
+        future.result().close()
 
 
 def run_in_thread(thread, context, func, *args):

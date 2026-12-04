@@ -13,6 +13,11 @@ Adding a [parameter](#handler-parameters) that Cylinder passes is a change too. 
 have the name of one, so a new parameter could take a name that an app already uses. A parameter is added
 only in a release with a new major number.
 
+Three of the [statuses that Cylinder produces itself](#status-codes-cylinder-produces-itself) are limits of
+async code and of the ASGI app, and are not promised: the `500` for a streamed body that only `async for`
+can read, the `500` for async code that reads the body under ASGI, and the `403` for a WebSocket. A release
+with a new minor number can make any of them work.
+
 The `request` and `response` that a handler is passed are Werkzeug's own, and what they offer is Werkzeug's
 to change. A Werkzeug with a new minor number can take away what an earlier one deprecated. A release of
 Cylinder that allows such a Werkzeug has a new minor number, and its changelog says so. Werkzeug warns
