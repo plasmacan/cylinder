@@ -1116,19 +1116,24 @@ VIDEO = bytes(range(256)) * 400
 def _file_server_whose_file_is_watched(tmp_path, caplog, monkeypatch):
     """Return (client, watched) for a site that serves VIDEO at /video.bin.
 
-    watched.opened is how many times the file was opened, and watched.read is how many bytes were read
-    from it.
+    watched.opened and watched.closed are how many times the file was opened and closed, and watched.read is
+    how many bytes were read from it.
     """
     (tmp_path / "site").mkdir()
     (tmp_path / "site" / "video.bin").write_bytes(VIDEO)
     (tmp_path / "site.tree.get.py").write_text(FILE_SERVER)
-    video, watched, real_open = str(tmp_path.resolve() / "site" / "video.bin"), SimpleNamespace(opened=0, read=0), open
+    video, real_open = str(tmp_path.resolve() / "site" / "video.bin"), open
+    watched = SimpleNamespace(opened=0, closed=0, read=0)
 
     class WatchedFile(io.BufferedReader):
         def read(self, size=-1):
             data = super().read(size)
             watched.read += len(data)
             return data
+
+        def close(self):
+            watched.closed += not self.closed
+            super().close()
 
     def open_and_watch(path, *args, **kwargs):
         if str(path) != video:
@@ -1166,7 +1171,7 @@ def test_whole_file_is_read_once_when_no_range_is_asked_for(tmp_path, caplog, mo
     assert (watched.opened, watched.read) == (1, len(VIDEO))
 
 
-def test_file_is_not_opened_for_a_request_that_is_sent_none_of_it(tmp_path, caplog, monkeypatch):
+def test_file_is_not_read_for_a_request_that_is_sent_none_of_it(tmp_path, caplog, monkeypatch):
     client, watched = _file_server_whose_file_is_watched(tmp_path, caplog, monkeypatch)
     etag = client.head("/video.bin").headers["ETag"]
 
@@ -1175,9 +1180,37 @@ def test_file_is_not_opened_for_a_request_that_is_sent_none_of_it(tmp_path, capl
         client.get("/video.bin", headers={"If-None-Match": etag}),
         client.get("/video.bin", headers={"Range": "bytes=200000-"}),
     ]
+    # as a server closes a response once it is sent
+    for answer in answers:
+        answer.close()
 
     assert [answer.status_code for answer in answers] == [200, 304, 416]
-    assert watched.opened == 0
+    # The file is opened for the two HEAD requests and the 304, so that they fail as a GET for it would, and
+    # it is closed again, though nothing was read. The 416 is refused before it is opened.
+    assert (watched.opened, watched.closed, watched.read) == (3, 3, 0)
+
+
+def test_file_that_cannot_be_opened_is_answered_by_the_500_handler(tmp_path, caplog, monkeypatch):
+    client = _site_of(
+        tmp_path,
+        caplog,
+        {"site.tree.get.py": FILE_SERVER, "site.500.py": SORRY_500_HANDLER, "site/locked.txt": "secret"},
+    )
+    real_open = open
+
+    def open_all_but_locked(path, *args, **kwargs):
+        # as a file that another program has locked, or that the user the server runs as may not read
+        if str(path).endswith("locked.txt"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", open_all_but_locked)
+    get, head = client.get("/locked.txt"), client.head("/locked.txt")
+
+    # It was opened once its body was sent, after the server had the headers of a 200: the server answered
+    # it, and Cylinder's log said 200. A HEAD request was a 200, and has the answer of its GET now.
+    assert (get.status_code, get.data, head.status_code) == (500, b"sorry", 500)
+    assert "PermissionError" in caplog.text
 
 
 def _escape_site_app(caplog, app_map_func=None):

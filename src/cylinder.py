@@ -781,13 +781,22 @@ def static_file(request, response, abort):
     start, stop = 0, stat.st_size
     if response.status_code == 206:  # noqa: PLR2004
         start, stop = response.content_range.start, response.content_range.stop
-    response.response = read_file_in_chunks(path, start, stop - start)
+    body = read_file_in_chunks(path, start, stop - start)
+    # Opens the file, and reads none of it. A file that cannot be opened, as one that another program has
+    # locked, fails here, where Cylinder answers it, and not after the server was given the headers of a 200.
+    next(body)
+    response.response = body
     return response
 
 
 def read_file_in_chunks(file_path, start, length, chunk_size=16384):
-    """Yield length bytes of a file, from the byte at start. The file is opened when the first is asked for."""
+    """Yield b"" once the file is open, then length bytes of it, from the byte at start.
+
+    The file is closed when the last byte has been read, or when the generator is closed or thrown away, as
+    it is where none of the file is sent.
+    """
     with open(file_path, "rb") as f:
+        yield b""
         f.seek(start)
         while length and (data := f.read(min(chunk_size, length))):
             length -= len(data)

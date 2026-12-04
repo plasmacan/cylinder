@@ -94,18 +94,27 @@ of a handler is not sent either, which is the safe side to be wrong on.
 
 ## A range is read from its first byte
 
-`static_file()` reads the part of a file that it sends, and no other part. The file is opened when its
-first byte is asked for, so it is not opened for a `HEAD` request, a `304`, or a `416`.
+`static_file()` reads the part of a file that it sends, and no other part. Nothing is read for a `HEAD`
+request or a `304`, and a `416` is refused before the file is opened.
 
 Werkzeug cuts a range out of a body by reading the body from its start, unless the body can be told where
 to start. The file was read that way: where it was measured, a request for the last 864 bytes of a file of
 64 megabytes read all of it. So `make_conditional()` is called first, and the body is set afterwards, from
 the range that it settled on.
 
-**The file is not handed to Werkzeug open.** That is one line in place of the function that reads the file,
-and Werkzeug then goes to the first byte of a range by itself. The file would be opened for every request,
-the ones that are sent none of it among them, and would stay open until something closed the response. A
-WSGI server closes it. Werkzeug's test client does not, and 34 tests left a file open.
+**The file is opened before `static_file()` returns.** It was opened when its first byte was asked for,
+which is after the server has been given the headers of a `200`. So a file that could not be opened, as one
+that another program has locked or that the server's user may not read, failed in the server: the server
+answered it, Cylinder's log said `200`, and the `500` handler did not run. The body is a generator that
+opens the file, and `static_file()` runs it up to there, so that such a file fails where Cylinder answers
+it. That opens the file for a `HEAD` request and a `304` as well, which answer as the `GET` for the file
+would.
+
+**The file is not handed to Werkzeug open.** That is one line in place of the generator, and Werkzeug then
+goes to the first byte of a range by itself. But the file would stay open until something closed the
+response. A WSGI server closes it. Werkzeug's test client does not, and 34 tests left a file open. The
+generator closes the file once the last byte is read, or when it is closed or thrown away, whether any of
+the file was read or not.
 
 ## What is kept between requests
 

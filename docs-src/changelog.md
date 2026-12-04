@@ -126,6 +126,13 @@ upgrade. From 1.0, such a change comes only in a release with a new major number
     registered with `response.call_on_close()` never ran. The test client took both, so the tests of an app
     passed. Each is now a plain `500`, logged, with its cleanup, as a response that cannot be sent is: see
     [Cylinder always answers](errors.md#cylinder-always-answers).
+-   **A file that `static_file` cannot open is answered by Cylinder.** The file was opened when its first
+    byte was sent, after the server had been given the headers of a `200`. So a file that another program
+    had locked, or that the user the server runs as may not read, failed in the server: the visitor got the
+    server's own error or a body cut short, the `500` handler did not run, and Cylinder's log said `200`
+    with nothing of why. The file is now opened before `static_file` returns, so such a file is a `500`
+    that the `500` handler answers, with its traceback in the log. A `HEAD` request for it is the same
+    `500`, as a `HEAD` request answers as its `GET` does.
 -   **A placeholder that is refused is answered by the files above it.** A second placeholder in one
     directory, or one with the name of another parameter, got a plain `500`: no error handler ran and no
     late hook, so a header that a late hook at the root sets was missing from it. The `500` handler and the
