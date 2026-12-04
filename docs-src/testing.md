@@ -8,9 +8,7 @@ and error handlers without starting a server.
 
 `app.test_client()` returns a
 [Werkzeug test client](https://werkzeug.palletsprojects.com/en/stable/test/#werkzeug.test.Client). It sends
-requests straight to the app, in the same process. The app of
-[`get_asgi_app()`](deployment.md#running-under-an-asgi-server) has the same test client, so a test reads
-the same for either app. For the ASGI app, the client runs each request in an event loop of its own.
+requests straight to the app, in the same process.
 
 Here is an example using [pytest](https://docs.pytest.org/en/stable/) that tests the app from the
 [Quickstart](quickstart.md).
@@ -104,8 +102,7 @@ The handler keeps the formatter that pytest gave it, so `caplog.text` is in pyte
 
 Functions registered with [`response.call_on_close()`](composition.md#cleaning-up-after-a-request) run when
 the WSGI server closes the response. With the test client, that happens when the test calls
-`response.close()`. For the app of `get_asgi_app()`, they run once the body has been sent, which the test
-client has done before it returns:
+`response.close()`:
 
 ```python
 def test_connection_is_closed(client):

@@ -12,10 +12,6 @@ Cylinder is built on [Werkzeug](https://werkzeug.palletsprojects.com) and adds o
 handled by the file whose path matches it. There is no route table to maintain and no decorators to hunt
 for. To find the code behind `/foo/bar`, open `foo/bar`.
 
-The whole framework is a single file with
-[less than 650 lines of code](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py), so you can
-read it in one sitting.
-
 ## Why Cylinder
 
 Flask and FastAPI attach a URL to a function with a decorator, and Django lists its URLs in code. Either
@@ -29,9 +25,9 @@ tree is the list of routes.
     page is adding a file, and there is no route table or registration module that every feature edits and
     every merge collides in. See
     [Large applications](https://plasmacan.github.io/cylinder/large-applications/).
--   **A handler's signature says what it uses.** A handler is a function, plain or `async def`. It is
-    passed Werkzeug's own `request` and `response`, and anything else it names. There is no application
-    context, no global `request` to import, and nothing to subclass.
+-   **A handler's signature says what it uses.** A handler is a function. It is passed Werkzeug's own
+    `request` and `response`, and anything else it names. There is no application context, no global
+    `request` to import, and nothing to subclass.
 -   **No restart while you work.** Handler files are loaded when a request arrives, so an edit takes effect
     on the next request, with no file watcher or development mode. For the modules they import,
     [a reloading server](https://plasmacan.github.io/cylinder/operations/#restarting-automatically-during-development)
@@ -52,9 +48,8 @@ Cylinder is not the only file-based router. How it compares with the others is f
 pip install cylinder waitress
 ```
 
-Cylinder works with any WSGI server, and with any ASGI server through
-[`get_asgi_app()`](https://plasmacan.github.io/cylinder/deployment/#running-under-an-asgi-server). The
-examples use [Waitress](https://pypi.org/project/waitress/).
+Cylinder works with any WSGI server, and [with ASGI servers](https://plasmacan.github.io/cylinder/async/)
+too. The examples use [Waitress](https://pypi.org/project/waitress/).
 
 ## A complete app in two files
 

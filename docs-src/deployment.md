@@ -1,11 +1,11 @@
 # Deployment
 
-This page covers putting a Cylinder app into production: finding the webapps, WSGI and ASGI servers,
-reverse proxies, and serving more requests at once. [Operations](operations.md) covers reloading, logging,
+This page covers putting a Cylinder app into production: finding the webapps, WSGI servers, reverse
+proxies, and serving more requests at once. [Operations](operations.md) covers reloading, logging,
 streaming, and sharing state between requests.
 
-`get_app()` returns a standard WSGI application, so anything that can host one can host it. For an ASGI
-server, [`get_asgi_app()`](#running-under-an-asgi-server) returns an ASGI application.
+`get_app()` returns a standard WSGI application, so anything that can host one can host it. To run under an
+ASGI server instead, see [Async and ASGI](async.md).
 
 ## Find the webapps without relying on the working directory
 
@@ -43,8 +43,8 @@ app = cylinder.get_app(app_map, log_level=logging.INFO, request_id_header="X-Req
 ```
 
 and point the server at it, for example `gunicorn cylinder_main:app`. Name a `request_id_header` only where
-[a proxy sets that header](operations.md#request-ids) on every request, as the nginx example below does,
-and leave the option out with no proxy.
+[a proxy sets that header](operations.md#request-ids) on every request, and leave the option out with no
+proxy.
 
 ## Behind a reverse proxy
 
@@ -105,71 +105,27 @@ and passing
 [`asyncore_use_poll=True`](https://docs.pylonsproject.org/projects/waitress/en/stable/arguments.html)
 removes it.
 
-Other servers have the same setting under another name:
-
--   Gunicorn starts with one worker that handles one request at a time.
-    `gunicorn --threads 100 cylinder_main:app` gives it 100 threads.
--   Under [an ASGI server](#running-under-an-asgi-server), a request whose code waits in an `async def`
-    holds no thread while it waits. A plain function runs on a worker thread from the event loop's default
-    pool, which has `min(32, os.cpu_count() + 4)` threads.
+Gunicorn starts with one worker that handles one request at a time.
+`gunicorn --threads 100 cylinder_main:app` gives it 100 threads.
 
 ## A process for each core
 
 More threads help handlers that wait. They do not help handlers that compute: in the standard build of
 Python, only one thread in a process runs Python code at a time, so a process uses one core however many
-threads it has. To use every core, run a process for each and share the requests among them.
+threads it has. To use every core, run a process for each.
 
-Gunicorn, which does not run on Windows, can do this by itself with `--workers 4`. Waitress runs as a
-single process, so start it once for each core, each on its own port:
+Gunicorn does this itself. Give it a worker for each core, and threads for the requests that wait:
 
-```python
-# cylinder_main.py
-import sys
-
-import cylinder
-import waitress
-
-def main():
-    app = cylinder.get_app(app_map)
-    waitress.serve(app, host="127.0.0.1", port=int(sys.argv[1]))
-
-def app_map(request):
-    return "my_webapps", "webapp1"
-
-if __name__ == "__main__":
-    main()
+```bash
+gunicorn --workers 4 --threads 25 cylinder_main:app
 ```
 
-Run `python cylinder_main.py 8081`, and again for `8082`, `8083`, and `8084`. Then have nginx share the
-requests among them, with this in the `http` block of its configuration:
+On a machine with four cores, that is four processes of 25 threads each, so 100 requests can be in progress
+at once.
 
-```nginx
-upstream cylinder {
-    least_conn;
-    server 127.0.0.1:8081;
-    server 127.0.0.1:8082;
-    server 127.0.0.1:8083;
-    server 127.0.0.1:8084;
-}
-
-server {
-    listen 80;
-
-    location / {
-        proxy_pass http://cylinder;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        # the app above names this header as its request ID, so a client must not be the one to set it
-        proxy_set_header X-Request-ID $request_id;
-    }
-}
-```
-
-`least_conn` sends each request to the process with the fewest in progress, which suits requests that take
-different lengths of time. The three headers are the ones to trust
-[behind a reverse proxy](#behind-a-reverse-proxy), so add the `trusted_proxy` settings from that section to
-the `waitress.serve()` call.
+Gunicorn does not run on Windows. There, start Waitress once for each core, each on its own port, and put a
+reverse proxy that balances the load in front of them, trusted as
+[Behind a reverse proxy](#behind-a-reverse-proxy) says.
 
 A few things change with more than one process:
 
@@ -177,83 +133,8 @@ A few things change with more than one process:
     [Thread safety](operations.md#thread-safety) has more on this.
 -   **A handler edit still needs no restart.** Every process loads handler files as requests arrive. A
     change to a module needs every process restarted.
--   **Give each process its own log file.** Python's logging does not support several processes writing to
-    one file, so put the port in the file name.
--   **nginx on Windows is limited.** nginx calls
-    [its Windows build](https://nginx.org/en/docs/windows.html) a beta that should not be expected to
-    scale, so a busy site is better served by a proxy on Linux.
-
-## Running under an ASGI server
-
-`cylinder.get_asgi_app()` takes the same arguments as `get_app()`, and returns an ASGI application for
-servers such as Uvicorn or Hypercorn:
-
-```python
-# cylinder_main.py
-import cylinder
-
-def app_map(request):
-    return "my_webapps", "webapp1"
-
-app = cylinder.get_asgi_app(app_map)
-```
-
-Then point the ASGI server at it, for example `uvicorn cylinder_main:app`. The same site runs under either
-app, and its handlers can be plain functions or [`async def`](handlers.md#async-handlers).
-
-These were checked on Uvicorn 0.55 on Linux and Windows, and on Hypercorn 0.18 on Windows: plain and async
-pages, hooks, and error handlers, form and JSON posts, uploads with and without a `Content-Length`, static
-files with conditional and range requests, `HEAD`, redirects, responses streamed a piece at a time,
-forwarding headers, a root path, a client that leaves during an upload, and
-[cleanup callbacks](composition.md#cleaning-up-after-a-request). On Linux, Uvicorn was checked both with
-the uvloop and httptools that `uvicorn[standard]` installs and without them.
-
-### Next to async code
-
-To put a Cylinder site beside something that it does not handle, such as a WebSocket endpoint, mount it in
-an async framework. With [Starlette](https://www.starlette.io/):
-
-```python
-import cylinder
-from starlette.applications import Starlette
-from starlette.routing import Mount, WebSocketRoute
-
-def app_map(request):
-    return "my_webapps", "webapp1"
-
-async def echo(websocket):
-    await websocket.accept()
-    async for message in websocket.iter_text():
-        await websocket.send_text(f"echo: {message}")
-
-asgi_app = Starlette(
-    routes=[
-        WebSocketRoute("/ws", echo),
-        Mount("/", app=cylinder.get_asgi_app(app_map)),
-    ]
-)
-```
-
-`/ws` is handled by the async endpoint, and every other URL goes to Cylinder. Mounted under a path, such as
-`/site`, the site serves the URLs beneath it, and `request.root_path` is `/site`. Both were checked with
-Starlette 1.10 on Uvicorn 0.55.
-
-### What differs under ASGI
-
--   **Code runs in other places.** A plain function runs on a worker thread, and an `async def` on the
-    event loop. See [Async handlers](handlers.md#async-handlers), which also says what that means for
-    reading the body.
--   **Cleanup runs once the body has been sent.** ASGI has no step in which the server closes a response,
-    so what [`call_on_close()`](composition.md#cleaning-up-after-a-request) registered runs as soon as the
-    last of the body has been sent.
--   **Forwarding headers are the server's to read.** `ProxyFix` wraps a WSGI app. Under an ASGI server, use
-    its own setting for the proxies it trusts: Uvicorn's `--forwarded-allow-ips`, which trusts `127.0.0.1`
-    unless it is told otherwise, or Hypercorn's `ProxyFixMiddleware`, without which Hypercorn reads none.
--   **Cylinder answers HTTP requests only.** WebSockets belong to the async app that it is mounted in. It
-    takes no part in the lifespan protocol. A server asks about it when it starts, and carries on without
-    it: Uvicorn logs that it "appears unsupported", and Hypercorn logs a warning that it continues without
-    it.
--   **A body sent without a `Content-Length` is read**, as one sent with it is.
+-   **A log file is for one process.** Python's logging does not support several processes writing to one
+    file, so put the process ID in its name.
 
 ## Static files in production
 

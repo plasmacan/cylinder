@@ -41,18 +41,15 @@ conventions you may not want. Cylinder sits between them.
 
 -   **Your project tree is your site map.** Anyone can see which URLs exist, and where their code lives,
     from a directory listing. A new teammate can find any page without asking, and without searching.
--   **No magic.** A handler is a function, plain or [`async def`](handlers.md#async-handlers), that
-    receives Werkzeug's own `request` and `response`. There is no application context, no global `request`
-    to import, and nothing to subclass. What a handler depends on is written in its signature.
+-   **No magic.** A handler is a function that receives Werkzeug's own `request` and `response`. There is
+    no application context, no global `request` to import, and nothing to subclass. What a handler depends
+    on is written in its signature.
 -   **No restart while you work.** Handler files are loaded when a request arrives, so an edit takes effect
     on the next request, with no file watcher or development mode. For the modules they import,
     [a reloading server](operations.md#restarting-automatically-during-development) restarts the app for
     you.
 -   **Shared logic lives in the tree too.** Put an authentication check or a set of headers in one hook
     file and it applies to every page in that directory. Error pages work the same way.
--   **Small enough to read.** The framework is a single file with
-    [less than 650 lines of code](https://github.com/plasmacan/cylinder/blob/main/src/cylinder.py). When
-    you want to know what it does, you can read it.
 -   **Nothing to outgrow.** Templates, databases, and sessions come from the libraries you already use, and
     you pass them to your handlers explicitly. Cylinder does not wrap them.
 
@@ -190,8 +187,11 @@ Running, testing, and deploying. See [Testing](testing.md), [Operations](operati
 
 **[Thread safety](operations.md#thread-safety).** Share state between requests safely.
 
-**[Deployment](deployment.md).** WSGI and ASGI servers, reverse proxies, more threads for requests that
-wait, and a process for each core.
+**[Deployment](deployment.md).** WSGI servers, reverse proxies, more threads for requests that wait, and a
+process for each core.
+
+**[Async and ASGI](async.md).** `async def` handlers, and ASGI servers such as Uvicorn. Most sites need
+neither.
 
 ## Reference and project pages
 

@@ -21,8 +21,7 @@ framework's documentation as raw Markdown. Fetch one only when a task needs that
 ## Project layout
 
 Install with `pip install cylinder waitress`. Cylinder needs Python 3.11 or newer, and runs under any WSGI
-server. For an ASGI server such as Uvicorn, make the app with `cylinder.get_asgi_app()`, which takes the
-same arguments as `get_app()`.
+server. For an ASGI server such as Uvicorn, see the [async reference](#references).
 
 ```text
 my_project
@@ -81,8 +80,7 @@ if __name__ == "__main__":
     request. A key cannot be the name of a parameter in the table under [Handlers](#handlers), such as
     `request` or `logger`.
 -   An object that is made once and passed to every request is shared by requests that run at the same time
-    on threads, so guard one that is not thread-safe with a lock. Under `get_asgi_app()`, async code of
-    requests shares the event loop too.
+    on threads, so guard one that is not thread-safe with a lock.
 -   `app` is at module level so that a server can import it, as in `gunicorn cylinder_main:app`.
 -   Without `log_level`, every step of every request is logged to stderr at `DEBUG`.
 
@@ -132,10 +130,9 @@ def main(request, response, abort, logger):
 | `request_id` | The ID that the request's log records carry, as a `str`                          |
 | extras       | Any key of the dictionary that `app_map()` returns as its third value            |
 
--   `main()` can be an `async def`, and so can `app_map()`. Under `get_asgi_app()` an async `main()` runs
-    on the event loop and a plain one on a worker thread. An async page handler is given the whole body,
-    received into memory; one that streams a large upload is a plain function. An async hook or error
-    handler cannot wait for the body, so one that reads it is a plain function.
+-   Write `main()` as a plain function. It can be an `async def`, and so can `app_map()`, but only where
+    the task needs an async library or an ASGI server: then fetch the [async reference](#references) first,
+    because async code has rules of its own for the request body, cleanup, and streamed responses.
 -   `request` and `response` are Werkzeug's own objects, with nothing wrapped. `request.args`,
     `request.form`, `request.get_json()`, `request.cookies`, `response.headers`, `response.status_code`,
     and `response.set_cookie()` work as Werkzeug documents them.
@@ -162,8 +159,7 @@ def main(request, response, abort, logger):
     An exception that nothing caught is a `500`, and Cylinder logs its traceback. A redirect runs no error
     handler.
 5.  The late hooks run, from the URL back up to the root of the site, on errors and redirects too.
-6.  The response is sent, and then the functions registered with `response.call_on_close()` run: under WSGI
-    when the server closes the response, and under ASGI once the body has been sent.
+6.  The response is sent, and then the functions registered with `response.call_on_close()` run.
 
 Hooks run whether or not a page is found, and for every HTTP method. So a hook that asks for a login
 answers before the `404` does, and a header set in a hook is on that `404` too.
@@ -382,8 +378,10 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
 -   The test client and pytest: <https://plasmacan.github.io/cylinder/_sources/testing.md.txt>
 -   Restarting during development, logging, request IDs, streaming, thread safety:
     <https://plasmacan.github.io/cylinder/_sources/operations.md.txt>
--   Deployment, reverse proxies, worker threads and processes, running under ASGI:
+-   Deployment, reverse proxies, worker threads and processes:
     <https://plasmacan.github.io/cylinder/_sources/deployment.md.txt>
+-   `async def` handlers, ASGI servers, mounting beside WebSockets:
+    <https://plasmacan.github.io/cylinder/_sources/async.md.txt>
 -   Every filename, parameter, and option in tables:
     <https://plasmacan.github.io/cylinder/_sources/reference.md.txt>
 -   A checklist to go through before an app faces the internet:

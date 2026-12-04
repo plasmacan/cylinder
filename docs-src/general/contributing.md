@@ -147,13 +147,11 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
 -   **One topic per page, and every page under 500 lines.** Each page is also published as raw Markdown,
     and the [skill file for AI assistants](../ai-assistants.md) loads pages one at a time. A page that
     grows past the limit should be split. A test enforces this.
--   **The changelog is two pages.** `changelog.md` has the newest releases. When it nears the limit, move
-    the oldest releases on it to the top of `changelog-older.md`.
+-   **The changelog lists what an upgrade asks of an app.** Each entry is a change that an existing app,
+    its tests, or its clients could notice, with what to do about it, in a line or two. What a release adds
+    or fixes without asking anything of an app gets one line, or none.
 -   **`docs-src/_extra/SKILL.md` is published as it is** at the root of the site. When you add a page to
     the guide, add it to the table of references in that file. A test checks that none is missing.
--   **Keep the framework as small as the documentation says.** The README and the home page say that
-    Cylinder is less than 450 lines of code. A test counts the lines of `src/cylinder.py`, leaving out
-    blank lines, comments, and docstrings, and fails when the count reaches the number those pages give.
 -   **Keep the comments short too.** A comment in `src/cylinder.py` says what the code does, and gives a
     reason that fits in a line or two. A longer reason goes into the [design notes](../design.md): what was
     measured, and what was considered and not done. Read that page before you change the file.
@@ -163,9 +161,7 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
 
 1.  Set `__version__` in `src/cylinder.py` to the new version, such as `0.3.0`. It is the number alone, as
     `pip` shows it.
-2.  In `docs-src/changelog.md`, rename the `Unreleased` section to the version number, and its headings
-    from "since" the old version to "in" the new one. Headings must be unique within the page, which is why
-    they carry the version.
+2.  In `docs-src/changelog.md`, rename the `Unreleased` section to the version number.
 3.  Merge that change to `main`, and wait for the testing workflow to pass there. That run is the only one
     of the merged commit, and the only one on macOS. The release workflow runs no tests.
 4.  Publish a GitHub release whose tag is that version with a `v` before it, such as `v0.3.0`, made on

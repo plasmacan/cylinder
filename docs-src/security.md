@@ -181,9 +181,9 @@ The same goes for the header named in `request_id_header`. Name one only if your
 requests are logged under.
 
 A proxy that replaces a header such as `X-Real-Ip` leaves `X_Real_Ip` alone, and to a WSGI app the two are
-one name. Waitress, Gunicorn, and Werkzeug's development server drop a header whose name has an underscore,
-and so does [`get_asgi_app()`](deployment.md#running-under-an-asgi-server). Check that any other server you
-use does too.
+one name. Waitress, Gunicorn, Werkzeug's development server, and Cylinder's own
+[ASGI app](async.md#running-under-an-asgi-server) drop a header whose name has an underscore. Check that
+any other server you use does too.
 
 Terminate HTTPS at the proxy or the server. Cylinder does not handle TLS.
 
@@ -197,9 +197,7 @@ matched the same way as the page it protects.
 
 ## Request size
 
-Cylinder does not limit the size of a request body. Set a limit in your proxy or server. Under ASGI it
-matters more: an [async page handler](handlers.md#async-handlers) is given the whole body, received into
-memory.
+Cylinder does not limit the size of a request body. Set a limit in your proxy or server.
 
 What Cylinder does is keep everything but a page handler from
 [reading the body](handlers.md#only-a-page-handler-reads-the-request-body) unless it says so. A request

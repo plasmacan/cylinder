@@ -1,25 +1,8 @@
-import ast
 import pathlib
 import re
 
 REPO = pathlib.Path(__file__).parent.parent
 MAX_LINES = 500
-
-
-def code_line_count(path):
-    """Count the lines of a python file that hold code: not blank lines, comments, or docstrings."""
-    source = path.read_text(encoding="utf-8")
-    docstring_lines = set()
-    for node in ast.walk(ast.parse(source)):
-        match node:
-            # a string that is a statement on its own
-            case ast.Expr(value=ast.Constant(value=str())):
-                docstring_lines.update(range(node.lineno, node.end_lineno + 1))
-    return sum(
-        1
-        for number, line in enumerate(source.splitlines(), start=1)
-        if line.strip() and not line.strip().startswith("#") and number not in docstring_lines
-    )
 
 
 def markdown_files():
@@ -31,14 +14,6 @@ def test_markdown_files_stay_short_enough_to_load_one_at_a_time():
         str(path.relative_to(REPO)): len(path.read_text(encoding="utf-8").splitlines()) for path in markdown_files()
     }
     assert {name: length for name, length in lengths.items() if length >= MAX_LINES} == {}
-
-
-def test_framework_is_as_small_as_the_docs_say():
-    code_lines = code_line_count(REPO / "src" / "cylinder.py")
-    for path in (REPO / "README.md", REPO / "docs-src" / "index.md"):
-        claim = re.search(r"less\s+than\s+(\d+)\s+lines\s+of\s+code", path.read_text(encoding="utf-8"))
-        assert claim, f"{path.name} no longer says how many lines of code the framework has"
-        assert code_lines < int(claim[1]), f"{path.name} says: {claim[0]}"
 
 
 def test_ci_tests_the_oldest_versions_that_the_package_and_the_docs_allow():
@@ -93,7 +68,7 @@ def test_skill_file_references_every_guide_page():
     skill = (REPO / "docs-src" / "_extra" / "SKILL.md").read_text(encoding="utf-8")
     # The skill file is for building an app. It leaves out the pages that say why to use Cylinder, what
     # the skill file is, how the framework itself is written, and what changed between releases.
-    not_for_building_an_app = ("index", "ai-assistants", "design", "changelog", "changelog-older")
+    not_for_building_an_app = ("index", "ai-assistants", "design", "changelog")
     pages = [
         path.stem
         for path in sorted((REPO / "docs-src").glob("*.md"))

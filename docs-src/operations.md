@@ -242,15 +242,12 @@ If the generator uses a resource that must be released afterwards, register the 
 [`response.call_on_close()`](composition.md#cleaning-up-after-a-request), which runs after the last piece
 has been sent, or release it in a `finally` in the generator. Do not put it after the last `yield`: where
 the response has a `Content-Length`, a server may stop asking for more once it has sent that much, as PEP
-3333 asks of a WSGI server and as Cylinder's [ASGI app](deployment.md#running-under-an-asgi-server) does.
-The generator is closed then, so its `finally` still runs. It is closed as well when the client leaves: a
-WSGI server learns that when it cannot write, and the ASGI app when the server says so.
+3333 asks of a WSGI server. The generator is closed then, so its `finally` still runs. It is closed as well
+when the client leaves, once the server learns of it.
 
 A generator runs after Cylinder has answered. An exception in it is not a `500`, because the status has
 been sent: no error handler runs, Cylinder does not log it, and the server reports it. The line that
-Cylinder logs for the request has the time until the body starts, and not the time to send it. Under
-[ASGI](deployment.md#running-under-an-asgi-server), each value is made on a worker thread, so a generator
-that waits does not hold up the event loop.
+Cylinder logs for the request has the time until the body starts, and not the time to send it.
 
 ### Streaming a request
 
@@ -270,19 +267,13 @@ def main(request, response):
 ```
 
 `request.data`, `request.form`, and `request.get_json()` read and buffer the whole body. To stream, use
-`request.stream` and none of those. Under ASGI, write such a page as a plain function: an
-[async page handler](handlers.md#async-handlers) is given the whole body, received into memory. Under ASGI,
-read the body in `main()` as well, and not in the generator of a streamed response: once the response has
-started, what is left of the body is received only to learn when the client leaves, and a read raises a
-`RuntimeError`.
+`request.stream` and none of those.
 
 ## Thread safety
 
 Thread safety in Cylinder works the way it does in any WSGI application. Requests may be handled at the
 same time, on threads or in separate processes, depending on the server. Waitress uses threads, and
-[Many slow requests at once](deployment.md#many-slow-requests-at-once) covers how many. Under an ASGI
-server, the plain functions of requests run at the same time on worker threads, and their
-[async code](handlers.md#async-handlers) takes turns on the event loop, where it waits.
+[Many slow requests at once](deployment.md#many-slow-requests-at-once) covers how many.
 
 Cylinder itself keeps nothing of one request for the next. What it keeps between requests, the compiled
 code of handler files and the listings of directories,

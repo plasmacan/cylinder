@@ -211,8 +211,6 @@ def app_map(request, response):
 
 -   The function runs after the response body has been sent, so a
     [streaming response](operations.md#streaming) can keep using the resource while it generates output.
-    Under WSGI it runs when the server closes the response, and under ASGI as soon as the last of the body
-    has been sent.
 -   It runs however the request ends: a normal response, `abort()`, a redirect, or an uncaught exception.
 -   You can register more than one function. They run in the order they were registered.
 -   That includes a failure in `app_map()` itself: a function it registered before raising still runs.

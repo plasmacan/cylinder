@@ -379,8 +379,6 @@ promises, once the tests pass on the new Werkzeug: the
 
 ## What the code is held to
 
--   **It stays small.** A test counts the lines of code in `src/cylinder.py` and fails when they reach the
-    number that the README gives.
 -   **The tests call `get_app()` and `get_asgi_app()`, and nothing else in the module.** Everything inside
     can be rearranged without touching a test, and a change that a client could see fails one. Every test
     of `get_app()` runs against `get_asgi_app()` as well.
