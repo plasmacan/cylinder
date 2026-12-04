@@ -983,7 +983,9 @@ def test_file_is_sent_with_the_type_that_python_gives_it_whatever_the_machine_sa
     monkeypatch.setattr(mimetypes, "guess_type", lambda *args, **kwargs: ("text/plain", None))
     client = _site_of(tmp_path, caplog, {"site.tree.get.py": FILE_SERVER, "site/app.mjs": "export {}"})
 
-    assert client.get("/app.mjs").headers["Content-Type"].split(";")[0] == "text/javascript"
+    content_type = client.get("/app.mjs").headers["Content-Type"].split(";")[0]
+    # Python's own table says text/javascript from 3.12, and application/javascript before: a browser runs either
+    assert content_type in ("text/javascript", "application/javascript")
 
 
 def test_handler_can_serve_a_compressed_archive_as_a_download(static_site_client):
