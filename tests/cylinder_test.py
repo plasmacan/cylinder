@@ -1286,6 +1286,29 @@ def test_abort_sends_werkzeugs_page_for_the_status_with_the_description_it_is_gi
     assert "<p>The id parameter is required</p>" in response.text
 
 
+def test_argument_after_the_status_of_an_error_is_its_description_whatever_its_class_takes_first(
+    tmp_path, caplog
+):
+    # Werkzeug's class for 405 takes the methods of an Allow header first, and its class for 416 the length
+    # of a file: given the description there, they sent "Allow: O, n, l, y" and "Content-Range: bytes */B"
+    client = _site_of(tmp_path, caplog, {
+        "site/a405.page.get.py": 'def main(abort):\n    abort(405, "Only POST here")\n',
+        "site/a416.page.get.py": 'def main(abort):\n    abort(416, "Bad range")\n',
+        # what else a class takes is passed by name
+        "site/allow.page.get.py": 'def main(abort):\n    abort(405, "Only POST here", valid_methods=["POST"])\n',
+    })
+
+    for path, status, description in (("/a405", 405, "Only POST here"), ("/a416", 416, "Bad range")):
+        response = client.get(path)
+        assert response.status_code == status
+        assert f"<p>{description}</p>" in response.text
+        assert "Allow" not in response.headers
+        assert "Content-Range" not in response.headers
+
+    response = client.get("/allow")
+    assert (response.headers["Allow"], "<p>Only POST here</p>" in response.text) == ("POST", True)
+
+
 def test_error_handler_is_given_the_response_for_the_error_and_can_change_its_status(tmp_path, caplog):
     client = _site_of(tmp_path, caplog, {
         "site.page.get.py": "def main(abort):\n    abort(502)\n",
@@ -3490,7 +3513,7 @@ JSON_API_FROM_THE_GUIDE = {
         "import json\n\ndef main(request, response, abort, users):\n"
         "    body = request.get_json(silent=True)\n"
         '    if not isinstance(body, dict) or "name" not in body:\n'
-        '        abort(400, description="A JSON object with a name is required")\n\n'
+        '        abort(400, "A JSON object with a name is required")\n\n'
         "    user_id = str(len(users) + 1)\n"
         '    users[user_id] = {"id": user_id, "name": body["name"]}\n\n'
         "    response.status_code = 201\n"

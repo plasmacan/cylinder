@@ -111,24 +111,24 @@ parameters, in any order, and is passed them by name.
 ```python
 def main(request, response, abort, logger):
     if "id" not in request.args:
-        abort(400, description="The id parameter is required")
+        abort(400, "The id parameter is required")
     logger.info("serving %s", request.path)
     response.content_type = "text/html; charset=utf-8"
     response.data = "<h1>Hello</h1>"
     return response
 ```
 
-| Parameter    | Value                                                                             |
-| ------------ | --------------------------------------------------------------------------------- |
-| `request`    | Werkzeug `Request`                                                                |
-| `response`   | Werkzeug `Response` to change and return                                          |
-| `abort`      | `abort(404)`, `abort(400, description="...")`, `abort(302, "/login")` to redirect |
-| `logger`     | Logger whose records carry the request ID                                         |
-| `remainder`  | Path segments after the page handler's own path; every one where no page serves   |
-| placeholder  | The segment a `{name}` on the path stood for, as a `str`: `user_id` is `"123"`    |
-| `e`          | Exception in an error handler or in a late hook after one; otherwise `None`       |
-| `request_id` | The ID that the request's log records carry, as a `str`                           |
-| extras       | Any key of the dictionary that `app_map()` returns as its third value             |
+| Parameter    | Value                                                                            |
+| ------------ | -------------------------------------------------------------------------------- |
+| `request`    | Werkzeug `Request`                                                               |
+| `response`   | Werkzeug `Response` to change and return                                         |
+| `abort`      | `abort(404)`, `abort(400, "description")`, `abort(302, "/login")` for a redirect |
+| `logger`     | Logger whose records carry the request ID                                        |
+| `remainder`  | Path segments after the page handler's own path; every one where no page serves  |
+| placeholder  | The segment a `{name}` on the path stood for, as a `str`: `user_id` is `"123"`   |
+| `e`          | Exception in an error handler or in a late hook after one; otherwise `None`      |
+| `request_id` | The ID that the request's log records carry, as a `str`                          |
+| extras       | Any key of the dictionary that `app_map()` returns as its third value            |
 
 -   `request` and `response` are Werkzeug's own objects, with nothing wrapped. `request.args`,
     `request.form`, `request.get_json()`, `request.cookies`, `response.headers`, `response.status_code`,

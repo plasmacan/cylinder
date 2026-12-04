@@ -105,17 +105,17 @@ module, so nothing at the top of one is shared between requests: see
 
 A handler, hook, or error handler is a function named `main()`. It receives the parameters it names.
 
-| Parameter    | Value                                                                                    |
-| ------------ | ---------------------------------------------------------------------------------------- |
-| `request`    | The Werkzeug `Request`                                                                   |
-| `response`   | The Werkzeug `Response` to fill in and return                                            |
-| `logger`     | A logger whose records carry the request ID                                              |
-| `abort`      | `abort(status)`, `abort(status, description=...)`, or `abort(redirect_status, location)` |
-| `remainder`  | List of URL path segments after the page handler's own path                              |
-| `e`          | The exception being handled, or `None`                                                   |
-| `request_id` | The [ID of the request](operations.md#request-ids) that its log records carry, a `str`   |
-| placeholder  | The URL segment that a placeholder on the path stands for, as a `str`                    |
-| extras       | Any key of the dictionary returned as the third value from `app_map()`                   |
+| Parameter    | Value                                                                                  |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `request`    | The Werkzeug `Request`                                                                 |
+| `response`   | The Werkzeug `Response` to fill in and return                                          |
+| `logger`     | A logger whose records carry the request ID                                            |
+| `abort`      | `abort(status)`, `abort(status, description)`, or `abort(redirect_status, location)`   |
+| `remainder`  | List of URL path segments after the page handler's own path                            |
+| `e`          | The exception being handled, or `None`                                                 |
+| `request_id` | The [ID of the request](operations.md#request-ids) that its log records carry, a `str` |
+| placeholder  | The URL segment that a placeholder on the path stands for, as a `str`                  |
+| extras       | Any key of the dictionary returned as the third value from `app_map()`                 |
 
 -   Parameters are matched by name, in any order. None is required. A parameter after a `*` is passed by
     name, and `*args` and `**kwargs` are passed nothing.
@@ -126,8 +126,9 @@ A handler, hook, or error handler is a function named `main()`. It receives the 
     or any other status from `400` to `599` that an
     [error handler file answers for the URL](errors.md#custom-status-codes). Anything else is a
     `LookupError`, which becomes a `500`.
--   A description is passed to `abort()` by name. Werkzeug's classes for `405` and `416` take something
-    else first: the methods of an `Allow` header, and the length of a file.
+-   The argument after the status is the description of an error, whatever Werkzeug's class for the status
+    takes first, and the URL of a redirect. Anything else that the class of an error takes, such as the
+    `valid_methods` of a `405`, is passed by name.
 -   An error or a redirect keeps the headers and cookies that were set before it, except the ones that
     describe the body that it replaces: see [What survives an abort](errors.md#what-survives-an-abort).
 -   No parameter affects routing. `remainder` is `[]` for a `.page.` handler.
