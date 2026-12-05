@@ -203,7 +203,9 @@ def main(response):
 In a `500` handler, `e` is a
 [Werkzeug `InternalServerError`](https://werkzeug.palletsprojects.com/en/stable/exceptions/#werkzeug.exceptions.InternalServerError)
 and `e.original_exception` is the exception that was actually raised, for a handler that does more with it,
-such as sending an alert.
+such as sending an alert. One exception arrives wrapped. For a `StopIteration` that a file lets out, as
+`next()` raises it for an iterator with nothing left, `e.original_exception` is a `RuntimeError`, and its
+`__cause__` is the `StopIteration`.
 
 Returning the traceback to the browser can be handy while developing. Do not do it in production, where it
 tells a stranger how your code is laid out.

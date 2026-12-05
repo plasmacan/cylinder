@@ -253,8 +253,9 @@ page could never count on it.
 
 `process_module()` lets what a file raises go, and `answer_error()` makes a `500` of an exception that is
 not an HTTP error, with the exception as its `original_exception`. Made in one place, it is made once,
-whichever file raised, so `original_exception` is always what was raised, even after the `500` handler has
-failed.
+whichever file raised, so `original_exception` is what was raised, even after the `500` handler has failed.
+For a `StopIteration`, or a `CancelledError` that cancels nothing, it is the `RuntimeError` that was made
+of it, whose `__cause__` is what was raised: see [One core for WSGI and ASGI](#one-core-for-wsgi-and-asgi).
 
 `handle_error()` always answers. Where the `500` handler fails too, it answers with Werkzeug's page for a
 `500`, which takes the place of the response as any error does, so the headers that were set are kept, the

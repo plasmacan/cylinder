@@ -40,6 +40,11 @@ once and kept, such as an asyncpg pool or an `httpx.AsyncClient`, fails from the
 one works under [`get_asgi_app()`](#running-under-an-asgi-server), where the async code of every request
 runs on the server's event loop: see [A client kept between requests](#a-client-kept-between-requests).
 
+A `CancelledError` that a handler lets out where nothing cancelled the request, as when it awaits a task
+that it cancelled itself, is a `500` like any other exception. In the
+[`500` handler](errors.md#uncaught-exceptions), `e.original_exception` is then a `RuntimeError`, and its
+`__cause__` is the `CancelledError`.
+
 ## Running under an ASGI server
 
 `cylinder.get_asgi_app()` takes the same arguments as `get_app()`, and returns an ASGI application for
@@ -117,9 +122,10 @@ past which it answers `503`. A waiting thread costs little, so a few hundred is 
 Waitress.
 
 **Put a proxy that buffers request bodies in front of Uvicorn.** A plain page that reads the body holds its
-request until the last byte arrives, and Uvicorn sets no time limit on that, so a few clients that send
-slowly can take up the limit. Waitress reads the whole body before a thread takes the request. nginx does
-the same by default.
+request until the last byte arrives. So does an async page, whether or not it reads the body, because
+[all of it is received](#reading-the-body) before the page runs. Uvicorn sets no time limit on that, so a
+few clients that send slowly can take up the limit. Waitress reads the whole body before a thread takes the
+request. nginx does the same by default.
 
 ### Reading the body
 
