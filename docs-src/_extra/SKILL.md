@@ -78,9 +78,8 @@ if __name__ == "__main__":
     ask for by name. It is how a handler gets what the application creates: configuration, a template
     renderer, a database session factory, a lock. An object made inside `app_map()` is new for each
     request. A key cannot be the name of a parameter in the table under [Handlers](#handlers), such as
-    `request` or `logger`.
--   An object that is made once and passed to every request is shared by requests that run at the same time
-    on threads, so guard one that is not thread-safe with a lock.
+    `request` or `logger`. An object that is made once and passed to every request is shared: see
+    [rule 4](#rules-to-follow).
 -   `app` is at module level so that a server can import it, as in `gunicorn cylinder_main:app`.
 -   Without `log_level`, every step of every request is logged to stderr at `DEBUG`.
 
@@ -194,13 +193,18 @@ answers before the `404` does, and a header set in a hook is on that `404` too.
     without any code. For a path of any depth, use `<name>.tree.<method>.py`, which must `abort(404)` for
     the paths it does not serve, or every URL beneath it answers `200`. No parameter affects routing:
     asking for `remainder` in a `.page.` handler does nothing.
-4.  **Keep handler files stateless.** A handler file is run again for every request, so the top of one
-    holds imports, constants, and helper functions, and nothing else. A cache, a counter, a connection
-    pool, a SQLAlchemy model, or a class whose objects are stored goes in an ordinary module, or is made in
-    `cylinder_main.py` and passed through `app_map()`. A handler file cannot be imported, because its name
-    has dots in it, so code that two handlers share goes in an ordinary module too. A handler imports such
-    a module by its usual name, so the directory of the project has to be on `sys.path`, as it is when
-    `cylinder_main.py` is run or imported from there.
+4.  **Keep handler files stateless.** Cylinder runs a handler file afresh for every request, while Python
+    imports an ordinary module once, so state that lasts at the top of a module does not at the top of a
+    handler file. There, a cache or a counter starts empty on every request, a connection pool is opened
+    again for each one, a SQLAlchemy model raises on the second request, and a class is a new class each
+    time, so an object kept from an earlier request is not an instance of it. The top of a handler file
+    holds imports, constants, and helper functions, and nothing else. What has to outlive a request goes in
+    an ordinary module, or is made in `cylinder_main.py` and passed through `app_map()`. Either way it is
+    made once in each process and shared by every request, those that run at the same time on threads
+    included, so guard one that is not thread-safe with a lock. A handler file cannot be imported, because
+    its name has dots in it, so code that two handlers share goes in an ordinary module too. A handler
+    imports such a module by its usual name, so the directory of the project has to be on `sys.path`, as it
+    is when `cylinder_main.py` is run or imported from there.
 5.  **Read the request body in a page handler only.** In `app_map()`, in a hook, and in an error handler,
     reading `request.form`, `request.data`, or `request.files` is a `500`, and so is `request.get_json()`
     for a JSON body. For a body that is not JSON, `get_json()` reads nothing: it raises a `415`, or returns
@@ -331,8 +335,13 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
     or the nearest `.tree.` file upward.
 -   **Find what else runs for a URL by listing the directories above it.** Every `.hook.` file that is
     named for a part of the URL applies, and of the files named for a status, the closest one does.
--   **Read only the handler and what its signature names.** Every dependency is a parameter, and the extras
-    come from `app_map()` in `cylinder_main.py`. Put logic in ordinary packages, and keep handlers thin.
+-   **Before changing what a URL does, read all that its handler relies on, and not the handler alone.**
+    The signature of `main()` names what the handler is passed, but not where each value comes from, nor
+    the code that it imports. Read the hooks found above it, and what they set for it, such as `g.user`;
+    `app_map()` in `cylinder_main.py`, and how it makes each extra that the handler asks for; the modules
+    that the handler imports; and the tests that request the URL.
+-   **Put logic in ordinary packages, and keep handlers thin.** A rule in a module can be tested without a
+    request.
 
 ## Debugging
 

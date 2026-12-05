@@ -121,7 +121,9 @@ A few habits make a big tree easy to move around in.
 -   **To see what else runs for a URL, list the directories above it.** Files with `.hook.` in their names
     are hooks, and files named for a status code are error handlers. Every hook that is named for a part of
     the URL applies, and the closest error handler.
--   **To see what a handler depends on, read its signature.**
+-   **To see what a handler depends on, read its signature and its imports.** The signature names what it
+    is passed, `app_map()` says where each extra comes from, and a namespace such as `g` carries what the
+    hooks above it set.
 -   **To find every page that uses something, search for the parameter name.** Handlers ask for
     dependencies by name, so `db` or `render_template` is a reliable search term.
 

@@ -8,9 +8,10 @@ Cylinder publishes a skill file that teaches an AI coding assistant how to write
 
 An assistant works in a limited amount of context, so what makes a project
 [easy for people to work on](index.md#why-cylinder) matters even more to it. It finds the file for a URL by
-building its path, reads one small handler whose signature lists what it uses, and sees an edit take effect
-on the next request. Cylinder also has few ways to do each thing, and the skill file names one style where
-there is a choice, so an assistant does not drift between idioms over a large codebase.
+building its path, finds the hooks that run for it by listing the directories above, reads small handlers
+whose signatures list what they are passed, and sees an edit take effect on the next request. Cylinder also
+has few ways to do each thing, and the skill file names one style where there is a choice, so an assistant
+does not drift between idioms over a large codebase.
 
 ## Installing it
 
