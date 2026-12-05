@@ -137,7 +137,7 @@ def get_app(
         runner = asyncio.Runner(loop_factory=asyncio.new_event_loop)
 
         async def call(func, *args):
-            returned = func(*args)
+            returned = call_sync_code(func, *args)
             if not inspect.iscoroutine(returned):
                 return returned
             context, raised = contextvars.copy_context(), []
@@ -245,7 +245,7 @@ def get_asgi_app(
                     await body.receive_all(
                         async_body_limit if limit is None else limit, request.content_length
                     )
-                return await returned
+                return await await_async_code(returned)
 
         try:
             response, chunks = await respond(request, start, call)
@@ -474,7 +474,7 @@ async def catch_into(coroutine, raised):
     been answered.
     """
     try:
-        return await coroutine
+        return await await_async_code(coroutine)
     except Exception as error:
         raised.append(error)
 
@@ -529,7 +529,7 @@ def run_in_thread(thread, context, func, *args):
 
     def start():
         try:
-            work = loop.run_in_executor(thread, context.run, call_without_stop_iteration, func, *args)
+            work = loop.run_in_executor(thread, context.run, call_sync_code, func, *args)
             work.add_done_callback(finish)
         except Exception as error:
             done.set_exception(error)
@@ -538,18 +538,39 @@ def run_in_thread(thread, context, func, *args):
     return done
 
 
-def call_without_stop_iteration(func, *args):
-    """Return func(*args), raising a RuntimeError in place of a StopIteration: what a thread runs for a future.
+def call_sync_code(func, *args):
+    """Return func(*args), raising a RuntimeError in place of a StopIteration or a CancelledError that it raises.
 
-    A future cannot hold a StopIteration, which next() raises for a generator that finds nothing. Before python
-    3.13 the future that asyncio makes for the work of a thread refused one and was never done, so the request
-    waited for ever for code that had ended. Python makes the same RuntimeError of one that a coroutine raises
-    (PEP 479), and under get_app() a coroutine calls the code, so both apps answer it with a 500.
+    Sync code of the webapp is called through this, under either app. A future cannot hold a StopIteration, which
+    next() raises for a generator that finds nothing. Before python 3.13 the future that asyncio makes for the work
+    of a thread refused one and was never done, so the request waited for ever for code that had ended. Python
+    makes the same RuntimeError of one that a coroutine raises (PEP 479). A CancelledError, which asyncio.run()
+    raises for a coroutine that awaits what was cancelled, is not an Exception, so nothing answered it: see
+    await_async_code(). On the request's thread, it also ended the task that waits for the thread, as if the server
+    had cancelled the request.
     """
     try:
         return func(*args)
-    except StopIteration as error:
-        raise RuntimeError("sync code raised StopIteration") from error
+    except (StopIteration, asyncio.CancelledError) as error:
+        raise RuntimeError(f"sync code raised {type(error).__name__}") from error
+
+
+async def await_async_code(coroutine):
+    """Return what a coroutine returns, raising a RuntimeError in place of a CancelledError that cancels nothing.
+
+    Async code of the webapp is awaited through this, under either app. It raises a CancelledError when it awaits
+    what was cancelled: a task that it cancelled itself, or a future that a library cancelled when its connection
+    broke. That is not an Exception, so nothing answered it, and it went to the server, past the 500 handler and
+    the late hooks. Where the task that awaits the code has been cancelled, it is the cancellation, and is raised
+    as it is: an ASGI server cancels the task of a request, and for Ctrl+C python cancels the task that the runner
+    of get_app() made.
+    """
+    try:
+        return await coroutine
+    except asyncio.CancelledError as error:
+        if asyncio.current_task().cancelling():
+            raise
+        raise RuntimeError("async code raised a CancelledError that cancelled nothing") from error
 
 
 async def send_body(request, response, body, send, received, thread, context):

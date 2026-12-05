@@ -88,10 +88,21 @@ would have had to be made twice. The whole suite runs against both apps, which h
     holds the cancellation back, but Python cannot stop a thread, and does not exit until it has. The
     future is given the error of a thread that cannot be started, so that work that never runs does not
     hold the task for ever.
--   **A `StopIteration` is made a `RuntimeError` on the thread**, as Python makes it of one that a
-    coroutine raises. A future cannot hold one, and before Python 3.13 the future that asyncio makes for
-    the work of a thread refused it and was never done. A page that called `next()` on a generator that
-    found nothing then kept its request and its thread for ever, and Uvicorn could not shut down.
+-   **A `StopIteration` from sync code is made a `RuntimeError`**, in `call_sync_code()`, as Python makes
+    it of one that a coroutine raises. A future cannot hold one, and before Python 3.13 the future that
+    asyncio makes for the work of a thread refused it and was never done. A page that called `next()` on a
+    generator that found nothing then kept its request and its thread for ever, and Uvicorn could not shut
+    down.
+-   **A `CancelledError` that cancels nothing is made a `RuntimeError`**, under either app. Code raises one
+    when it awaits what was cancelled: a task that it cancelled itself, or a future that a library
+    cancelled when its connection broke. It is not an `Exception`, so nothing answered it: it went to the
+    server, past the `500` handler and the late hooks, and Cylinder's log had no traceback. Uvicorn
+    answered with a page of its own, and Werkzeug's development server closed the connection without a
+    word. `await_async_code()` asks the task that awaits the code whether it has been cancelled, because
+    then the error is the cancellation, and is raised as it is: an ASGI server cancels the task of a
+    request, and for Ctrl+C Python cancels the task that the runner made under `get_app()`. Sync code
+    raises one from an `asyncio.run()` of its own, where it never cancels the request, so
+    `call_sync_code()` makes a `RuntimeError` of every one.
 -   **`run_in_thread()` returns the future, and does not await it.** No frame of its own then holds what
     the code raised, and a handler that fails lets go at once of what it held, such as a connection from a
     pool, and not when the garbage collector runs.

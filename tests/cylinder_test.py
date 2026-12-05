@@ -561,7 +561,17 @@ def test_call_on_close_runs_once_when_aborting_with_the_response_itself(close_si
     ('def main(checkout):\n    connection = checkout()\n    raise RuntimeError("the query failed")\n', 500),
     ('async def main(checkout):\n    connection = checkout()\n    raise RuntimeError("the query failed")\n', 500),
     ("async def main(checkout, abort):\n    connection = checkout()\n    abort(404)\n", 404),
-], ids=["a plain page that fails", "an async page that fails", "an async page that aborts"])
+    (
+        "import asyncio\n\nasync def main(checkout):\n    connection = checkout()\n"
+        "    task = asyncio.create_task(asyncio.sleep(10))\n    task.cancel()\n    await task\n",
+        500,
+    ),
+], ids=[
+    "a plain page that fails",
+    "an async page that fails",
+    "an async page that aborts",
+    "an async page that awaits a task which it cancelled",
+])
 def test_request_that_fails_lets_go_of_what_its_handler_held(tmp_path, caplog, page, status):
     # A connection goes back to its pool when nothing refers to it. An exception refers to the frames of the
     # code that raised it, so a request that kept its exception would keep the connection out of the pool
