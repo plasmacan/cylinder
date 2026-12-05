@@ -1106,6 +1106,51 @@ def test_plain_code_that_lets_a_stop_iteration_out_is_a_500_and_does_not_wait_fo
     assert wsgi_app.test_client().get("/").status_code == 500
 
 
+AWAITS_A_TASK_THAT_IT_CANCELLED = """import asyncio
+
+async def work():
+    task = asyncio.create_task(asyncio.sleep(10))
+    task.cancel()
+    await task
+"""
+
+
+@pytest.mark.usefixtures("protocol")
+@pytest.mark.parametrize("main", [
+    "async def main():\n    await work()\n",
+    "def main():\n    asyncio.run(work())\n",
+], ids=["an async page", "a plain page that runs a coroutine"])
+def test_cancelled_error_that_code_lets_out_is_a_500_where_nothing_cancelled_the_request(tmp_path, caplog, main):
+    # As code does that awaits a task which it cancelled, or a future that a library cancelled when its connection
+    # broke. A CancelledError is not an Exception, so nothing answered it: it went to the server, past the 500 handler
+    # and the late hooks, and the log had no traceback. Uvicorn answered with a page of its own, and Werkzeug's
+    # development server closed the connection without a word.
+    app = _app(tmp_path, caplog, {
+        "site.page.get.py": AWAITS_A_TASK_THAT_IT_CANCELLED + "\n" + main,
+        "site.500.py": 'def main(e):\n    return f"sorry: {e.original_exception}"\n',
+        "site.hook.late.py": 'def main(response):\n    response.headers["Ran"] = "late"\n    return response\n',
+    })
+
+    response = app.test_client().get("/")
+
+    assert (response.status_code, response.headers.get("Ran")) == (500, "late")
+    assert response.text.startswith("sorry: ") and "CancelledError" in response.text
+    assert "asyncio.exceptions.CancelledError" in caplog.text
+
+
+@pytest.mark.usefixtures("protocol")
+def test_ctrl_c_while_an_async_page_waits_still_stops_the_program(tmp_path, caplog):
+    # Python cancels the task that runs the page, and raises a KeyboardInterrupt once the task has ended cancelled.
+    # That CancelledError is not one that the page let out: answered with a 500, the program ran on.
+    page = "import asyncio\nimport signal\n\nasync def main():\n    signal.raise_signal(signal.SIGINT)\n    await asyncio.sleep(10)\n"
+    app = _app(tmp_path, caplog, {"site.page.get.py": page})
+
+    with pytest.raises(KeyboardInterrupt):
+        app.test_client().get("/")
+
+    assert "| no response | request completed" in caplog.text
+
+
 STREAM_THAT_STOPS_THE_PROGRAM = """import sys
 
 def main(response):
