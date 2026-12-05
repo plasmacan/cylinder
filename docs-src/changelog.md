@@ -16,6 +16,9 @@ what that asks of an app.
     such as `Connection`. Some servers sent it as it was, and Gunicorn dropped a header such as
     `Connection: close` without a word, so a site under Gunicorn that sets one now gets a `500`. Correct
     the code that sets it.
+-   **A `StopIteration` that a file lets out is a `RuntimeError` in `e.original_exception`**, with the
+    `StopIteration` as its `__cause__`. The request is a `500`, as it was. Change a `500` handler that
+    looks for the `StopIteration`.
 
 ## 1.0.0
 

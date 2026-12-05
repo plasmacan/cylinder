@@ -1169,6 +1169,21 @@ def test_cancelled_error_that_code_lets_out_is_a_500_where_nothing_cancelled_the
 
 
 @pytest.mark.usefixtures("protocol")
+@pytest.mark.parametrize(("page", "raised"), [
+    ("def main():\n    return next(iter([]))\n", "StopIteration"),
+    (AWAITS_A_TASK_THAT_IT_CANCELLED + "\nasync def main():\n    await work()\n", "CancelledError"),
+], ids=["a StopIteration", "a CancelledError"])
+def test_500_handler_finds_what_was_raised_as_the_cause_of_the_runtime_error_that_is_made_of_it(tmp_path, caplog, page, raised):
+    # What the guide and the changelog say of e.original_exception. On 1.0.0 it was the StopIteration itself.
+    handler = "def main(e):\n    error = e.original_exception\n    return f'{type(error).__name__} from {type(error.__cause__).__name__}'\n"
+    app = _app(tmp_path, caplog, {"site.page.get.py": page, "site.500.py": handler})
+
+    response = app.test_client().get("/")
+
+    assert (response.status_code, response.text) == (500, f"RuntimeError from {raised}")
+
+
+@pytest.mark.usefixtures("protocol")
 def test_ctrl_c_while_an_async_page_waits_still_stops_the_program(tmp_path, caplog):
     # Python cancels the task that runs the page, and raises a KeyboardInterrupt once the task has ended cancelled.
     # That CancelledError is not one that the page let out: answered with a 500, the program ran on.
