@@ -105,6 +105,8 @@ async_body_limit = 16 * 2**20
 log_formatter = logging.Formatter(
     "%(levelname)s %(timestamp)s %(filename)s:%(lineno)s %(request_id)s\n    %(message)s\n"
 )
+# the logger that every app logs through, which configure_logging() sets up when an app is made
+logger = logging.getLogger("cylinder")
 
 
 def get_app(
@@ -121,7 +123,7 @@ def get_app(
     site_name, extras). The options after it are passed by name. The reference says what each one does, and
     what a handler is passed: https://plasmacan.github.io/cylinder/reference/
     """
-    respond, logger = get_responder(app_map, log_level, log_handler, request_id_header, abort_extra)
+    respond = get_responder(app_map, log_level, log_handler, request_id_header, abort_extra)
 
     def app(environ, start_response):
         async def start(status, headers, exc_info=None):
@@ -138,14 +140,19 @@ def get_app(
             returned = func(*args)
             if not inspect.iscoroutine(returned):
                 return returned
-            context = contextvars.copy_context()
-            # A coroutine that the runner cannot run, as inside another event loop, is closed, so that it is not
-            # reported as never awaited.
+            context, raised = contextvars.copy_context(), []
+            # The runner is given a coroutine that puts what this one raises in raised: see catch_into(). Either
+            # one that the runner cannot run, as inside another event loop, is closed, so that it is not reported
+            # as never awaited.
+            caught = catch_into(returned, raised)
             try:
-                with contextlib.closing(returned):
-                    return runner.run(returned, context=context)
+                with contextlib.closing(returned), contextlib.closing(caught):
+                    result = runner.run(caught, context=context)
             finally:
                 keep_context(context)
+            if raised:
+                raise raised.pop()
+            return result
 
         try:
             request = werkzeug.wrappers.Request(environ, shallow=True)
@@ -174,7 +181,7 @@ def get_asgi_app(
     that it returns, as an async def main() does, is awaited on the event loop. All of a request runs in one
     context of its own: see run_in_thread().
     """
-    respond, logger = get_responder(app_map, log_level, log_handler, request_id_header, abort_extra)
+    respond = get_responder(app_map, log_level, log_handler, request_id_header, abort_extra)
 
     async def app(scope, receive, send):
         if scope["type"] != "http":
@@ -286,11 +293,11 @@ async def answer_other_than_http(scope, receive, send):
 
 
 def get_responder(app_map, log_level, log_handler, request_id_header, abort_extra):
-    """Return (respond, logger): what get_app() and get_asgi_app() each wrap for the protocol of a server."""
+    """Return respond(), which get_app() and get_asgi_app() each wrap for the protocol of a server."""
     if not callable(app_map):
         raise ValueError("app_map must be a function")
 
-    logger = configure_logging(log_level, log_handler or logging.StreamHandler(sys.stderr))
+    configure_logging(log_level, log_handler or logging.StreamHandler(sys.stderr))
     aborter = werkzeug.exceptions.Aborter(extra=redirects | (abort_extra or {}))
 
     def abort(status, *args, **kwargs):
@@ -325,18 +332,20 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
         )
         logger.debug("INCOMING_REQUEST: %s %s %s %s", *request_line)
 
-        response = params["response"] = werkzeug.wrappers.Response()
+        # The response of the request is the one in params, and nothing else keeps it: each file is passed it
+        # from there, and the response of an error takes its place there. See replace_response().
+        params["response"] = werkzeug.wrappers.Response()
         # set when the server is given the response: see the except below
         is_started = False
         # set once the server has taken a response, this one or the 500 in its place: see the finally below
         is_answered = False
         try:
-            response = await run_files(app_map, request, response, params, logger, call)
+            await run_files(app_map, request, params, call)
 
             # What the server is given is made here, and not by calling the response, so that a response
             # that cannot be sent fails here: werkzeug reads a Location as a URL when it writes the
             # headers, and refuses one that is not.
-            body, status, headers = response.get_wsgi_response(environ)
+            body, status, headers = params["response"].get_wsgi_response(environ)
             line = unsendable_line(status, headers)
             if line is not None:
                 raise ValueError(f"a response cannot be sent with this line in its head: {line!r}")
@@ -351,8 +360,8 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
             # the server refused them. Nothing of the response is kept but what it was told to do when it
             # is closed.
             logger.error("".join(traceback.format_exception(error)))
-            unanswered, response = response, werkzeug.exceptions.InternalServerError().get_response()
-            response.call_on_close(unanswered.close)
+            response = werkzeug.exceptions.InternalServerError().get_response()
+            response.call_on_close(params["response"].close)
             params["response"] = response
             body, status, headers = response.get_wsgi_response(environ)
             # A server that has refused a response takes another only with the exception that it raised
@@ -363,7 +372,7 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
         finally:
             # params holds the exception, and its frames hold params. Emptied, it lets go at once of what
             # a failing handler held, such as a connection from a pool: the garbage collector is slower.
-            latest = params["response"]
+            response = params["response"]
             params.clear()
             ms = round((time.perf_counter() - start_time) * 1000)
             status = response.status if is_answered else "no response"
@@ -372,20 +381,20 @@ def get_responder(app_map, log_level, log_handler, request_id_header, abort_extr
                 # Raised, as where the server cancels the request or a handler calls sys.exit(), respond() gives
                 # no server a response, which it would close once it had sent it. So the latest is closed here,
                 # which closes the ones that it took the place of: what call_on_close() registered still runs.
-                await call(latest.close)
+                await call(response.close)
 
         return response, body
 
     logger.debug("Plasma cylinder energized. Awaiting requests.")
 
-    return respond, logger
+    return respond
 
 
-async def run_files(app_map, request, response, params, logger, call):
-    """Return the response once app_map(), the hooks and the page have run on it, and any error handler.
+async def run_files(app_map, request, params, call):
+    """Run app_map(), the hooks and the page on the response in params, and any error handler.
 
-    An exception that any of them raises is answered here, by handle_error(). respond() gives the server
-    what this returns.
+    An exception that any of them raises is answered here, by handle_error(), with a response that takes
+    the place of that one. respond() gives the server the response that params has in the end.
     """
     try:
         site_dir, site_name, extras = unpack_app_map(
@@ -412,23 +421,22 @@ async def run_files(app_map, request, response, params, logger, call):
         is_canonical = url_path.removeprefix("/") == "/".join(segments)
         early_hooks, page, methods = get_processors(request.method, is_canonical, params)
         for early_hook in early_hooks:
-            response = await process_module(early_hook, response, params, logger, call)
+            await process_module(early_hook, params, call)
         if not page:
             turn_down(params["abort"], methods, is_canonical)
-        response = await process_module(page, response, params, logger, call, shallow_request=False)
+        await process_module(page, params, call, shallow_request=False)
     except Exception as error:
-        response = await handle_error(error, response, params, logger, call)
+        await handle_error(error, params, call)
 
     # The late hooks of every level that was found, from the URL back up. They are looked for here, so
     # that they also run for an error that was raised before the last level was found.
     for late_hook in find_files("hook.late"):
         try:
-            response = await process_module(late_hook, response, params, logger, call)
+            await process_module(late_hook, params, call)
         except Exception as error:
             # A late hook that fails is answered with its own error, and is not run a second time. The
             # late hooks above it still run, on that error.
-            response = await handle_error(error, response, params, logger, call)
-    return response
+            await handle_error(error, params, call)
 
 
 def run_in_one_step(coroutine):
@@ -454,6 +462,21 @@ def keep_context(context):
     """
     for var, value in context.items():
         var.set(value)
+
+
+async def catch_into(coroutine, raised):
+    """Return what a coroutine returns, or put the exception that it raises in the list raised and return None.
+
+    Under get_app() a runner makes a task for a coroutine. A task keeps what its coroutine raises, and the
+    frames of the event loop that runs the task keep the task. They are among the frames that the exception
+    keeps, so only the garbage collector let go of the three, and of what a failing handler held, such as a
+    connection from a pool. In a list that call() takes it out of to raise it, nothing keeps it once it has
+    been answered.
+    """
+    try:
+        return await coroutine
+    except Exception as error:
+        raised.append(error)
 
 
 class ThreadDone(asyncio.Future):
@@ -506,12 +529,27 @@ def run_in_thread(thread, context, func, *args):
 
     def start():
         try:
-            loop.run_in_executor(thread, context.run, func, *args).add_done_callback(finish)
+            work = loop.run_in_executor(thread, context.run, call_without_stop_iteration, func, *args)
+            work.add_done_callback(finish)
         except Exception as error:
             done.set_exception(error)
 
     loop.call_soon(start)
     return done
+
+
+def call_without_stop_iteration(func, *args):
+    """Return func(*args), raising a RuntimeError in place of a StopIteration: what a thread runs for a future.
+
+    A future cannot hold a StopIteration, which next() raises for a generator that finds nothing. Before python
+    3.13 the future that asyncio makes for the work of a thread refused one and was never done, so the request
+    waited for ever for code that had ended. Python makes the same RuntimeError of one that a coroutine raises
+    (PEP 479), and under get_app() a coroutine calls the code, so both apps answer it with a 500.
+    """
+    try:
+        return func(*args)
+    except StopIteration as error:
+        raise RuntimeError("sync code raised StopIteration") from error
 
 
 async def send_body(request, response, body, send, received, thread, context):
@@ -525,8 +563,8 @@ async def send_body(request, response, body, send, received, thread, context):
     once, before a client that has it all can close the connection: at its Content-Length, where PEP 3333 asks
     a WSGI server to stop, and at the start where HTTP has no body.
     """
-    status = response.status_code
-    has_body = request.method != "HEAD" and status >= 200 and status not in (204, 304)  # noqa: PLR2004
+    # an interim status, which has no body either, is never sent: see unsendable_line()
+    has_body = request.method != "HEAD" and response.status_code not in (204, 304)
     length, sent = response.content_length if has_body else 0, 0
     # a WSGI body is any iterable, such as a list that direct_passthrough hands on as it is
     chunks = iter(body)
@@ -765,7 +803,7 @@ def add_extras(params, extras):
 
 
 def configure_logging(log_level, log_handler):
-    """Return the logger that every app logs through, set up to write to log_handler.
+    """Set up the logger that every app logs through, to write to log_handler at log_level.
 
     A handler that has a formatter keeps it, and one that has none is given log_formatter. A record is
     written by the thread that logs it, before the call that logs it returns. For a handler that is slow,
@@ -773,7 +811,6 @@ def configure_logging(log_level, log_handler):
     """
     if log_handler.formatter is None:
         log_handler.setFormatter(log_formatter)
-    logger = logging.getLogger("cylinder")
     logger.propagate = False
     logger.setLevel(log_level)
     logger.handlers.clear()
@@ -782,46 +819,39 @@ def configure_logging(log_level, log_handler):
     # it from a logger beneath this one, which passes through no filter of this logger.
     logger.addFilter(add_request_fields)
     log_handler.addFilter(add_request_fields)
-    return logger
 
 
 def add_request_fields(record):
     """Give a log record the fields that log_formatter uses beside the standard ones. A logging filter."""
     state = request_state.get(None)
-    # a record logged where no request is being answered, as the line that get_app() logs, has no ID
+    # a record logged in a context that has answered no request, as the line that get_app() logs, has no ID
     record.request_id = state.request_id if state else ""
     created = datetime.fromtimestamp(record.created).astimezone()
     record.timestamp = created.isoformat(timespec="microseconds")
     return True
 
 
-async def handle_error(error, response, params, logger, call):
-    """Return the response for an exception raised by app_map(), a hook or a handler.
+async def handle_error(error, params, call):
+    """Answer an exception raised by app_map(), a hook or a handler, with a response in place of the latest.
 
     Where the error cannot be answered either, as when the 500 handler raises, the answer is werkzeug's
     page for a 500. It takes the place of the response as any error does: the headers that were set are
-    kept, what was registered with call_on_close() still runs, and respond() runs the late hooks on it. That
-    goes for what the handler that failed had set up as well: the response that is replaced is the latest,
-    which params keeps. process_module() puts there the one that a file is given, and this the one that it
-    returns, so that respond() can close the latest if it is never sent.
+    kept, what was registered with call_on_close() still runs, and run_files() runs the late hooks on it.
+    That goes for what the handler that failed had set up as well, on the response that it was passed.
     """
     try:
-        response = await answer_error(error, response, params, logger, call)
+        await answer_error(error, params, call)
     except Exception as failure:
         logger.error("".join(traceback.format_exception(failure)))
-        params["e"] = werkzeug.exceptions.InternalServerError(original_exception=failure)
-        response = replace_response(params["response"], params["e"].get_response())
-    params["response"] = response
-    return response
+        replace_response(params, werkzeug.exceptions.InternalServerError(original_exception=failure))
 
 
-async def answer_error(error, response, params, logger, call):
-    """Return the response for an exception, from the error handler file for its status if there is one."""
+async def answer_error(error, params, call):
+    """Answer an exception with its response, and run the error handler file for its status on it, if any."""
     if not isinstance(error, werkzeug.exceptions.HTTPException):
         original, error = error, werkzeug.exceptions.InternalServerError(original_exception=error)
         error.__cause__ = original  # so that a logged traceback shows what was actually raised
-    params["e"] = error
-    response = replace_response(response, error.get_response())
+    response = replace_response(params, error)
     logger.debug("abort code %s raised.", response.status_code)
 
     # An exception that brings its own response is sent as it is: no error handler file answers for a
@@ -834,24 +864,24 @@ async def answer_error(error, response, params, logger, call):
         logger.error("".join(traceback.format_exception(error)))
     handler = None if is_answered else next(find_files(response.status_code), None)
     try:
-        return await process_module(handler, response, params, logger, call)
+        await process_module(handler, params, call)
     except Exception as handler_error:
         is_http_error = isinstance(handler_error, werkzeug.exceptions.HTTPException)
         if is_http_error and not isinstance(handler_error, werkzeug.exceptions.InternalServerError):
             # An error handler that aborts or redirects has the last word. No other error handler runs for
             # it, so that two handlers can never send a request back and forth.
-            params["e"] = handler_error
-            return replace_response(response, handler_error.get_response())
-        if is_server_error:
+            replace_response(params, handler_error)
+        elif is_server_error:
             # The handler that failed is the 500 handler. It is not asked to answer for its own failure,
             # so that whatever it does, such as raising an alert, happens once. handle_error() answers.
             raise
-        # an exception in any other error handler, or an abort(500), is a 500 error like any other one
-        return await handle_error(handler_error, response, params, logger, call)
+        else:
+            # an exception in any other error handler, or an abort(500), is a 500 error like any other one
+            await handle_error(handler_error, params, call)
 
 
-async def process_module(path, response, params, logger, call, shallow_request=True):
-    """Return the response after a hook, a page handler or an error handler has run on it.
+async def process_module(path, params, call, shallow_request=True):
+    """Run a hook, a page handler or an error handler on the response in params.
 
     path is the path of its file, or None where there is no file to run. The file is run here, from its
     first line, and not when it is found. So none of the code of a page runs for a request that an early
@@ -863,19 +893,17 @@ async def process_module(path, response, params, logger, call, shallow_request=T
     that does it says so. It is set again for each file: what one of them allows itself does not carry
     over to the next.
     """
-    params["response"] = response
     if not path:
-        return response
+        return
     params["request"].shallow = shallow_request
     # A file is named by its path, here and in run_func_with_dict(). The name of its module can have a
     # number after it: see get_module().
     logger.debug("passing request to %s", path)
     start_time = time.perf_counter()
     # what the file raises is answered by handle_error(), which makes a 500 of an exception that is not HTTP's
-    response = validate_response(response, await call(run_main, path, params))
+    validate_response(params["response"], await call(run_main, path, params))
     ms = round((time.perf_counter() - start_time) * 1000)
     logger.debug("%s completed in %s ms", path, ms)
-    return response
 
 
 def run_main(path, params):
@@ -883,13 +911,17 @@ def run_main(path, params):
     return run_func_with_dict(params, get_module(path).main, path)
 
 
-def replace_response(old_response, new_response):
-    """Return new_response, carrying over what hooks and handlers had set up on old_response.
+def replace_response(params, error):
+    """Put the response of an error in params, in place of the one there, and return it. The error becomes "e".
 
-    The headers and cookies set on old_response are copied, and its call_on_close() callbacks will run
-    when new_response is closed. The headers in headers_left_behind are not copied, and a header that
-    new_response sets itself, such as the Location of a redirect, is not overridden.
+    It carries over what hooks and handlers had set up on the response that it replaces. The headers and
+    cookies set on that one are copied, and its call_on_close() callbacks will run when the new one is
+    closed. The headers in headers_left_behind are not copied, and a header that the new one sets itself,
+    such as the Location of a redirect, is not overridden. The old one stays in params until the new one
+    has all of that, so that it is still the one that is closed if a header cannot be copied.
     """
+    params["e"] = error
+    old_response, new_response = params["response"], error.get_response()
     # abort(response) raises an exception whose response is the one already in use
     if new_response is old_response:
         return new_response
@@ -901,11 +933,12 @@ def replace_response(old_response, new_response):
             new_response.headers.add(name, value)
 
     new_response.call_on_close(old_response.close)
+    params["response"] = new_response
     return new_response
 
 
 def validate_response(response_in, response_out):
-    """Return response_in, after checking that response_out is either it or a body to give it.
+    """Check response_out, which a file returned: it is response_in, which the file was passed, or a body for it.
 
     The body of response_in is checked too. A server iterates a body with for, and one that only async for
     can read, such as an async generator, failed in the server once the status had gone out, where no error
@@ -924,7 +957,6 @@ def validate_response(response_in, response_out):
         raise ValueError(
             f"a streamed body is iterated with for, and not with async for; got {type(body).__name__}"
         )
-    return response_in
 
 
 def get_module(path):
@@ -991,7 +1023,7 @@ def get_processors(http_method, is_canonical, params):
     if http_method == "DEFAULT" or not http_method.isalpha():
         methods = []
 
-    # early hooks run from the site root down to the URL; respond() finds the late hooks, which run back up
+    # early hooks run from the site root down to the URL; run_files() finds the late hooks, which run back up
     early_hooks = list(find_files("hook.early"))[::-1]
 
     # No page serves a URL in another spelling than its own. The hooks still run for it, so that one that
@@ -1070,7 +1102,7 @@ def find_files(suffix):
 def get_url_segments(url_path_str):
     """Return the segments of a URL path, leaving out the ones that do not name anything in the site.
 
-    A path that anything is left out of is not served: respond() compares it with the path that the segments
+    A path that anything is left out of is not served: run_files() compares it with the path that the segments
     spell. Its segments are still used, to find the hooks and the error handlers on the way to the page
     that it resembles.
     """

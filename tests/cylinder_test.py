@@ -557,10 +557,17 @@ def test_call_on_close_runs_once_when_aborting_with_the_response_itself(close_si
     assert close_site.closed == ["/abort_response"]
 
 
-def test_request_that_fails_lets_go_of_what_its_handler_held(tmp_path, caplog):
+@pytest.mark.parametrize("page, status", [
+    ('def main(checkout):\n    connection = checkout()\n    raise RuntimeError("the query failed")\n', 500),
+    ('async def main(checkout):\n    connection = checkout()\n    raise RuntimeError("the query failed")\n', 500),
+    ("async def main(checkout, abort):\n    connection = checkout()\n    abort(404)\n", 404),
+], ids=["a plain page that fails", "an async page that fails", "an async page that aborts"])
+def test_request_that_fails_lets_go_of_what_its_handler_held(tmp_path, caplog, page, status):
     # A connection goes back to its pool when nothing refers to it. An exception refers to the frames of the
     # code that raised it, so a request that kept its exception would keep the connection out of the pool
-    # until the garbage collector ran: in an outage, where every request fails, the pool runs dry.
+    # until the garbage collector ran: in an outage, where every request fails, the pool runs dry. Under
+    # get_app() an async page kept it so: the task that the runner made for its coroutine kept what it raised,
+    # an abort() too, and the frames of the event loop that ran the task are among those of the exception.
     class Connection:
         """Stands in for a connection from a pool."""
 
@@ -571,11 +578,10 @@ def test_request_that_fails_lets_go_of_what_its_handler_held(tmp_path, caplog):
         held.append(weakref.ref(connection))
         return connection
 
-    page = 'def main(checkout):\n    connection = checkout()\n    raise RuntimeError("the query failed")\n'
     client = _site_of(tmp_path, caplog, {"site.page.get.py": page}, extras={"checkout": checkout})
     gc.disable()
     try:
-        assert client.get("/").status_code == 500
+        assert client.get("/").status_code == status
         assert [ref() for ref in held] == [None]
     finally:
         gc.enable()
@@ -2447,6 +2453,28 @@ def test_response_that_cannot_be_sent_gets_a_bare_500_and_still_has_its_cleanup(
     # the log has why, and the line for the request has the status that was sent
     assert "ValueError" in caplog.text
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
+
+
+LATE_HOOK_THAT_LEAVES_HEADERS_THAT_NO_ERROR_CAN_TAKE_OVER = """def main(response, closed):
+    response.call_on_close(lambda: closed.append("late hook"))
+    response.headers = {"Ran": "late"}
+    1 / 0
+"""
+
+
+def test_bare_500_closes_the_response_that_an_error_had_put_in_place_of_the_first(tmp_path, caplog):
+    # The 500 of last resort closed the first response of the request, and not the latest: the one for the 404,
+    # which the late hook was given. What the hook had registered with call_on_close() never ran.
+    closed = []
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": "def main(abort):\n    abort(404)\n",
+        "site.hook.late.py": LATE_HOOK_THAT_LEAVES_HEADERS_THAT_NO_ERROR_CAN_TAKE_OVER,
+    }, extras={"closed": closed})
+
+    response = client.get("/")
+    response.close()
+
+    assert (response.status_code, closed) == (500, ["late hook"])
 
 
 class _HandlerThatRefusesAHeader(wsgiref.handlers.SimpleHandler):

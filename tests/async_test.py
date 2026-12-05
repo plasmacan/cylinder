@@ -81,6 +81,18 @@ def _asgi_app(tmp_path, caplog, files):
     return cylinder.get_asgi_app(lambda: (tmp_path, "site"), log_handler=caplog.handler)
 
 
+def _run_and_leave_tasks(coroutine):
+    """Return what a coroutine returns, from an event loop of its own that is closed with its tasks as they are.
+
+    Not asyncio.run(), which waits for every task when it ends, and so for ever for one that is never woken again.
+    """
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coroutine)
+    finally:
+        loop.close()
+
+
 def _ran(name):
     """Return the source of an async hook that appends its name to the Ran header."""
     return f'async def main(response):\n    await asyncio.sleep(0)\n    response.headers.add("Ran", "{name}")\n    return response\n'
@@ -900,13 +912,8 @@ def test_app_that_the_server_cancels_while_a_chunk_is_made_ends_once_it_is_made_
         await asyncio.wait({task}, timeout=10)
         return waited_for_the_chunk, task.cancelled(), sent
 
-    # Not asyncio.run(), which waits for every task when it ends, and so for ever for one that is never woken again.
-    loop = asyncio.new_event_loop()
-    try:
-        # nothing is sent once the app has been cancelled
-        assert loop.run_until_complete(serve()) == (True, True, [None, b"first"])
-    finally:
-        loop.close()
+    # nothing is sent once the app has been cancelled
+    assert _run_and_leave_tasks(serve()) == (True, True, [None, b"first"])
     assert events == ["second made", "cleaned up"]
 
 
@@ -1073,15 +1080,30 @@ def test_request_whose_thread_cannot_start_ends_and_does_not_wait_for_ever(tmp_p
         await asyncio.wait({task}, timeout=10)
         return task
 
-    # Not asyncio.run(), which waits for every task when it ends, and so for ever for one that is never woken again.
-    loop = asyncio.new_event_loop()
-    try:
-        task = loop.run_until_complete(serve())
-    finally:
-        loop.close()
+    task = _run_and_leave_tasks(serve())
     assert task.done()
     with pytest.raises(RuntimeError, match="can't start new thread"):
         task.result()
+
+
+def test_plain_code_that_lets_a_stop_iteration_out_is_a_500_and_does_not_wait_for_ever(tmp_path, caplog):
+    # As next() does for a generator that finds nothing. A future cannot hold a StopIteration, and before Python 3.13
+    # the one that asyncio makes for the work of a thread refused it, and was never done. So the request waited for
+    # ever for code that had ended, and kept its thread, and the server could not end it, nor shut down.
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": "def main():\n    return next(iter([]))\n"})
+
+    async def serve():
+        task = asyncio.create_task(_serve(app, _scope()))
+        await asyncio.wait({task}, timeout=10)
+        return task
+
+    task = _run_and_leave_tasks(serve())
+    assert task.done()
+    assert task.result()[0] == 500
+    assert "StopIteration" in caplog.text
+    # the app of get_app() answers it so too
+    wsgi_app = cylinder.get_app(lambda: (tmp_path, "site"), log_handler=caplog.handler)
+    assert wsgi_app.test_client().get("/").status_code == 500
 
 
 STREAM_THAT_STOPS_THE_PROGRAM = """import sys
