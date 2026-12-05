@@ -2449,6 +2449,28 @@ def test_response_that_cannot_be_sent_gets_a_bare_500_and_still_has_its_cleanup(
     assert "| 500 INTERNAL SERVER ERROR | request completed" in caplog.text
 
 
+LATE_HOOK_THAT_LEAVES_HEADERS_THAT_NO_ERROR_CAN_TAKE_OVER = """def main(response, closed):
+    response.call_on_close(lambda: closed.append("late hook"))
+    response.headers = {"Ran": "late"}
+    1 / 0
+"""
+
+
+def test_bare_500_closes_the_response_that_an_error_had_put_in_place_of_the_first(tmp_path, caplog):
+    # The 500 of last resort closed the first response of the request, and not the latest: the one for the 404,
+    # which the late hook was given. What the hook had registered with call_on_close() never ran.
+    closed = []
+    client = _site_of(tmp_path, caplog, {
+        "site.page.get.py": "def main(abort):\n    abort(404)\n",
+        "site.hook.late.py": LATE_HOOK_THAT_LEAVES_HEADERS_THAT_NO_ERROR_CAN_TAKE_OVER,
+    }, extras={"closed": closed})
+
+    response = client.get("/")
+    response.close()
+
+    assert (response.status_code, closed) == (500, ["late hook"])
+
+
 class _HandlerThatRefusesAHeader(wsgiref.handlers.SimpleHandler):
     """wsgiref, with a rule of its own: it refuses X-Refused when it is given the headers, before app() returns."""
 

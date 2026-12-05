@@ -1084,6 +1084,31 @@ def test_request_whose_thread_cannot_start_ends_and_does_not_wait_for_ever(tmp_p
         task.result()
 
 
+def test_plain_code_that_lets_a_stop_iteration_out_is_a_500_and_does_not_wait_for_ever(tmp_path, caplog):
+    # As next() does for a generator that finds nothing. A future cannot hold a StopIteration, and before Python 3.13
+    # the one that asyncio makes for the work of a thread refused it, and was never done. So the request waited for
+    # ever for code that had ended, and kept its thread, and the server could not end it, nor shut down.
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": "def main():\n    return next(iter([]))\n"})
+
+    async def serve():
+        task = asyncio.create_task(_serve(app, _scope()))
+        await asyncio.wait({task}, timeout=10)
+        return task
+
+    # Not asyncio.run(), which waits for every task when it ends, and so for ever for one that is never woken again.
+    loop = asyncio.new_event_loop()
+    try:
+        task = loop.run_until_complete(serve())
+    finally:
+        loop.close()
+    assert task.done()
+    assert task.result()[0] == 500
+    assert "StopIteration" in caplog.text
+    # the app of get_app() answers it so too
+    wsgi_app = cylinder.get_app(lambda: (tmp_path, "site"), log_handler=caplog.handler)
+    assert wsgi_app.test_client().get("/").status_code == 500
+
+
 STREAM_THAT_STOPS_THE_PROGRAM = """import sys
 
 def main(response):

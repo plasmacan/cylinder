@@ -82,6 +82,10 @@ would have had to be made twice. The whole suite runs against both apps, which h
     holds the cancellation back, but Python cannot stop a thread, and does not exit until it has. The
     future is given the error of a thread that cannot be started, so that work that never runs does not
     hold the task for ever.
+-   **A `StopIteration` is made a `RuntimeError` on the thread**, as Python makes it of one that a
+    coroutine raises. A future cannot hold one, and before Python 3.13 the future that asyncio makes for
+    the work of a thread refused it and was never done. A page that called `next()` on a generator that
+    found nothing then kept its request and its thread for ever, and Uvicorn could not shut down.
 -   **`run_in_thread()` returns the future, and does not await it.** No frame of its own then holds what
     the code raised, and a handler that fails lets go at once of what it held, such as a connection from a
     pool, and not when the garbage collector runs.
@@ -231,9 +235,9 @@ not an HTTP error, with the exception as its `original_exception`. Made in one p
 whichever file raised, so `original_exception` is always what was raised, even after the `500` handler has
 failed.
 
-`handle_error()` always returns a response. Where the `500` handler fails too, it answers with Werkzeug's
-page for a `500`, which takes the place of the response as any error does, so the headers that were set are
-kept, the late hooks run, and what was registered with `call_on_close()` runs.
+`handle_error()` always answers. Where the `500` handler fails too, it answers with Werkzeug's page for a
+`500`, which takes the place of the response as any error does, so the headers that were set are kept, the
+late hooks run, and what was registered with `call_on_close()` runs.
 
 **`respond()` still has an `except` of its own**, for a response that cannot be read or cannot be sent.
 What the server is given is made inside it, with `get_wsgi_response()`, because Werkzeug reads a `Location`
@@ -249,9 +253,13 @@ nothing, which is why the head is checked before any server sees it.
 **`respond()` closes a response that no server takes**, in its `finally`, which closes the ones that it
 took the place of too, so that what was registered with `call_on_close()` runs. That is where an exception
 that Python raises to stop a program goes by, where an ASGI server cancels the request, and where the
-server refuses the `500` as well. The log says `no response` for it. The latest response is the one in
-`params`, where `process_module()` puts the response that a file is given, and `handle_error()` the one
-that it returns.
+server refuses the `500` as well. The log says `no response` for it.
+
+**The response of a request is the one in `params`, and nothing else keeps it.** A file is passed it from
+there, and `replace_response()` puts the response of an error in its place there, once it has taken over
+the headers and the cleanup of the one before. It was also passed from function to function, and the two
+were kept the same by hand. Where they were not, the `500` of last resort closed the first response of the
+request and not the latest, and what a hook had registered on that one with `call_on_close()` never ran.
 
 **A redirect is made when `abort()` is called.** `HTTPRedirect` makes its response there, and reads the URL
 with `iri_to_uri()`, as Werkzeug does when it writes the headers. So a redirect that cannot be sent fails
