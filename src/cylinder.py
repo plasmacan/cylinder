@@ -140,14 +140,19 @@ def get_app(
             returned = func(*args)
             if not inspect.iscoroutine(returned):
                 return returned
-            context = contextvars.copy_context()
-            # A coroutine that the runner cannot run, as inside another event loop, is closed, so that it is not
-            # reported as never awaited.
+            context, raised = contextvars.copy_context(), []
+            # The runner is given a coroutine that puts what this one raises in raised: see catch_into(). Either
+            # one that the runner cannot run, as inside another event loop, is closed, so that it is not reported
+            # as never awaited.
+            caught = catch_into(returned, raised)
             try:
-                with contextlib.closing(returned):
-                    return runner.run(returned, context=context)
+                with contextlib.closing(returned), contextlib.closing(caught):
+                    result = runner.run(caught, context=context)
             finally:
                 keep_context(context)
+            if raised:
+                raise raised.pop()
+            return result
 
         try:
             request = werkzeug.wrappers.Request(environ, shallow=True)
@@ -457,6 +462,21 @@ def keep_context(context):
     """
     for var, value in context.items():
         var.set(value)
+
+
+async def catch_into(coroutine, raised):
+    """Return what a coroutine returns, or put the exception that it raises in the list raised and return None.
+
+    Under get_app() a runner makes a task for a coroutine. A task keeps what its coroutine raises, and the
+    frames of the event loop that runs the task keep the task. They are among the frames that the exception
+    keeps, so only the garbage collector let go of the three, and of what a failing handler held, such as a
+    connection from a pool. In a list that call() takes it out of to raise it, nothing keeps it once it has
+    been answered.
+    """
+    try:
+        return await coroutine
+    except Exception as error:
+        raised.append(error)
 
 
 class ThreadDone(asyncio.Future):

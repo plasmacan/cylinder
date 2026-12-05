@@ -47,6 +47,12 @@ would have had to be made twice. The whole suite runs against both apps, which h
     context that the server's thread is in. `keep_context()` sets each variable back once it returns or
     raises, so an error handler sees what a failing hook set. A token is good only in the context that it
     came from, so none passes between an async file and another file.
+-   **Under WSGI, what a coroutine raises is kept out of the runner's task.** `catch_into()` puts it in a
+    list, and `call()` takes it out to raise it. A task keeps what its coroutine raises, and the frames of
+    the event loop that ran the task, which keep the task, are among the frames of the exception. So an
+    async page that failed, or called `abort()`, kept what it held, such as a connection from a pool, until
+    the garbage collector ran. Under ASGI the request's own task awaits the coroutine and answers what it
+    raises, so that task ends without it.
 -   **Under ASGI, all sync code runs on a thread**: `app_map()`, the top of a handler file, a `main()`, the
     chunks of a streamed body, and what `call_on_close()` registered. A hang there must not hold up the
     other requests, and a sync `main()` can read the body as it arrives only from a thread, where
