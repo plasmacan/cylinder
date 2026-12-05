@@ -87,7 +87,11 @@ would have had to be made twice. The whole suite runs against both apps, which h
     once the thread returns, and then the body is closed and its cleanup runs. A thread that never returns
     holds the cancellation back, but Python cannot stop a thread, and does not exit until it has. The
     future is given the error of a thread that cannot be started, so that work that never runs does not
-    hold the task for ever.
+    hold the task for ever. A cancellation adds a callback to the future, which closes a coroutine that the
+    thread returned, and the future keeps one however often it is cancelled. A cancel scope of anyio, which
+    a timeout or a middleware of Starlette puts around an app, cancels a task again on every pass of the
+    event loop until the task has ended. Each time added one more: hundreds of thousands for each second
+    that the thread ran, all of them run by the event loop once it was done.
 -   **A `StopIteration` from sync code is made a `RuntimeError`**, in `call_sync_code()`, as Python makes
     it of one that a coroutine raises. A future cannot hold one, and before Python 3.13 the future that
     asyncio makes for the work of a thread refused it and was never done. A page that called `next()` on a

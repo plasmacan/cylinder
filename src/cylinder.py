@@ -488,8 +488,11 @@ class ThreadDone(asyncio.Future):
     """
 
     def cancel(self, msg=None):
-        # called when the task is cancelled, which can be after the code is done: a future that is done still
-        # runs a callback that is added to it
+        # Called when the task is cancelled, which can be after the code is done: a future that is done still
+        # runs a callback that is added to it. The callback is taken off before it is added, so that there is
+        # one however often the task is cancelled. A cancel scope of anyio cancels a task again on every pass of
+        # the event loop until the task has ended, and each time added one more.
+        self.remove_done_callback(close_returned_coroutine)
         self.add_done_callback(close_returned_coroutine)
         return False
 

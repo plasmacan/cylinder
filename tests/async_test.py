@@ -954,6 +954,36 @@ def test_async_page_that_the_server_cancels_while_its_file_runs_is_not_reported_
     assert "| no response | request completed" in caplog.text
 
 
+def test_app_that_is_cancelled_on_every_pass_of_the_event_loop_while_its_file_runs_is_given_one_callback(tmp_path, caplog, monkeypatch):
+    # As a cancel scope of anyio does, which a timeout or a middleware of Starlette puts around an app: it cancels the
+    # task again on every pass of the event loop, until the task has ended. That cannot be before the file has run on
+    # the request's thread, and each cancellation added one more callback to the future that the task waits for:
+    # hundreds of thousands for each second that the thread ran, all run by the event loop once it was done.
+    started, release, closed = threading.Event(), threading.Event(), []
+
+    async def main():
+        return "home"
+
+    monkeypatch.setitem(sys.modules, "the_test", SimpleNamespace(started=started, release=release, main=main))
+    close = cylinder.close_returned_coroutine
+    monkeypatch.setattr(cylinder, "close_returned_coroutine", lambda future: closed.append(close(future)))
+    app = _asgi_app(tmp_path, caplog, {"site.page.get.py": ASYNC_PAGE_WHOSE_FILE_WAITS_AT_THE_TOP})
+
+    async def serve():
+        task = asyncio.create_task(_serve(app, _scope()))
+        await asyncio.to_thread(started.wait, 10)
+        for _ in range(3):
+            task.cancel()
+            await asyncio.sleep(0)
+        release.set()
+        await asyncio.wait({task}, timeout=10)
+        return task.cancelled()
+
+    assert asyncio.run(serve())
+    # the coroutine of main() is closed by one callback, and not by one for each cancellation
+    assert closed == [None]
+
+
 async def _serve_and_cancel(app, waiting):
     """Answer a GET as an ASGI server does, and cancel the app once waiting is set. Return the types of the messages
     that it sent, once it has ended cancelled.
