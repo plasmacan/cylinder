@@ -49,9 +49,8 @@ CHANGERS = frozenset(
 CONTAINERS = frozenset(("dict", "list", "set", "defaultdict", "OrderedDict", "Counter", "deque"))
 # what makes a path, or gives back the path that it is given, in pathlib and os.path
 PATH_MAKERS = frozenset(("Path", "PurePath", "join", "str", "fspath", "abspath", "realpath", "normpath"))
-# Where a function ends after one of these, it is only a warning: a loop that returns or raises on its last
-# turn never runs out, and the source does not tell which turn is the last.
 LOOPS = (ast.For, ast.AsyncFor, ast.While)
+TRIES = (ast.Try, ast.TryStar)
 # Every code that a finding can have, which --ignore takes. The documentation says what each one means.
 CODES = (
     "syntax main parameter return body redirect placeholder link app-map async abort-status error-status "
@@ -386,11 +385,8 @@ def app_map_findings(path, function):
     if "request" in required + optional:
         yield from body_findings(path, function, is_first=True)
     end = end_of(function.body)
-    if isinstance(end, LOOPS):
-        message = "app_map() can end once this loop runs out, without returning the webapp"
-        yield warning("app-map", path, message, end.lineno)
-    elif end:
-        yield error("app-map", path, "app_map() can end here without returning the webapp", end.lineno)
+    if end:
+        yield end_finding("app-map", path, end, "app_map()", "the webapp")
 
 
 def abort_extra_of(call, tree):
@@ -1054,11 +1050,26 @@ def return_findings(path, function):
                 message = f"returns {what}, and not the response or a str or bytes"
                 yield error("return", path, message, node.lineno)
     end = end_of(function.body)
+    if end:
+        yield end_finding("return", path, end, "main()", "the response")
+
+
+def end_finding(code, path, end, who, what):
+    """Return the finding for where a function can end without returning what it has to.
+
+    It is an error where the code is sure to end there once it gets there, and a warning where that turns on
+    what the source does not tell: whether a loop ever ends, as one that returns or raises on its last turn
+    does not, or whether no case of a match is taken, which can never happen where the cases are all there
+    is, as for an enum.
+    """
     if isinstance(end, LOOPS):
-        message = "main() can end once this loop runs out, without returning the response"
-        yield warning("return", path, message, end.lineno)
-    elif end:
-        yield error("return", path, "main() can end here without returning the response", end.lineno)
+        return warning(
+            code, path, f"{who} can end once this loop ends, without returning {what}", end.lineno
+        )
+    if isinstance(end, ast.Match):
+        message = f"{who} can end where no case of this match is taken, without returning {what}"
+        return warning(code, path, message, end.lineno)
+    return error(code, path, f"{who} can end here without returning {what}", end.lineno)
 
 
 def own_nodes(function):
@@ -1098,7 +1109,7 @@ def end_of(body):
         case ast.If(orelse=[]):
             return last
         case ast.If():
-            return end_of(last.body) or end_of(last.orelse)
+            return surest(end_of(last.body), end_of(last.orelse))
         case ast.With() | ast.AsyncWith():
             return end_of(last.body)
         case ast.For() | ast.AsyncFor() | ast.While():
@@ -1107,7 +1118,7 @@ def end_of(body):
             return try_end(last)
         case ast.Match(cases=cases):
             ends = [end_of(case.body) for case in cases]
-            return next(filter(None, ends), None) or (None if any(map(matches_all, cases)) else last)
+            return surest(*ends, None if any(map(matches_all, cases)) else last)
         case ast.Expr(value=ast.Call() as call) | ast.Expr(value=ast.Await(value=ast.Call() as call)):
             return last if returns_to_caller(call) else None
         case ast.Assign() | ast.AugAssign() | ast.AnnAssign() | ast.Expr() | ast.Pass():
@@ -1156,7 +1167,15 @@ def try_end(statement):
     body = end_of(statement.body)
     if body and statement.orelse:
         body = end_of(statement.orelse)
-    return next(filter(None, [body, *(end_of(handler.body) for handler in statement.handlers)]), None)
+    return surest(body, *(end_of(handler.body) for handler in statement.handlers))
+
+
+def surest(*ends):
+    """Return the first of the ends of some branches that is sure, or else the first, or None: see end_finding()."""
+    known = [end for end in ends if end is not None]
+    return next(
+        (end for end in known if not isinstance(end, (*LOOPS, ast.Match))), known[0] if known else None
+    )
 
 
 def leaves(statement):
@@ -1422,10 +1441,9 @@ def cache_findings(path, role, function, asked):
 def abort_after(function, node):
     """Return the line of an abort() that can run after a node of a function, or None.
 
-    The statements after the one that holds the node run, in its block, up to a return or a raise. Where
-    none of them leaves, so do those after the statement that holds the block, in its own block, and so on
-    out to the body of the function. The other branches of an if or of a match are passed over, but not the
-    handlers, the else and the finally of a try: an error in its body leads to them.
+    What can run after the statement that holds the node, before its block is done with, is looked at:
+    see runs_after(). Where the block does not leave the function, so are the statements after the
+    statement that holds the block, and so on out to the body of the function.
     """
     parents = {
         id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)
@@ -1435,22 +1453,40 @@ def abort_after(function, node):
         statement = parents[id(statement)]
     while statement is not function:
         holder = parents[id(statement)]
-        blocks = (getattr(holder, name, None) or [] for name in ("body", "orelse", "finalbody"))
-        block = next(block for block in blocks if any(each is statement for each in block))
-        following = block[[id(each) for each in block].index(id(statement)) + 1 :]
-        if isinstance(holder, (ast.Try, ast.TryStar)) and block is holder.body:
-            following += [*holder.handlers, *holder.orelse, *holder.finalbody]
-        for each in following:
-            aborts = sorted(inner.lineno for inner in ast.walk(each) if is_abort(inner))
-            if aborts:
-                return aborts[0]
-            if isinstance(each, (ast.Return, ast.Raise)):
-                return None
+        reached, leaves_function = runs_after(statement, holder, parents)
+        aborts = sorted(inner.lineno for each in reached for inner in ast.walk(each) if is_abort(inner))
+        if aborts or leaves_function:
+            return aborts[0] if aborts else None
         # a handler of a try and a case of a match are left by the statement that holds them
         statement = (
             parents[id(holder)] if isinstance(holder, (ast.ExceptHandler, ast.match_case)) else holder
         )
     return None
+
+
+def runs_after(statement, holder, parents):
+    """Return (reached, leaves): what can run after a statement before its block is done with, and whether
+    the block leaves the function on the way.
+
+    The statements after it in its block run, up to a return or a raise. So do the handlers of a try whose
+    body it is, which an error in the rest of the body leads to, and the finally of a try, which runs
+    however its body, its else or a handler ends. Where the block does not leave, the else of a loop or of a
+    try whose body it is runs too. The other branches of an if or of a match do not.
+    """
+    blocks = (getattr(holder, name, None) or [] for name in ("body", "orelse", "finalbody"))
+    block = next(block for block in blocks if any(each is statement for each in block))
+    rest = block[[id(each) for each in block].index(id(statement)) + 1 :]
+    ends = [index for index, each in enumerate(rest) if isinstance(each, (ast.Return, ast.Raise))]
+    reached = rest[: ends[0] + 1] if ends else rest
+    if isinstance(holder, TRIES) and block is holder.body:
+        reached += holder.handlers
+    if isinstance(holder, TRIES) and block is not holder.finalbody:
+        reached += holder.finalbody
+    if isinstance(holder, ast.ExceptHandler):
+        reached += parents[id(holder)].finalbody
+    if not ends and (isinstance(holder, LOOPS) or isinstance(holder, TRIES) and block is holder.body):
+        reached += holder.orelse
+    return reached, bool(ends)
 
 
 def lets_store(node):
