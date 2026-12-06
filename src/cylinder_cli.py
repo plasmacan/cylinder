@@ -49,6 +49,9 @@ CHANGERS = frozenset(
 CONTAINERS = frozenset(("dict", "list", "set", "defaultdict", "OrderedDict", "Counter", "deque"))
 # what makes a path, or gives back the path that it is given, in pathlib and os.path
 PATH_MAKERS = frozenset(("Path", "PurePath", "join", "str", "fspath", "abspath", "realpath", "normpath"))
+# Where a function ends after one of these, it is only a warning: a loop that returns or raises on its last
+# turn never runs out, and the source does not tell which turn is the last.
+LOOPS = (ast.For, ast.AsyncFor, ast.While)
 # Every code that a finding can have, which --ignore takes. The documentation says what each one means.
 CODES = (
     "syntax main parameter return body redirect placeholder link app-map async abort-status error-status "
@@ -383,7 +386,10 @@ def app_map_findings(path, function):
     if "request" in required + optional:
         yield from body_findings(path, function, is_first=True)
     end = end_of(function.body)
-    if end:
+    if isinstance(end, LOOPS):
+        message = "app_map() can end once this loop runs out, without returning the webapp"
+        yield warning("app-map", path, message, end.lineno)
+    elif end:
         yield error("app-map", path, "app_map() can end here without returning the webapp", end.lineno)
 
 
@@ -1048,7 +1054,10 @@ def return_findings(path, function):
                 message = f"returns {what}, and not the response or a str or bytes"
                 yield error("return", path, message, node.lineno)
     end = end_of(function.body)
-    if end:
+    if isinstance(end, LOOPS):
+        message = "main() can end once this loop runs out, without returning the response"
+        yield warning("return", path, message, end.lineno)
+    elif end:
         yield error("return", path, "main() can end here without returning the response", end.lineno)
 
 
@@ -1107,16 +1116,16 @@ def end_of(body):
 
 
 def loop_end(loop):
-    """Return the loop where the code after it can run, or where its else can end, or None.
+    """Return the loop where the code after it can run, or None.
 
-    A loop finishes when what it goes through runs out, or its test is false, and then its else runs. A
-    break goes past the else, and while True ends only by a break.
+    A loop finishes when what it goes through runs out, or its test is false, and then its else runs, which
+    can end too. A break goes past the else, and while True ends only by a break.
     """
     if breaks(loop):
         return loop
     if isinstance(loop, ast.While) and isinstance(loop.test, ast.Constant) and loop.test.value:
         return None
-    return end_of(loop.orelse) if loop.orelse else loop
+    return loop if not loop.orelse or end_of(loop.orelse) else None
 
 
 def breaks(loop):
@@ -1142,12 +1151,21 @@ def breaks(loop):
 
 def try_end(statement):
     """Return where a try can end: its body, then its else, or a handler. A finally that leaves ends none."""
-    if statement.finalbody and end_of(statement.finalbody) is None:
+    if statement.finalbody and leaves(statement.finalbody[-1]):
         return None
     body = end_of(statement.body)
     if body and statement.orelse:
         body = end_of(statement.orelse)
     return next(filter(None, [body, *(end_of(handler.body) for handler in statement.handlers)]), None)
+
+
+def leaves(statement):
+    """Return True if a statement is sure to leave its function: a return, a raise, or a call of abort()."""
+    return (
+        isinstance(statement, (ast.Return, ast.Raise))
+        or isinstance(statement, ast.Expr)
+        and is_abort(statement.value)
+    )
 
 
 def matches_all(case):
@@ -1390,42 +1408,49 @@ def cache_findings(path, role, function, asked):
             message = "sets a Cache-Control that lets errors and redirects be stored too: check response.status_code"
             yield warning("cache", path, message, lines[0])
     elif role[0] in ("page", "tree"):
-        first = min((node for node in own if lets_store(node)), key=lambda node: node.lineno)
-        later = abort_after(function, first)
-        if later:
-            message = (
-                f"sets a Cache-Control before the abort() on line {later}, which keeps it on the error"
-            )
-            yield warning("cache", path, message, lines[0])
+        stores = sorted((node for node in own if lets_store(node)), key=lambda node: node.lineno)
+        for store in stores:
+            later = abort_after(function, store)
+            if later:
+                message = (
+                    f"sets a Cache-Control before the abort() on line {later}, which keeps it on the error"
+                )
+                yield warning("cache", path, message, store.lineno)
+                return
 
 
 def abort_after(function, node):
     """Return the line of an abort() that can run after a node of a function, or None.
 
-    The statements after the one that holds the node, in its block, run up to a return or a raise. Where
-    none of them leaves, an abort() on any later line can run too.
+    The statements after the one that holds the node run, in its block, up to a return or a raise. Where
+    none of them leaves, so do those after the statement that holds the block, in its own block, and so on
+    out to the body of the function. The other branches of an if or of a match are passed over, but not the
+    handlers, the else and the finally of a try: an error in its body leads to them.
     """
-    blocks = {
-        id(statement): (block, index)
-        for each in ast.walk(function)
-        for name in ("body", "orelse", "finalbody")
-        if isinstance(block := getattr(each, name, None), list)
-        for index, statement in enumerate(block)
+    parents = {
+        id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)
     }
-    holders = [each for each in ast.walk(function) if id(each) in blocks and node in ast.walk(each)]
-    block, index = blocks[id(min(holders, key=lambda each: len(list(ast.walk(each)))))]
-    for statement in block[index + 1 :]:
-        aborts = sorted(each.lineno for each in ast.walk(statement) if is_abort(each))
-        if aborts:
-            return aborts[0]
-        if isinstance(statement, (ast.Return, ast.Raise)):
-            return None
-    later = sorted(
-        each.lineno
-        for each in own_nodes(function)
-        if is_abort(each) and each.lineno > block[-1].end_lineno
-    )
-    return later[0] if later else None
+    statement = node
+    while not isinstance(statement, ast.stmt):
+        statement = parents[id(statement)]
+    while statement is not function:
+        holder = parents[id(statement)]
+        blocks = (getattr(holder, name, None) or [] for name in ("body", "orelse", "finalbody"))
+        block = next(block for block in blocks if any(each is statement for each in block))
+        following = block[[id(each) for each in block].index(id(statement)) + 1 :]
+        if isinstance(holder, (ast.Try, ast.TryStar)) and block is holder.body:
+            following += [*holder.handlers, *holder.orelse, *holder.finalbody]
+        for each in following:
+            aborts = sorted(inner.lineno for inner in ast.walk(each) if is_abort(inner))
+            if aborts:
+                return aborts[0]
+            if isinstance(each, (ast.Return, ast.Raise)):
+                return None
+        # a handler of a try and a case of a match are left by the statement that holds them
+        statement = (
+            parents[id(holder)] if isinstance(holder, (ast.ExceptHandler, ast.match_case)) else holder
+        )
+    return None
 
 
 def lets_store(node):
