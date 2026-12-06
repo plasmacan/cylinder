@@ -35,7 +35,7 @@ import werkzeug.urls
 import werkzeug.wrappers
 
 # Copyright 2026, The Plasma Foundation Inc. Licensed under the Apache License 2.0.
-__version__ = "1.3.0"
+__version__ = "1.2.1"
 # the names that the reference promises: every other name in this file can change in any release
 __all__ = ["get_app", "get_asgi_app", "static_file"]
 
