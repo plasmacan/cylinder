@@ -2,7 +2,9 @@
 # installs from this repository. See "On every change" in docs-src/cli.md.
 # It runs on every commit, since the check reads more than the Python files that change: an OpenAPI
 # document, a page that is deleted, a link. It is verbose since pre-commit hides what a hook that passes
-# prints, and a warning lets the hook pass.
+# prints, and a warning lets the hook pass. Its stages are named, since a hook that always runs would
+# otherwise run at every git hook that a project installs, such as commit-msg and post-checkout. Those
+# names are pre-commit's since 3.2.0.
 - id: cylinder-check
   name: cylinder check
   description: Check a Cylinder app from its source, and run none of it.
@@ -11,3 +13,5 @@
   pass_filenames: false
   always_run: true
   verbose: true
+  stages: [pre-commit, pre-push, manual]
+  minimum_pre_commit_version: 3.2.0

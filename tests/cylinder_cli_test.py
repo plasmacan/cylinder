@@ -1811,6 +1811,10 @@ def test_pre_commit_hook_runs_the_command_that_the_package_installs_and_the_docu
     # on every commit, since the check reads more than the Python files that change, and printing what it finds
     # where it passes, which pre-commit otherwise hides
     assert re.search(r"^  always_run: true$", hooks, re.M) and re.search(r"^  verbose: true$", hooks, re.M)
+    # and only at a commit, a push, or a run by hand, since a hook that always runs would otherwise run at every
+    # git hook that a project installs, by the names of these stages that pre-commit has had since 3.2.0
+    assert re.search(r"^  stages: \[pre-commit, pre-push, manual\]$", hooks, re.M)
+    assert re.search(r"^  minimum_pre_commit_version: 3\.2\.0$", hooks, re.M)
     assert "repo: https://github.com/plasmacan/cylinder" in shown and "id: cylinder-check" in shown
     # at the release that this version is
     assert f"rev: v{cylinder.__version__}\n" in shown
