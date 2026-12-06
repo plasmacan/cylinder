@@ -31,14 +31,15 @@ Plain and async files mix freely, in one site and in one request, under either k
 Under a WSGI server, `get_app()` runs the coroutines of a request in an event loop of the request's own. It
 makes the loop the first time the request awaits something, and closes it once the request has been
 answered. So a task that a handler starts and does not await is cancelled when the loop closes. That is how
-a sync site calls an async library. It brings no extra concurrency: the request holds its server thread
-from start to finish.
+a sync site calls an async library. The request holds its server thread from start to finish, as a sync one
+does. For async code that many requests run at once, serve the site with
+[`get_asgi_app()`](#running-under-an-asgi-server).
 
 An async client or pool works only on the event loop that it was made on, so under `get_app()` it lasts for
 one request. Make it in an async `app_map()`, and the page of the same request can use it. One that is made
-once and kept, such as an asyncpg pool or an `httpx.AsyncClient`, fails from the second request on. A kept
-one works under [`get_asgi_app()`](#running-under-an-asgi-server), where the async code of every request
-runs on the server's event loop: see [A client kept between requests](#a-client-kept-between-requests).
+once and kept, such as an asyncpg pool or an `httpx.AsyncClient`, is for
+[`get_asgi_app()`](#running-under-an-asgi-server), where the async code of every request runs on the
+server's event loop: see [A client kept between requests](#a-client-kept-between-requests).
 
 A `CancelledError` that a handler lets out where nothing cancelled the request, as when it awaits a task
 that it cancelled itself, is a `500` like any other exception. In the
@@ -55,7 +56,13 @@ app = cylinder.get_asgi_app(app_map)
 ```
 
 Then point the server at it, for example `uvicorn cylinder_main:app`. The same site runs under either app.
-The app runs on asyncio: under Hypercorn's Trio worker, `-k trio`, every request fails.
+The app runs on asyncio, which is Hypercorn's own worker class, and not its Trio worker.
+
+This is async as any ASGI framework runs it. Every `async def` of every request runs on the server's event
+loop, and while one awaits a database or another service, the loop runs the others. Thousands of requests
+can wait at once: in a test under Uvicorn on Linux, 10,000 requests waited on an async page together, every
+one was answered, and a quick request to another page took under a millisecond, as it did with none
+waiting.
 
 ### Where the code runs
 
@@ -67,13 +74,14 @@ The app runs on asyncio: under Hypercorn's Trio worker, `-k trio`, every request
 | Each piece of a streamed body     | The server's thread          | The request's own thread      |
 | What `call_on_close()` registered | The server's thread          | The request's own thread      |
 
-Under ASGI each request has a thread of its own, and its plain code runs there, one call after another, as
-it does on a WSGI server's thread. So an object that works only on the thread that made it, such as a
-`sqlite3` connection that `app_map()` opens, can be used by the page, its streamed body, and the cleanup.
-Only `async def` code runs on the event loop, so a plain function, or an import at the top of a file, that
-takes time does not hold up other requests. The plain code of different requests runs at the same time, so
-what they share needs the same care as under a threaded WSGI server: see
-[Thread safety](operations.md#thread-safety).
+Under ASGI each request also has a thread of its own, for its plain code only, which runs there one call
+after another, as it does on a WSGI server's thread. So an object that works only on the thread that made
+it, such as a `sqlite3` connection that `app_map()` opens, can be used by the page, its streamed body, and
+the cleanup. The thread costs a request about 0.2 milliseconds as it starts, and takes nothing from its
+async code, which runs on the event loop at full speed. It keeps plain code off the loop too: a plain
+function, or an import at the top of a file, that takes time does not hold up other requests. The plain
+code of different requests runs at the same time, so what they share needs the same care as under a
+threaded WSGI server: see [Thread safety](operations.md#thread-safety).
 
 The thread is the request's own, so a `threading.local` is no place for what later requests use. A
 connection that a site keeps in one for each thread, as it may under a WSGI server, is opened again for
@@ -116,10 +124,9 @@ async def app_map(request):
 
 ### Threads
 
-A request has its thread until it has been answered, also while its async code waits, so there are as many
-threads as requests in progress. Uvicorn sets no limit on those: give it one with `--limit-concurrency`,
-past which it answers `503`. A waiting thread costs little, so a few hundred is reasonable, as under
-Waitress.
+A request keeps its thread until it has been answered, also while its async code waits. A waiting thread
+does no work and costs about 20 KB, so thousands of requests can be in progress at once, as the test above
+shows. Uvicorn sets no limit on them: give it one with `--limit-concurrency`, past which it answers `503`.
 
 **Put a proxy that buffers request bodies in front of Uvicorn.** A plain page that reads the body holds its
 request until the last byte arrives. So does an async page, whether or not it reads the body, because
@@ -148,11 +155,11 @@ Under WSGI, either kind of handler reads the body as the server gives it.
 
 ### Streamed responses
 
-A [streamed body](operations.md#streaming-a-response) is a plain generator. One that only `async for` can
-read, such as an async generator, or a file that aiofiles opens, is not one that a server can send. The
-file that sets it fails, and the request gets a `500`. Under ASGI each piece is made on the request's
-thread, so a generator that waits does not hold up the event loop. When the client leaves, or the server
-cancels the request, the generator is closed once it has made the piece that it is making.
+A [streamed body](operations.md#streaming-a-response) is a plain generator, or anything else that `for`
+reads, under either app. A file that aiofiles opens is read with `async for`, so a plain file takes its
+place. Under ASGI each piece is made on the request's thread, so a generator that waits does not hold up
+the event loop. When the client leaves, or the server cancels the request, the generator is closed once it
+has made the piece that it is making.
 
 ### Cleaning up
 
@@ -161,10 +168,8 @@ of the body has been sent. ASGI has no step in which the server closes a respons
 It runs as well where nothing more can be sent: when the client has gone, and when the server cancels the
 request before it has been answered.
 
-A cleanup function is a plain function. One that is an `async def` never runs: its coroutine is made and
-dropped, and Python warns that it was never awaited. That holds under WSGI too, where the request's event
-loop is closed before the body is sent. Release an async resource in the `main()` that took it, in a `try`
-and `finally`.
+A cleanup function is a plain function, under either app. An async resource is released in the `main()`
+that took it, in a `try` and `finally`.
 
 ### What else differs under ASGI
 
@@ -210,9 +215,8 @@ asgi_app = Starlette(
 
 Test the site with the [test client](testing.md) of `get_app()`, whichever app serves it. The same files
 answer in the same way under either app, apart from what this page lists, such as a streamed body that
-reads the request, which only the ASGI app refuses. Call the client from a plain test function, and not
-from an `async def` one: inside a running event loop, an async handler is a `500`.
+reads the request, which only the ASGI app refuses. Call the client from a plain test function: the app
+makes an event loop for a request's async code, which it does outside one that is running.
 
-A site that keeps an async client between requests fails under `get_app()`, as
-[Async handlers](#async-handlers) says. Test it under `get_asgi_app()` instead, with a client that sends
-every request of the tests from one event loop, such as `httpx.ASGITransport`.
+A site that keeps an async client between requests is tested under `get_asgi_app()`, as it is served, with
+a client that sends every request of the tests from one event loop, such as `httpx.ASGITransport`.

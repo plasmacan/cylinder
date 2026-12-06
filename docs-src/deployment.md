@@ -5,9 +5,8 @@ ASGI server instead, see [Async and ASGI](async.md).
 
 ## Find the webapps without relying on the working directory
 
-A relative `site_dir` is resolved against the directory the process was started from. Started from another,
-it leads nowhere, and every request is a `500` whose log line names the path that is not a directory. In
-production, where a service manager chooses that directory, return an absolute path:
+A relative `site_dir` is resolved against the directory the process was started from, which in production a
+service manager chooses. An absolute path finds the webapps from wherever the process starts:
 
 ```python
 import pathlib

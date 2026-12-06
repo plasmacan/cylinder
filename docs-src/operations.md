@@ -222,10 +222,10 @@ the body, to make an `ETag` for example, checks `response.is_streamed` first.
 
 If the generator uses a resource that must be released afterwards, register the cleanup with
 [`response.call_on_close()`](composition.md#cleaning-up-after-a-request), which runs after the last piece
-has been sent, or release it in a `finally` in the generator. Do not put it after the last `yield`: where
-the response has a `Content-Length`, a server may stop asking for more once it has sent that much, as PEP
-3333 asks of a WSGI server. The generator is closed then, so its `finally` still runs. It is closed as well
-when the client leaves, once the server learns of it.
+has been sent, or release it in a `finally` in the generator, rather than after the last `yield`. Where the
+response has a `Content-Length`, a server may stop asking for more once it has sent that much, as PEP 3333
+asks of a WSGI server. The generator is closed then, so its `finally` runs. It is closed as well when the
+client leaves, once the server learns of it.
 
 A generator runs after Cylinder has answered. An exception in it is not a `500`, because the status has
 been sent: no error handler runs, Cylinder does not log it, and the server reports it. The line that

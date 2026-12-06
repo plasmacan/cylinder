@@ -126,6 +126,9 @@ A few habits make a big tree easy to move around in.
     hooks above it set.
 -   **To find every page that uses something, search for the parameter name.** Handlers ask for
     dependencies by name, so `db` or `render_template` is a reliable search term.
+-   **Or ask.** `cylinder explain cylinder_main.py GET /account/orders/1234` prints the hooks, the page,
+    and the error handlers of that request in the order they run, without running any of them. See
+    [The cylinder command](cli.md).
 
 ## Testing at scale
 
@@ -135,6 +138,8 @@ A few habits make a big tree easy to move around in.
     error handlers, so a test can assert that every page under `/account` redirects without a login.
 -   **Test the hooks you rely on.** A hook applies by its name and its place, so a test that a section
     still rejects an anonymous request guards against a hook that was renamed or moved off the path.
+-   **Run [`cylinder check`](cli.md#what-is-wrong-in-an-app) in CI.** It reads every handler file, the ones
+    that no test requests included, and fails the build for a mistake that would be a `500`.
 
 ## Limits to know about
 

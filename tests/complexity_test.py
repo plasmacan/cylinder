@@ -1,7 +1,10 @@
 import ast
 import pathlib
 
-FRAMEWORK = pathlib.Path(__file__).parent.parent / "src" / "cylinder.py"
+import pytest
+
+# the framework, and the cylinder command beside it
+SOURCES = sorted((pathlib.Path(__file__).parent.parent / "src").glob("*.py"))
 MAX_EXECUTABLE_LINES = 1000
 
 
@@ -21,8 +24,13 @@ def test_executable_lines_are_counted_once_for_each_statement_and_not_for_docstr
     assert executable_lines(source) == {3, 7, 9}
 
 
-def test_framework_stays_within_its_limit_of_executable_lines():
+def test_both_source_files_are_held_to_the_limit():
+    assert [path.name for path in SOURCES] == ["cylinder.py", "cylinder_cli.py"]
+
+
+@pytest.mark.parametrize("source", SOURCES, ids=lambda path: path.name)
+def test_source_file_stays_within_its_limit_of_executable_lines(source):
     # The limits on each function are checked by ruff and complexipy: see pyproject.toml.
-    count = len(executable_lines(FRAMEWORK.read_text(encoding="utf-8")))
+    count = len(executable_lines(source.read_text(encoding="utf-8")))
 
     assert count <= MAX_EXECUTABLE_LINES

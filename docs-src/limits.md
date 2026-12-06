@@ -1,6 +1,7 @@
 # Limits
 
-What Cylinder does not do, on one page. Each line says what to use in its place, or where to read more.
+Cylinder routes requests, and leaves the rest to software that does it well. This page lists what it leaves
+out, and what follows from its design, each with what to use or where to read more.
 
 ## What Cylinder leaves to other software
 
@@ -13,6 +14,7 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
     A handler checks what it uses, by itself or with a validation library.
 -   **An OpenAPI document.** Cylinder does not write one from your code. A document that you write is a
     file like any other, and a [file server](static-files.md) sends it.
+    [`cylinder check --openapi`](cli.md#an-openapi-document) holds the webapp against it.
 -   **Protection against cross-site request forgery.** A site that uses cookies for authentication and
     accepts form posts [needs its own](security.md#sessions-and-cookies).
 -   **TLS, and a limit on the size of a request.** Both belong to the
@@ -23,13 +25,7 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
 
 -   **A hook cannot opt out of the hooks above it.** Every hook on the path runs. An exception for part of
     a section [goes in the hook that covers the section](hooks.md#every-hook-on-the-path-runs).
--   **A `.tree.` handler answers for every path beneath it.** It should
-    [turn down the ones it does not serve](routing.md#paths-a-handler-does-not-serve).
--   **A placeholder's value is not converted or checked.** It is a string: the segment of the path, as the
-    server decoded it. A handler that wants a number [checks for one](security.md#what-a-client-sends).
--   **A directory holds one placeholder.** `{order_id}` and `{invoice_id}` cannot share a directory,
-    because nothing in a URL says which of them a value is for.
--   **A URL is served in one spelling.** `/foo/bar/` is not `/foo/bar`, and gets a `404`. See
+-   **A URL is served in one spelling.** `/foo/bar` is the page, and `/foo/bar/` is not. See
     [One spelling for each URL](routing.md#one-spelling-for-each-url), and
     [the hook that redirects a stray slash](hooks.md#example-redirecting-a-stray-slash).
 -   **No URL is built for you.** Cylinder has no function that makes the URL of a page. The URL is the path
@@ -37,13 +33,9 @@ What Cylinder does not do, on one page. Each line says what to use in its place,
 
 ## What follows from running a handler file for each request
 
--   **Handler files run on every request.** They are checked on disk and run again each time. Keep work out
-    of the top of a handler file, as [Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file)
-    explains.
--   **A class that is defined in a handler file is a new class for each request.** `pickle` cannot store an
-    object of one, and an object that outlives its request is not an instance of the class that the next
-    request builds. The [same section](handlers.md#what-belongs-at-the-top-of-a-handler-file) says where
-    such a class goes.
+-   **Handler files run on every request.** That is what lets an edit take effect at once. What lives
+    longer than a request goes in a module, as
+    [Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file) explains.
 -   **A handler file cannot be imported.** Its name has dots in it. Code that two handlers share goes in an
     ordinary module, and a test that calls a handler
     [loads it by its path](testing.md#testing-a-handler-directly).

@@ -66,9 +66,13 @@ would have had to be made twice. The whole suite runs against both apps, which h
     be closed, in 19 of 20 requests made at once. A `threading.local`, or SQLAlchemy's `scoped_session`,
     gave a file another value than the file before it, and an `RLock` that a hook took could not be
     released in a late hook. Django runs the sync code of a request on a thread of its own for the same
-    reason. A thread costs about 150 microseconds a request on Windows, and one waits idle while the
-    request's async code waits. A thread for each request also means no pool to run out of, which is left
-    to the server's limit on requests at once.
+    reason. A thread for each request also means no pool to run out of, which is left to the server's limit
+    on requests at once. It costs little, and nothing of the async code: measured in December 2026 under
+    Uvicorn with uvloop on Linux, with 10,000 requests waiting at once on an async page, each request took
+    about 40 KB, of which 20 KB was its thread, and a quick request to another page took 0.78 ms against
+    0.71 with none waiting. A thread took 0.15 to 0.2 milliseconds of CPU a request, about a sixth of what
+    Cylinder spends on one. Shared by the requests, a pool of threads would have saved those 20 KB a
+    request and the 0.15 to 0.2 milliseconds, and given up the guarantee above.
 -   **Under ASGI, the walk through the directories stays on the event loop.** It reads listings that are
     kept, and makes a `stat()` for each level, which takes less than a trip to a thread.
 -   **Under ASGI, all of a request runs in one context.** `respond()` runs in a task of its own, and what
@@ -377,18 +381,58 @@ answer a `500` for every file. The bound is raised in a release of Cylinder with
     `time.monotonic()` cannot, but before Python 3.13 it moves in steps of about 16 milliseconds on
     Windows.
 
+## The cylinder command
+
+[The command](cli.md) is `src/cylinder_cli.py`, a second module in the same package. The framework never
+imports it.
+
+-   **It reads the script, and does not import it.** A reference such as `cylinder_main:app` has to be
+    imported, and importing an app runs it: the chat example creates its database as it is imported, and
+    opens a connection in `app_map()`. The command parses the script instead, and takes from the syntax of
+    `app_map()` and `get_app()` what is written out there: the directory and the name of the webapp, the
+    keys of the extras, and those of `abort_extra`. So it can promise that it changes nothing, and still
+    know the extras and the statuses for certain. What only running the script would tell, such as a webapp
+    from a table of hostnames, makes it ask for the path of the webapp, with `--extras`.
+-   **A handler file is parsed, and never run.** Its source is compiled, as `get_code()` compiles it, and
+    read as a syntax tree. Running the top of a file to look at its `main()` would run the app's imports.
+-   **The files of a request are found by the framework's own functions.** The command sets `request_state`
+    as `respond()` does and calls `find_levels()`, `get_processors()`, `turn_down()`, and `find_files()`. A
+    copy of their rules would drift: the first sketch of the command worked out the `404` and the `405` by
+    itself, and got a URL with a slash at its end wrong. A test sends each of a list of requests to a real
+    app and compares the files that ran with what the command says.
+-   **So it is in the same package.** Those functions are not promised, and can change in any release. In
+    the package, the command is always the one that was tested with the framework beside it, and it answers
+    by the rules of the Cylinder that serves the app.
+-   **Those names are now used twice.** `cylinder_cli.py` uses `request_state`, `find_levels`,
+    `get_processors`, `turn_down`, `find_files`, `get_url_segments`, `load_directory`, `handler_suffix`,
+    `handler_source`, and `redirects`. A change to one of them is a change to the command, and its tests
+    fail if they stop agreeing. It also lists the parameters that Cylinder passes, which a test checks
+    against what a server says is available.
+-   **An error is what is sure to be one.** A finding is an error only where the source leaves no doubt,
+    and where it could be meant it is a warning or nothing: a `main()` that ends in a call is not said to
+    return `None`, since the call may be `abort()`. A read of the body is looked for only where a plain
+    `main()` asks for `request`: in any other file the name is something of the file's own. A placeholder
+    that a file asks for is an error only where the file is sure to run for a URL above it. A status that
+    only `abort_extra` can give a class is an error only where the script says what `abort_extra` holds. A
+    check that cries wolf is switched off.
+-   **A warning may steer, and not only warn.** Some warnings are of what does no harm yet, such as a
+    module among the pages that no file server sends, or a class at the top of a handler file. Each is a
+    rule that the guide gives, and a person or an assistant who runs the command learns the layout from it.
+-   **Headers are left to a scanner.** Whether a response has its security headers is only known from a
+    response, and sending requests is what the command promises not to do.
+
 ## What the code is held to
 
--   **The tests call `get_app()` and `get_asgi_app()`, and nothing else in the module.** Everything inside
-    can be rearranged without touching a test, and a change that a client could see fails one. Every test
-    of `get_app()` runs against `get_asgi_app()` as well, and `tests/uvicorn_test.py` runs the ASGI app
-    under a real Uvicorn.
+-   **The tests of the framework call `get_app()` and `get_asgi_app()`, and nothing else in the module.**
+    Everything inside can be rearranged without touching a test of it, and a change that a client could see
+    fails one. Every test of `get_app()` runs against `get_asgi_app()` as well, and `tests/uvicorn_test.py`
+    runs the ASGI app under a real Uvicorn.
 -   **CI runs on Linux, Windows, and macOS**, because what a name matches is decided by the filesystem.
 -   **A warning fails a test.** `pytest.ini` turns every warning into an error. So a call that Werkzeug or
     Python has marked for removal fails a test while it still works for a user. The job for Windows and
     macOS installs the newest Werkzeug each time it runs, and is where such a call fails first.
 -   **Complexity has upper limits.** Ruff holds each function to a McCabe complexity of 15, 20 branches, 70
     statements, 8 arguments, and 5 nested blocks, and complexipy to a cognitive complexity of 25.
-    `tests/complexity_test.py` holds the file to 1,000 executable lines.
+    `tests/complexity_test.py` holds each of the two files in `src` to 1,000 executable lines.
 
 The [contributing guide](general/contributing.md) has the rest.

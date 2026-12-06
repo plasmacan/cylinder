@@ -18,6 +18,11 @@ code for a URL, open the file at that path.
 This file holds what most tasks need. The [references](#references) at the end are the pages of the
 framework's documentation as raw Markdown. Fetch one only when a task needs that detail.
 
+**After every change, run `cylinder check cylinder_main.py`,** with the script that makes the app. It reads
+the project and runs none of it, so it is safe at any time, and it names each file and line that breaks a
+[rule](#rules-to-follow) of this file. Fix what it reports as an error, and read each warning. A Cylinder
+older than 1.2 has no such command, and then the rules are checked by hand.
+
 ## Project layout
 
 Install with `pip install cylinder waitress`. Cylinder needs Python 3.11 or newer, and runs under any WSGI
@@ -138,9 +143,8 @@ def main(request, response, abort, logger):
 -   A response starts as a `200` with the content type `text/plain`. A handler that sends HTML sets
     `response.content_type = "text/html; charset=utf-8"`, or a browser shows the markup as text.
 -   `abort()` stops the request and leaves the body to the error handler for the status. It takes an error
-    status, or one of the redirects `301`, `302`, `303`, `307`, and `308`: `abort(204)` is a `500`. An
-    error status that Werkzeug has no class for, such as `402` or `507`, needs a class registered with
-    `abort_extra`, or it is a `500` too. To send another status with a body of your own, set
+    status that Werkzeug has a class for, one that `abort_extra` registers, such as `402`, or one of the
+    redirects `301`, `302`, `303`, `307`, and `308`. To send another status with a body of your own, set
     `response.status_code` and return the response. No error handler runs for that.
 
 ## The order of a request
@@ -169,50 +173,42 @@ answers before the `404` does, and a header set in a hook is on that `404` too.
     then `.page.` wins over `.tree.`.
 -   A `.page.` handler serves its own path and nothing beneath it. For a URL with no file of its own, the
     nearest `.tree.` handler above it runs, and is passed the rest of the path in `remainder`.
--   A segment matches whatever in the directory is named for it. Only when nothing is, it matches the
-    placeholder there. A hook, an error handler, or a directory named `admin` counts as much as a page
-    does: once `users/admin.hook.early.py` exists, `/users/admin` is no longer served by
-    `users/{user_id}.page.get.py`, and needs a page of its own.
+-   A segment matches whatever in the directory is named for it, a hook, an error handler, or a directory
+    as much as a page. Only when nothing is, it matches the placeholder there.
 -   A directory holds one placeholder. Use the name that is already there.
--   `HEAD` runs the `.get` file and the body is dropped, so do not add `.head` files by default.
+-   `HEAD` runs the `.get` file and the body is dropped, so a `.get` file serves both.
 -   Matching is case-sensitive on every operating system. Nothing is found through a symbolic link.
--   A page is served in one spelling of its URL. Link to `/about`, never `/about/`: a slash at the end, a
-    slash too many, a `.` or `..` segment, or a backslash makes a URL one that no page serves.
+-   A page is served in one spelling of its URL, the one its file is named for: link to `/about`.
 
 ## Rules to follow
 
+`cylinder check` holds the code to these rules, and to the ones above about files and URLs.
+
 1.  **Every `main()` returns the response it was given, or a `str` or `bytes`.** That goes for a hook and
     an error handler as much as for a page handler: a hook ends with `return response`. A `str` or `bytes`
-    becomes the body, and everything else on the response is kept. Never construct and return a new
-    `Response`, and never fall off the end of `main()`: both are a `500`. Use one style throughout a
-    project: match the handlers already there, and in a new project set fields on `response` and return it.
-2.  **Only ask for parameters that exist.** A name that is not available is a `500`. Give a parameter that
-    only some requests have a default value.
+    becomes the body, and everything else on the response is kept. Use one style throughout a project:
+    match the handlers already there, and in a new project set fields on `response` and return it.
+2.  **Ask for the parameters that exist.** Give a parameter that only some requests have a default value.
 3.  **Put the dynamic part of a URL in a filename.** For one segment, use a placeholder:
     `users/{user_id}.page.get.py` serves `/users/123` and nothing deeper, so an unknown URL gets a `404`
-    without any code. For a path of any depth, use `<name>.tree.<method>.py`, which must `abort(404)` for
-    the paths it does not serve, or every URL beneath it answers `200`. No parameter affects routing:
-    asking for `remainder` in a `.page.` handler does nothing.
+    without any code. For a path of any depth, use `<name>.tree.<method>.py`, which reads `remainder` and
+    turns down with `abort(404)` the paths that it does not serve. No parameter affects routing.
 4.  **Keep handler files stateless.** Cylinder runs a handler file afresh for every request, while Python
-    imports an ordinary module once, so state that lasts at the top of a module does not at the top of a
-    handler file. There, a cache or a counter starts empty on every request, a connection pool is opened
-    again for each one, a SQLAlchemy model raises on the second request, and a class is a new class each
-    time, so an object kept from an earlier request is not an instance of it. The top of a handler file
-    holds imports, constants, and helper functions, and nothing else. What has to outlive a request goes in
-    an ordinary module, or is made in `cylinder_main.py` and passed through `app_map()`. Either way it is
-    made once in each process and shared by every request, those that run at the same time on threads
-    included, so guard one that is not thread-safe with a lock. A handler file cannot be imported, because
-    its name has dots in it, so code that two handlers share goes in an ordinary module too. A handler
-    imports such a module by its usual name, so the directory of the project has to be on `sys.path`, as it
-    is when `cylinder_main.py` is run or imported from there.
-5.  **Read the request body in a page handler only.** In `app_map()`, in a hook, and in an error handler,
-    reading `request.form`, `request.data`, or `request.files` is a `500`, and so is `request.get_json()`
-    for a JSON body. For a body that is not JSON, `get_json()` reads nothing: it raises a `415`, or returns
-    `None` with `silent=True`. A request is let in or turned away on its headers, before anything is done
-    with its body. A hook that has to read it, as a check of a CSRF token in a form field does, sets
+    imports an ordinary module once. So the top of a handler file holds imports, constants, and helper
+    functions, and nothing else: a cache, a connection pool, a model, or a class whose objects are kept
+    lives longer than a request. What has to outlive a request goes in an ordinary module, or is made in
+    `cylinder_main.py` and passed through `app_map()`. Either way it is made once in each process and
+    shared by every request, those that run at the same time on threads included, so guard one that is not
+    thread-safe with a lock. A handler file cannot be imported, because its name has dots in it, so code
+    that two handlers share goes in an ordinary module too. A handler imports such a module by its usual
+    name, so the directory of the project has to be on `sys.path`, as it is when `cylinder_main.py` is run
+    or imported from there.
+5.  **Read the request body in a page handler.** A request is let in or turned away on its headers, before
+    anything is done with its body, so in `app_map()`, in a hook, and in an error handler the request is
+    shallow. A hook that has to read the body, as a check of a CSRF token in a form field does, sets
     `request.shallow = False` first, after its checks that need no body. An error handler or a late hook
-    can use what the page handler already read, and fails on a request whose body no page handler read,
-    such as one that an early hook turned away.
+    can use what the page handler already read. For a body that is not JSON, `get_json()` reads nothing: it
+    raises a `415`, or returns `None` with `silent=True`.
 6.  **Every hook on the path runs.** A hook for a section adds to the hooks above it and never replaces
     them, so do not repeat the check of a parent hook in a child, and put an exception for part of a
     section in the hook that covers the section. A hook is not named for a method. It runs for every one,
@@ -221,19 +217,17 @@ answers before the `404` does, and a header set in a hook is on that `404` too.
     sets the status and the headers on `response` and calls `abort(response)`: no page handler and no error
     handler runs, and the late hooks still do.
 7.  **Headers and cookies survive `abort()`.** An error or a redirect replaces the status and the body, and
-    keeps the headers and cookies that were set before it. Set a header that only suits success, such as
-    `Cache-Control: public`, after the last point where the handler might abort. A late hook runs on errors
-    and redirects too, so it checks `response.status_code` first; for static files it accepts `200`, `206`,
-    and `304`.
+    keeps the headers and cookies that were set before it. A late hook runs on errors and redirects too,
+    and looks at `response.status_code` where it treats them otherwise; for static files it accepts `200`,
+    `206`, and `304`.
 8.  **A file is public only where a handler serves it.** To serve the files in a directory, write
     `<dir>.tree.get.py` beside it with the one line `from cylinder import static_file as main`. To serve
     one file, write `<filename>.page.get.py` beside it with the same line. Ruff calls that import unused,
     and `ruff check --fix` deletes it, so end the line with `# noqa: F401`. A file is sent with the content
     type of its extension, and a URL that is not a file is a `404`. Give the files for the browser a
-    directory of their own, such as `assets`, and do not serve the whole site unless asked. Modules,
-    templates, databases, and configuration go beside the webapp directory and not in it. Handler files and
-    hidden paths are never sent. To set headers on files, call `static_file(request, response, abort)` from
-    a `main()` of your own and change the response it returns.
+    directory of their own, such as `assets`. Modules, templates, databases, and configuration go beside
+    the webapp directory. Handler files and hidden paths are never sent. To set headers on files, call
+    `static_file(request, response, abort)` from a `main()` of your own and change the response it returns.
 9.  **Check what a client sends.** Cylinder validates and converts nothing. A placeholder's value, a query
     parameter, a form field, and a JSON body come from the client unchecked, and a placeholder's value is
     always a `str`. Check each one in the handler that uses it, and `abort(400)` where it fails. A value in
@@ -263,7 +257,7 @@ imported needs one.
 braces must be a Python identifier, and must not be the name of another parameter such as `request`.
 
 **Handle a form.** `contact.page.get.py` shows it and `contact.page.post.py` receives it, reading
-`request.form`. Any other method gets a `405` with no code, so do not write a `.default` file to send one.
+`request.form`. Any other method gets a `405` with no code.
 
 **Render a template.** In `cylinder_main.py`, make a `jinja2.Environment` once, with a `FileSystemLoader`
 on the absolute path of the `templates` directory and `autoescape=jinja2.select_autoescape()`, and pass a
@@ -286,10 +280,9 @@ def main(request, response, abort, g, sessions):
 
 A page beneath `/admin` then asks for `g` and reads `g.user`.
 
-**Redirect.** `abort(302, "/path")`. The location is a `str` that is not empty, that Werkzeug can read as a
-URL, and that has no line break, or the redirect is a `500`. Never pass a value from the request as the
-location unchecked: a location that starts with `//` or `/\` leaves the site. Encode `request.path` with
-`urllib.parse.quote()` before putting it in a location.
+**Redirect.** `abort(302, "/path")`, with the location as a `str`. A location from the request, such as a
+`next` parameter, is looked up in a table or checked to be a path of the site first, and `request.path` is
+encoded with `urllib.parse.quote()` before it goes into one.
 
 **Build a JSON API.** Set `response.content_type = "application/json"` once, in `<api>.hook.late.py`, and
 put `json.dumps(...)` in the body in each handler. Read a body with `request.get_json(silent=True)`, which
@@ -330,6 +323,10 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 
 ## Working in an existing project
 
+-   **Ask the `cylinder` command what a URL runs.**
+    `cylinder explain cylinder_main.py GET /account/orders/12` prints the hooks, the page handler, and the
+    error handlers of that request in the order they run, with the signature of each, and what `check`
+    finds in them. Without the command, find the files by hand, as the next two points say.
 -   **Find the handler of a URL by building its path, and not by searching.** Then check with a directory
     listing: `/account/orders/12` is `account/orders/12.page.get.py`, or the placeholder in that directory,
     or the nearest `.tree.` file upward.
@@ -345,25 +342,16 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 
 ## Debugging
 
-| Symptom                                         | Likely cause                                                |
-| ----------------------------------------------- | ----------------------------------------------------------- |
-| `404` for one value, such as `/users/admin`     | Something there is named `admin`, and takes it from `{..}`  |
-| `404` beneath a handler                         | It asks for `remainder` but is not named `.tree.`           |
-| `404` for an image, stylesheet, or script       | No handler serves files there; see rule 8                   |
-| `405` for one method                            | No file for that method; `Allow` lists the ones with a file |
-| `500` with "site_dir that is not a directory"   | A wrong `site_dir`, or a relative one; use an absolute path |
-| `500` with "site_name that names nothing"       | A misspelled webapp name, or a path in it                   |
-| `500` with "cannot be sent with this line"      | A bad header, status, or `Content-Length`, or `Connection`  |
-| `500` with "more than one placeholder"          | Two different `{names}` in one directory                    |
-| `500` with "has the name of another parameter"  | A placeholder or an `app_map()` extra with a name in use    |
-| `500` with "must return the response passed in" | Missing `return`, or a new `Response` was returned          |
-| `500` with "app_map() must return"              | Not `(directory, name)` or `(directory, name, extras)`      |
-| `500` with "asks for the parameter"             | Misspelled parameter, or an extra not provided by `app_map` |
-| `500` with "shallow=True"                       | The body was read outside a page handler; see rule 5        |
-| `500` with "no exception for"                   | A status with no class in Werkzeug or in `abort_extra`      |
-| An error page is cached or has a stray header   | The header was set before `abort()`, and headers are kept   |
+Run `cylinder check cylinder_main.py` first: it finds most causes of a `404` or a `500` in the source, and
+names the file and the line. Every `500` is logged with its traceback as well. Of what only a running
+server shows:
 
-Every `500` is logged with its traceback, so read the log before guessing.
+| Symptom                                       | Likely cause                                                |
+| --------------------------------------------- | ----------------------------------------------------------- |
+| `404` for an image, stylesheet, or script     | No handler serves files there; see rule 8                   |
+| `405` for one method                          | No file for that method; `Allow` lists the ones with a file |
+| `500` with "site_dir that is not a directory" | A relative `site_dir`, from another working directory       |
+| `500` with "cannot be sent with this line"    | A bad header, status, or `Content-Length`, or `Connection`  |
 
 ## References
 
@@ -385,6 +373,8 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
 -   A complete JSON API: <https://plasmacan.github.io/cylinder/_sources/json-apis.md.txt>
 -   Laying out a large project: <https://plasmacan.github.io/cylinder/_sources/large-applications.md.txt>
 -   The test client and pytest: <https://plasmacan.github.io/cylinder/_sources/testing.md.txt>
+-   The `cylinder` command, each of its findings, checking an OpenAPI document:
+    <https://plasmacan.github.io/cylinder/_sources/cli.md.txt>
 -   Restarting during development, logging, request IDs, streaming, thread safety:
     <https://plasmacan.github.io/cylinder/_sources/operations.md.txt>
 -   Deployment, reverse proxies, worker threads and processes:

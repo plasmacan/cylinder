@@ -17,6 +17,15 @@ Open <http://127.0.0.1:8080>. The admin's page is at `/admin`, and the password 
 it there. The API's reference is at `/api`, where each endpoint can be tried. With `--dev`, Werkzeug's
 server restarts whenever a module changes. An edited handler file needs no restart either way.
 
+## Check it
+
+```bash
+cylinder check cylinder_main.py --openapi webapps/chat/api/openapi.json
+```
+
+The [`cylinder` command](https://plasmacan.github.io/cylinder/cli/) reads the app and the API's document,
+and runs neither. It finds nothing wrong in them, and a test keeps it so.
+
 ## How the messages arrive
 
 `api/chat/events.page.get.py` answers with a stream that does not end, which the page reads with

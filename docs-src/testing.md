@@ -134,3 +134,10 @@ def test_welcome():
 Handler filenames contain dots, so they cannot be imported with an `import` statement; the helper above
 loads one by path. Most projects find the test client covers everything they need, and it has the advantage
 of testing the routing too.
+
+## What no test requests
+
+A test finds what is wrong with the requests that it sends, and no others. The [`cylinder` command](cli.md)
+reads every handler file instead, and runs none of them, so it finds a mistake that is a `500` on a URL
+that no test asks for, such as a parameter that nothing passes. Run `cylinder check cylinder_main.py` in CI
+after the tests: see [On every change](cli.md#on-every-change).

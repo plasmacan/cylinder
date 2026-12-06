@@ -29,6 +29,11 @@ A release that needs a newer Python or a newer Werkzeug than the one before it h
 and its changelog says so. pip does not install a release where what it needs is missing, so no app that is
 installed stops working for it.
 
+Of the [`cylinder` command](cli.md), what a script relies on is promised: its commands and their options,
+its exit statuses, and the codes of its findings. The sentences that it prints are not. A release with a
+new minor number can add a finding, as a warning, and can make a check find more of what it already looks
+for, so a build that runs `cylinder check` can fail after an upgrade for a mistake that was there before.
+
 ## Filenames
 
 A webapp named `webapp1` in the directory `my_webapps` consists of the directory `my_webapps/webapp1` and
@@ -111,11 +116,11 @@ handler's file runs for a request that an early hook turned away. Each request r
 module, so nothing at the top of one is shared between requests: see
 [What belongs at the top of a handler file](handlers.md#what-belongs-at-the-top-of-a-handler-file).
 
-Under the ASGI app, the plain code of a request, from `app_map()` to its cleanup, runs on one thread of the
-request's own, one call after another, and its `async def` code on the server's event loop. All of a
-request runs in one context, so what one file sets in a `ContextVar` is seen by the files after it. So an
-object that works only on the thread that made it, such as a `sqlite3` connection that `app_map()` opens,
-works in the page, its streamed body, and its cleanup: see
+Under the ASGI app, the `async def` code of every request runs on the server's event loop, concurrently,
+and the plain code of a request, from `app_map()` to its cleanup, on one thread of the request's own, one
+call after another. All of a request runs in one context, so what one file sets in a `ContextVar` is seen
+by the files after it. So an object that works only on the thread that made it, such as a `sqlite3`
+connection that `app_map()` opens, works in the page, its streamed body, and its cleanup: see
 [Where the code runs](async.md#where-the-code-runs).
 
 ## Handler parameters
@@ -218,6 +223,19 @@ URL, or aborts with a `404` where there is none to send. A handler file uses it 
 one line `from cylinder import static_file as main`, or calls it from a `main()` of its own. See
 [Static files](static-files.md).
 
+## The cylinder command
+
+```text
+cylinder explain <app> <method> <url> [--extras NAMES] [--ignore CODES]
+cylinder check <app> [--extras NAMES] [--ignore CODES] [--openapi FILE]
+```
+
+`<app>` is the script that makes the app with `get_app()`, such as `cylinder_main.py`, or the path of a
+webapp. `explain` prints the files that answer a request, and `check` what is wrong in the app. Both read
+the source and run none of it. The exit status is `0`, `1` where a finding is an error, and `2` for
+arguments that cannot be used, or an app that cannot be read. See [The cylinder command](cli.md), which has
+every finding in a table.
+
 ## Status codes Cylinder produces itself
 
 | Status                     | When                                                                                  |
@@ -239,9 +257,8 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 | `304`, `206`, `416`, `412` | `static_file`, for a [conditional or a range request][partial]                        |
 | others                     | Whatever a handler passes to `abort()`                                                |
 
-Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`. Each needs the URL to send the
-client to, as a `str`: without one, with one that Werkzeug cannot read, such as `//[`, or with a line break
-in it, the redirect is a `500`.
+Redirect statuses supported by `abort()`: `301`, `302`, `303`, `307`, `308`. Each is given the URL to send
+the client to, as a `str`.
 
 ## Requirements
 

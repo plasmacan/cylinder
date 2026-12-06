@@ -32,6 +32,10 @@ email = "cwheeler@tier2.tech"
 name = "Nicholas Gray"
 email = "nicholas@tier2.tech"
 
+# the cylinder command, which reads an app and runs none of it: see src/cylinder_cli.py
+[project.scripts]
+cylinder = "cylinder_cli:main"
+
 [project.urls]
 Homepage = "https://github.com/plasmacan/cylinder"
 Documentation = "https://plasmacan.github.io/cylinder/"
@@ -39,7 +43,7 @@ Changelog = "https://plasmacan.github.io/cylinder/changelog/"
 Issues = "https://github.com/plasmacan/cylinder/issues"
 
 [tool.setuptools]
-py-modules = ["cylinder"]
+py-modules = ["cylinder", "cylinder_cli"]
 package-dir = {"" = "src"}
 
 [tool.setuptools.dynamic]
@@ -80,8 +84,8 @@ ignore = [
 ]
 dummy-variable-rgx = "_$|dummy"
 
-# The limits on complexity. Cognitive complexity is checked by complexipy (see .pre-commit-config.yaml), and
-# the executable lines of the framework by tests/complexity_test.py.
+# The limits on complexity, for both files in src. Cognitive complexity is checked by complexipy (see
+# .pre-commit-config.yaml), and executable lines by tests/complexity_test.py.
 [tool.ruff.lint.mccabe]
 max-complexity = 15
 

@@ -40,9 +40,10 @@ On every pull request, and on every push to `main`, CI:
 -   installs `requirements.txt` exactly as committed
 -   runs every pre-commit hook. Several hooks fix files in place, and a hook that changes a file counts as
     a failure, so run `pre-commit run -a` locally and commit the result. Ruff and complexipy hold each
-    function of `src/cylinder.py` to the limits on complexity in `pyproject.toml`
--   runs `pytest`, which requires 100% test coverage and fails on any warning. It also holds
-    `src/cylinder.py` to 1,000 executable lines, and runs the ASGI app under a real Uvicorn
+    function of the two files in `src`, the framework and the [`cylinder` command](../cli.md), to the
+    limits on complexity in `pyproject.toml`
+-   runs `pytest`, which requires 100% test coverage and fails on any warning. It also holds each of those
+    two files to 1,000 executable lines, and runs the ASGI app under a real Uvicorn
 -   builds this documentation from `docs-src`, treating warnings as errors
 
 A second job runs the tests on the oldest versions that `pyproject.toml` allows: Python 3.11 with Werkzeug

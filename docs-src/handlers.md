@@ -62,11 +62,8 @@ def main(response):
     return "<h1>Hello World!</h1>"
 ```
 
-This works in page handlers, hooks, and error handlers. A hook that returns a string replaces the body,
-which is rarely what a hook is for.
-
-Only `str` and `bytes` are accepted. Returning anything else is an error, described under
-[the rules](#handlers-must-return-the-same-response-object) below.
+This works in page handlers, hooks, and error handlers, for a `str` or `bytes`. Otherwise `main()` returns
+the [response itself](#one-response-for-the-whole-request).
 
 ## Handler parameters
 
@@ -105,21 +102,10 @@ only decides what it is given. See [Dynamic paths](routing.md#dynamic-paths).
 Your application can add its own parameters, such as a database session factory or a template renderer.
 [Composing an application](composition.md#extra-parameters-on-main) shows how.
 
-### Asking for something that is not there
+### A parameter that only some requests have
 
-Asking for a parameter that does not exist is an error. For example, asking for `req` when the parameter is
-named `request`:
-
-```python
-def main(req, response):
-    ...
-```
-
-raises a `TypeError` that names the file, the parameter, and the parameters that are available. In a
-handler or hook that becomes a `500` response, so a typo shows up the first time the page is requested.
-
-If a parameter is only sometimes available, such as an extra parameter that only some of your webapps
-provide, give it a default value. Cylinder uses the default when it has nothing to pass:
+A parameter that is only sometimes available, such as an extra parameter that only some of your webapps
+provide, takes a default value. Cylinder uses the default when it has nothing to pass:
 
 ```python
 def main(response, render_template=None):
@@ -156,49 +142,35 @@ def main(request: Request, response: Response):
 A handler file is an ordinary Python module, so it can contain imports, constants, and helper functions
 alongside `main()`.
 
-There is one thing to know. Cylinder loads handler files at request time, which is what lets you edit a
-page and see the change without restarting. It also means each handler file is executed again on every
-request that uses it. Cylinder compiles a file only when it changes, but it runs the file every time. A
-handler file behaves more like a script that runs per request than like a normal imported module, and that
-has consequences for code outside `main()`:
+Cylinder runs a handler file afresh for every request that uses it, which is what lets you edit a page and
+see the change on the next request, with no restart. It compiles a file only when the file changes. So a
+handler file is like a script that runs for each request, more than like a module that is imported once:
 
--   **Module-level state does not persist.** A counter, cache, or connection pool defined at the top of a
-    handler file is created again for each request, so it never accumulates anything.
--   **Code that must only run once will misbehave.** Declaring a SQLAlchemy model in a handler file is a
-    common example: the second request raises an error because the table is already defined.
--   **A class is built again for each request.** A class defined in a handler file is a new class every
-    time the file runs, which takes time, and an object that outlives its request, in a cache or a session,
-    is not an instance of the class that the next request builds. `pickle` cannot store one.
+-   **The top of the file holds imports, constants, and helper functions.** What lives longer than one
+    request, such as a cache, a connection pool, a SQLAlchemy model, or a class whose objects are stored,
+    goes in a normal module that the handler imports, or is made in `cylinder_main.py` and passed in
+    through [`app_map()`](composition.md#extra-parameters-on-main).
 -   **For the path of the file, use `__file__`.** `__name__` can have a number after the path.
 -   **A file runs when its turn comes, from its first line.** The top of a page handler does not run until
     the early hooks have let the request in, so nothing in the file runs for a request that a hook turned
     away. An error at the top, such as a syntax error or an import that fails, is answered like
     [one in `main()`](errors.md#cylinder-always-answers).
 
-Keep the top of a handler file to imports, constants, and helper functions. Anything that must live longer
-than one request belongs in a normal module that the handler imports, or in an object created in
-`cylinder_main.py` and passed in through [`app_map()`](composition.md#extra-parameters-on-main). So does a
-class that is costly to build, or whose objects are stored.
-
 Modules that a handler imports are loaded once and cached by Python in the usual way. Editing
 `users.page.get.py` takes effect on the next request; editing a `models.py` that it imports requires a
 restart. [Operations](operations.md#reloading-and-restarts) has the full list, and shows how to have the
 restart done for you during development.
 
-## The rules Cylinder enforces
+## Two rules of a request
 
-Cylinder includes two small safeguards. Both exist to prevent a class of bug that is hard to track down
-once it is in a large codebase, and the second also keeps a site from working on a request that it has not
-let in.
+Two rules keep what a request does easy to follow, however large the codebase grows. The second also keeps
+a site from doing any work on a request that it has not let in.
 
-### Handlers must return the same response object
+### One response for the whole request
 
 Cylinder creates one `response` for the request and passes that same object through hooks, page handlers,
-and error handlers, until an error [takes its place](errors.md#what-survives-an-abort). Your code must
-modify that object and return it, or return a `str` or `bytes` body for Cylinder to put on it. It must not
-create and return a different response object.
-
-This is correct:
+and error handlers, until an error [takes its place](errors.md#what-survives-an-abort). Each of them
+changes that object and returns it, or returns a `str` or `bytes` for Cylinder to put on it as the body:
 
 ```python
 def main(response):
@@ -206,27 +178,8 @@ def main(response):
     return response
 ```
 
-This is not:
-
-```python
-from werkzeug.wrappers import Response
-
-def main(response):
-    return Response("Hello World!")
-```
-
-If a handler returns a different response object, Cylinder raises:
-
-```text
-ValueError: must return the response passed in, or a str or bytes to use as its body; got a different Response
-```
-
-The same error is raised for any other return value, and names its type. Forgetting the `return` statement
-is the most common cause, which reports `got NoneType`.
-
-The reason for the rule: a hook that sets a security header or a cookie would be silently undone by a
-handler that swapped in a fresh response. With one shared object, nothing a hook does can be lost by
-accident.
+So nothing that a hook does is lost: a security header or a cookie that it sets is on the response that is
+sent, whatever the page handler does after it.
 
 ### Only a page handler reads the request body
 
@@ -235,10 +188,9 @@ A page handler can read the body of a request. Everywhere else the request is in
 in `app_map()`, in early and late [hooks](hooks.md), and in
 [error handlers](errors.md#error-handler-files). Code there cannot read the body through `request.data`,
 `request.form`, `request.files`, `request.get_json()`, or `request.stream` unless it
-[says so first](#when-a-hook-or-an-error-handler-needs-the-body). Reading it raises a `RuntimeError`, so
-the request gets a `500`, and the traceback in the log names the line that read it. `request.get_json()`
-looks at the `Content-Type` first: for a body that is not JSON it reads nothing, and raises a `415`, or
-returns `None` with `silent=True`.
+[says so first](#when-a-hook-or-an-error-handler-needs-the-body). `request.get_json()` looks at the
+`Content-Type` first: for a body that is not JSON it reads nothing, and raises a `415`, or returns `None`
+with `silent=True`.
 
 Headers, cookies, query parameters, the method, the host, and the path are available everywhere.
 
@@ -250,15 +202,10 @@ The rule does two things:
     work: a form is decoded, JSON is built into objects, an upload is written to a temporary file. A
     request that an early hook turns away has had none of that done for it, by the hooks on the way in or
     by the error handler and the late hooks that answer it.
--   **Code that reads the body by mistake fails at once.** A body can be read from the connection once. A
-    hook that read `request.stream`, or parsed a form that the page handler wanted as bytes, would leave
-    the handler with an empty body, and nothing in the handler's file would say why. Under the rule, the
-    first request through such a hook is a `500`, and the log says which line to look at. A late hook is
-    held to the rule on every request too, and not only on one that was turned away. It is given what the
-    page handler already read, as [below](#when-a-hook-or-an-error-handler-needs-the-body) says, so it
-    fails at once only where the page handler reads nothing. Where the page handler reads the form, a late
-    hook that reads it too first fails on a request that no page handler read, such as one that an early
-    hook turned away. Test such a hook with a request that is turned away.
+-   **The page handler gets the body whole.** A body can be read from the connection once. A hook that read
+    `request.stream`, or parsed a form that the page handler wanted as bytes, would leave the handler with
+    an empty body, and nothing in the handler's file would say why. With the rule, the code that reads a
+    body is the code that says it does.
 
 The rule is about what your code does with a body, not about receiving it. A WSGI server may take in the
 whole body before it calls the app, as Waitress does, so a limit on its size belongs in the server or the

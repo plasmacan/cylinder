@@ -2,14 +2,17 @@
 
 A checklist to go through before an app faces the internet. Each line links to the page that explains it.
 
+Start with [`cylinder check`](cli.md#what-it-catches). It finds in the source what can be found there: a
+hook that is a link, a file server for the whole site, a `.tree.` handler that answers every path, a webapp
+taken from the request, a redirect to where the request says, a cookie without its protections, and a
+`Cache-Control` that an error keeps. The lines below are the rest.
+
 ## Files
 
 -   Files for the browser are in a directory of their own, such as `assets`, served by a handler beside it.
-    No handler serves the whole site. See [Serving files](static-files.md#serving-files).
+    See [Serving files](static-files.md#serving-files).
 -   Modules, databases, templates, configuration, keys, exports, and uploads are beside the webapp
     directory, and not in it. See [What is never served](static-files.md#what-is-never-served).
--   Each `.tree.` handler turns down the paths beneath it that it does not serve. See
-    [Paths a handler does not serve](routing.md#paths-a-handler-does-not-serve).
 
 ## What a client sends
 
@@ -18,26 +21,17 @@ A checklist to go through before an app faces the internet. Each line links to t
     [Creating](json-apis.md#creating) and [Placeholders](routing.md#placeholders).
 -   A value in a URL is not a permission: `/users/123/settings` says which user is asked about, and not who
     is asking. See [Nested resources](json-apis.md#nested-resources).
--   `app_map()` looks the webapp up in a table you wrote, and never builds it from the request. See
-    [Several sites from one process](routing.md#several-sites-from-one-process).
--   A redirect goes to a destination from the request only if it is one you expect. See
-    [Redirecting to a URL from the request](errors.md#redirecting-to-a-url-from-the-request).
 
 ## Hooks and headers
 
 -   Each protected section has its check in an early hook, and every line there that lets a method or a
     path through is meant as an exception. See [Hooks and HTTP methods](hooks.md#hooks-and-http-methods).
--   Each hook is a file, and not a symbolic link, which does not run. See
-    [What is never served](static-files.md#what-is-never-served).
 -   A test checks that each protected section turns away an anonymous request, for each method it accepts.
     See [Testing at scale](large-applications.md#testing-at-scale).
 -   A header that must be on every response is set in a late hook at the root, and one that must be on a
     plain `500` too, in the proxy. See [Every hook on the path runs](hooks.md#every-hook-on-the-path-runs)
     and [Cylinder always answers](errors.md#cylinder-always-answers).
--   A header that suits success only, such as `Cache-Control: public`, is set after the last place that can
-    abort, or in a late hook that checks the status. See
-    [What survives an abort](errors.md#what-survives-an-abort).
--   A `500` handler sends a generic message, and never a traceback. See
+-   A `500` handler sends a generic message, and keeps the traceback to the log. See
     [Uncaught exceptions](errors.md#uncaught-exceptions).
 
 ## Sessions and cookies
