@@ -1354,6 +1354,11 @@ def test_cache_control_that_an_error_keeps_is_a_warning(site):
         "site/n.page.get.py": "def main(request, response, abort):\n    for each in request.args.getlist('k'):\n"
         "        if each == 'a':\n            response.cache_control.max_age = 60\n            continue\n"
         "        return response\n    else:\n        abort(404)\n",
+        # a break in the else of a loop leaves the loop around it, so the abort() later in that one cannot follow
+        "site/o.page.get.py": "def main(request, response, abort):\n    for group in request.args.getlist('g'):\n"
+        "        for each in group.split(','):\n            if each == 'stop':\n                break\n        else:\n"
+        "            response.cache_control.max_age = 60\n            break\n        if 'bad' in group:\n"
+        "            abort(404)\n    return response\n",
         # set in the body of a try, whose handler an error in the body leads to
         "site/g.page.get.py": "def main(request, response, abort):\n    try:\n        response.cache_control.max_age = 60\n"
         "        response.data = request.args['k']\n    except KeyError:\n        abort(404)\n    return response\n",
@@ -1378,6 +1383,8 @@ def test_cache_control_that_an_error_keeps_is_a_warning(site):
     assert [client.get(url).status_code for url in pages] == [200, 404, 200, 404, 200, 200, 200, 404, 200, 200, 404, 200, 404]
     pages = ("/k?k=a", "/k", "/l?k=a", "/l?k=b", "/l", "/m?k=a", "/m?k=b", "/m", "/n?k=a", "/n?k=b", "/n")
     assert [client.get(url).status_code for url in pages] == [200, 404, 200, 404, 404, 200, 404, 404, 404, 200, 404]
+    pages = ("/o?g=a", "/o?g=stop,bad", "/o?g=stop", "/o")
+    assert [client.get(url).status_code for url in pages] == [200, 404, 200, 200]
 
     # a late hook that looks at the status first
     site.write({"site.hook.late.py": "def main(response):\n    if response.status_code == 200:\n        response.cache_control.public = True\n    return response\n"})
