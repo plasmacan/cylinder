@@ -149,6 +149,13 @@ def test_the_old_site_gets_the_body_and_who_asked(through):
     }
 
 
+def test_the_test_client_of_the_documentation_reaches_the_old_site_too(through):
+    # app.test_client(), unlike a server, says no address that the request came from
+    plain = through(echo).application.test_client()
+
+    assert "X-Forwarded-For" not in received(plain.get("/about.php", buffered=True))["headers"]
+
+
 def test_the_answer_comes_back_as_it_is(through):
     body = gzip.compress(b"<p>Hello</p>")
 

@@ -34,7 +34,8 @@ def forward(request, response, abort, logger, old_site):
     for name, value in for_the_next_hop(request.headers.items()):
         if name.lower() not in FORWARDED:
             headers[name] = value
-    headers["X-Forwarded-For"] = request.remote_addr
+    if request.remote_addr:  # which a server always gives, and the test client does not
+        headers["X-Forwarded-For"] = request.remote_addr
     headers["X-Forwarded-Proto"] = request.scheme
     headers["X-Forwarded-Host"] = request.host
     connection = old_site()

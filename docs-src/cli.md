@@ -55,9 +55,9 @@ Asked of app_map(): nonce, render_template, store
 Found nothing wrong.
 ```
 
-Where no page serves the request, the page's line says what the answer is instead, such as a `405`. The URL
-can be a path or a whole URL. In Git Bash on Windows, give a whole URL: Git Bash turns an argument that
-starts with a slash into a Windows path.
+Where no page serves the request, the page's line says what the answer is instead, such as a `405`, unless
+an early hook above it answers first. The URL can be a path or a whole URL. In Git Bash on Windows, give a
+whole URL: Git Bash turns an argument that starts with a slash into a Windows path.
 
 ## What is wrong in an app
 
@@ -157,8 +157,9 @@ that is meant can be left out with `--ignore`.
 ## An OpenAPI document
 
 `--openapi` holds the app against an OpenAPI document in JSON, whose operations are looked up as requests
-are. The path of its first server comes before each of its paths, and it is taken to cover the directory
-that all of them are in. With no servers, the paths are URLs as written:
+are. The path of its first server comes before each of its paths, and with no servers the paths are URLs as
+written. The pages that it is held against are those in the deepest directory that all of its paths share,
+and beneath it:
 
 ```bash
 cylinder check --openapi openapi.json
@@ -175,8 +176,9 @@ webapps/shop/api/refunds.page.get.py: error: serves GET /api/refunds, which is n
     `.default`, and file-server pages are not counted. Ignore the code for pages that stay out on purpose,
     such as a health check.
 -   **`openapi-parameter`**, a warning. The document names a path parameter otherwise than the file does.
--   **`openapi-status`**, a warning. A page answers with a status, written as a number, that its operation
-    does not list.
+-   **`openapi-status`**, a warning. A page, or an early hook on its path, answers with a status, written
+    as a number, that its operation does not list. A range such as `4XX`, or `default`, lists every status
+    that it covers.
 
 Schemas and request bodies are not compared: that is for the [tests](testing.md).
 

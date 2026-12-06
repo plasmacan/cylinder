@@ -114,7 +114,7 @@ A file is sent only where a handler sends it, and Cylinder comes with that handl
 `assets.tree.get.py`:
 
 ```python
-from cylinder import static_file as main
+from cylinder import static_file as main  # noqa: F401
 ```
 
 Nothing else in the tree is ever sent, so a database or a template that lands there by mistake is not

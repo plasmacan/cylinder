@@ -220,8 +220,8 @@ which a formatter can use: `request_id` and `timestamp`. See [Where logs go][fmt
 
 `cylinder.static_file(request, response, abort)` is a page handler that sends the file at the path of the
 URL, or aborts with a `404` where there is none to send. A handler file uses it as its `main()`, with the
-one line `from cylinder import static_file as main`, or calls it from a `main()` of its own. See
-[Static files](static-files.md).
+one line `from cylinder import static_file as main  # noqa: F401`, or calls it from a `main()` of its own.
+See [Static files](static-files.md).
 
 ## The cylinder command
 
