@@ -262,7 +262,8 @@ Encoded again, each stays a path on this site. See
 
 Before a page on another origin sends a request with an `Authorization` header, the browser asks permission
 with an `OPTIONS` request, and sends it without the header. A hook that checks the header would turn it
-away. This one answers it instead:
+away. This one answers it instead, for the one origin that it trusts, since an origin that is answered can
+send the API whatever it takes:
 
 `API.hook.early.py`:
 

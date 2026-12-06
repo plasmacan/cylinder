@@ -18,10 +18,11 @@ code for a URL, open the file at that path.
 This file holds what most tasks need. The [references](#references) at the end are the pages of the
 framework's documentation as raw Markdown. Fetch one only when a task needs that detail.
 
-**After every change, run `cylinder check cylinder_main.py`,** with the script that makes the app. It reads
-the project and runs none of it, so it is safe at any time, and it names each file and line that breaks a
-[rule](#rules-to-follow) of this file. Fix what it reports as an error, and read each warning. A Cylinder
-older than 1.2 has no such command, and then the rules are checked by hand.
+**After every change, run `cylinder check`** in the project's folder, where it reads `cylinder_main.py`, or
+name another script after `check`. It reads the project and runs none of it, so it is safe at any time, and
+it names each file and line that breaks a [rule](#rules-to-follow) of this file. Fix what it reports as an
+error, and read each warning. A Cylinder older than 1.2 has no such command, and then the rules are checked
+by hand.
 
 ## Project layout
 
@@ -59,7 +60,6 @@ import logging
 import pathlib
 
 import cylinder
-import waitress
 
 WEBAPPS = pathlib.Path(__file__).parent / "my_webapps"
 config = {"site_name": "My Site"}
@@ -71,6 +71,8 @@ def app_map(request):
 app = cylinder.get_app(app_map, log_level=logging.INFO)
 
 if __name__ == "__main__":
+    import waitress
+
     waitress.serve(app, host="127.0.0.1", port=8080)
 ```
 
@@ -100,7 +102,10 @@ if __name__ == "__main__":
 | anything else             | A file, which is sent only where a page handler serves files (rule 8)  |
 
 -   `<name>` is the last segment of the URL path. The file for `/foo/bar` is `bar.*` inside the directory
-    `foo`. The files for the root of the site have the name of the webapp, and sit beside its directory.
+    `foo`. The files for the root of the site have the name of the webapp, and sit beside its directory;
+    every other file is inside it.
+-   A section's hooks and error handlers are named for it, beside its directory: `api.hook.early.py` and
+    `api.404.py` run for `/api` and everything beneath it. `api/hook.early.py` has no name, and never runs.
 -   There are no `index` files. `/foo` is handled by `foo.page.get.py`, and the pages beneath it are in a
     directory `foo` next to that file.
 -   `<method>` is the HTTP method in lowercase, or `default` for every method that has no file of its own.
@@ -240,11 +245,13 @@ Cylinder routes requests and nothing more. Do not look for these in it:
 -   **Templates, a database layer, and sessions.** Use any library, create its objects once in
     `cylinder_main.py`, and pass them through `app_map()`. The composition reference has a Jinja2 setup, a
     SQLAlchemy setup, and a complete server-side session.
--   **Protection against cross-site request forgery.** A site that signs users in with a cookie and accepts
-    form posts needs its own check, in an early hook.
+-   **A CSRF token.** Build the site API-first, as [Build a JSON API](#common-tasks) below says, and it
+    needs none. A site that takes plain form posts with a cookie checks a token in an early hook.
 -   **A function that builds URLs.** A URL is the path of its file, so write the link out.
--   **WebSockets.** Cylinder answers HTTP requests. Under an ASGI server, mount it in an async framework
-    such as Starlette, beside the WebSocket endpoints.
+-   **WebSockets.** To tell a page of what happens as it happens, use server-sent events: a page handler
+    that streams `text/event-stream`, while the page sends with ordinary requests, as the chat example
+    does. Only for constant two-way or binary traffic, mount Cylinder under an ASGI server in an async
+    framework such as Starlette, beside the WebSocket endpoints.
 
 ## Common tasks
 
@@ -284,12 +291,24 @@ A page beneath `/admin` then asks for `g` and reads `g.user`.
 `next` parameter, is looked up in a table or checked to be a path of the site first, and `request.path` is
 encoded with `urllib.parse.quote()` before it goes into one.
 
-**Build a JSON API.** Set `response.content_type = "application/json"` once, in `<api>.hook.late.py`, and
-put `json.dumps(...)` in the body in each handler. Read a body with `request.get_json(silent=True)`, which
-is `None` where the body is not JSON. To make errors JSON too, add an error handler for each status that
-the API sends, such as `<api>.400.py`, `<api>.404.py`, `<api>.405.py`, and `<api>.500.py`. There is one
-file for each status. Put the function that builds the body in an ordinary module, and give each file a
-`main(response, e)` that calls it.
+**Build a JSON API.** Pages call it with `fetch()` and JSON bodies. In `<api>.hook.early.py`, turn away any
+other body, which keeps other sites out: `abort(415)` for a `POST`, `PUT`, or `PATCH` where
+`not request.is_json`, and let no `GET` change anything. Set `response.content_type = "application/json"`
+once, in `<api>.hook.late.py`, and put `json.dumps(...)` in the body in each handler. Read a body with
+`request.get_json(silent=True)`, which is `None` where the body is not JSON. To make errors JSON too, add
+an error handler for each status that the API sends, such as `<api>.400.py`, `<api>.404.py`,
+`<api>.405.py`, and `<api>.500.py`. There is one file for each status. Put the function that builds the
+body in an ordinary module, and give each file a `main(response, e)` that calls it.
+
+**Build the pages for the browser.** Keep the front end that a project already has. In a new one, use a
+front end with no build step, so that an edit shows on reload: UnoCSS's runtime with its wind4 preset, and
+Alpine's CSP build, served from the site as Brotli files, under a Content-Security-Policy with a nonce that
+is new for each response. The [chat example](https://github.com/plasmacan/cylinder/tree/main/examples/chat)
+has all of it: the `nonce` extra in `cylinder_main.py`, the policy in `chat.hook.late.py`, the scripts in
+`templates/base.html`, and the nonce given to UnoCSS's styles in `static/page.js`. Check each page with
+Lighthouse, on a phone and a desktop, for at least 90 in performance and 100 in the rest, SEO aside on a
+page kept out of search engines, and with Mozilla's HTTP Observatory, for every test but the two that need
+HTTPS: the testing reference has the commands.
 
 **Customize an error page.** Add `<name>.<status>.py`. Its `response` already has the status, and
 Werkzeug's HTML page for it as the body, with the content type `text/html`. Ask for `e` and use `e.code`,
@@ -330,10 +349,10 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 
 ## Working in an existing project
 
--   **Ask the `cylinder` command what a URL runs.**
-    `cylinder explain cylinder_main.py GET /account/orders/12` prints the hooks, the page handler, and the
-    error handlers of that request in the order they run, with the signature of each, and what `check`
-    finds in them. Without the command, find the files by hand, as the next two points say.
+-   **Ask the `cylinder` command what a URL runs.** `cylinder explain GET /account/orders/12` prints the
+    hooks, the page handler, and the error handlers of that request in the order they run, with the
+    signature of each, and what `check` finds in them. Without the command, find the files by hand, as the
+    next two points say.
 -   **Find the handler of a URL by building its path, and not by searching.** Then check with a directory
     listing: `/account/orders/12` is `account/orders/12.page.get.py`, or the placeholder in that directory,
     or the nearest `.tree.` file upward.
@@ -349,9 +368,8 @@ The client is Werkzeug's: `client.post("/contact", data={...})`, `client.post("/
 
 ## Debugging
 
-Run `cylinder check cylinder_main.py` first: it finds most causes of a `404` or a `500` in the source, and
-names the file and the line. Every `500` is logged with its traceback as well. Of what only a running
-server shows:
+Run `cylinder check` first: it finds most causes of a `404` or a `500` in the source, and names the file
+and the line. Every `500` is logged with its traceback as well. Of what only a running server shows:
 
 | Symptom                                       | Likely cause                                                |
 | --------------------------------------------- | ----------------------------------------------------------- |
@@ -381,10 +399,11 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
 -   Moving a site from PHP, or another server, a page at a time:
     <https://plasmacan.github.io/cylinder/_sources/migrating.md.txt>
 -   Laying out a large project: <https://plasmacan.github.io/cylinder/_sources/large-applications.md.txt>
--   The test client and pytest: <https://plasmacan.github.io/cylinder/_sources/testing.md.txt>
+-   The test client and pytest, Lighthouse, and the HTTP Observatory:
+    <https://plasmacan.github.io/cylinder/_sources/testing.md.txt>
 -   The `cylinder` command, each of its findings, checking an OpenAPI document:
     <https://plasmacan.github.io/cylinder/_sources/cli.md.txt>
--   Restarting during development, logging, request IDs, streaming, thread safety:
+-   Restarting during development, logging, request IDs, streaming, server-sent events, thread safety:
     <https://plasmacan.github.io/cylinder/_sources/operations.md.txt>
 -   Deployment, reverse proxies, worker threads and processes:
     <https://plasmacan.github.io/cylinder/_sources/deployment.md.txt>

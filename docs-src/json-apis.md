@@ -36,6 +36,25 @@ def main(response):
 
 Late hooks also run on error responses, so errors are labeled as JSON too.
 
+## Requests from other sites
+
+An API that takes its bodies as JSON is out of reach of other sites. A form on another site can send a body
+only as a form or as text, and a script there that sends JSON has to ask the browser's permission first,
+which Cylinder gives no one unless a [hook answers for it](hooks.md#example-answering-a-preflight-request).
+So an early hook that turns every other body away takes the place of a CSRF token:
+
+`API.hook.early.py`:
+
+```python
+def main(request, response, abort):
+    if request.method in ("POST", "PUT", "PATCH") and not request.is_json:
+        abort(415)
+    return response
+```
+
+That holds while a `GET` changes nothing. The
+[chat example](https://github.com/plasmacan/cylinder/tree/main/examples/chat) works this way.
+
 ## Reading and listing
 
 `users.page.get.py` handles `GET /API/users`:

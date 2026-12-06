@@ -46,8 +46,11 @@ class Webapp:
         return status, self.capsys.readouterr().out
 
     def check(self, *options, app="site"):
-        """Return (exit status, findings) for "cylinder check site", each finding as (path, line, level, code)."""
-        status, printed = self.command("check", app, *options)
+        """Return (exit status, findings) for "cylinder check site", each finding as (path, line, level, code).
+
+        app=None leaves the app out, for the command's own default.
+        """
+        status, printed = self.command("check", *([app] if app else []), *options)
         return status, [(m["path"], int(m["line"] or 0), m["level"], m["code"]) for m in FINDING.finditer(printed)]
 
     def client(self, extras=None):
@@ -335,6 +338,36 @@ def test_explain_reports_a_hook_on_the_path_that_is_a_link_and_does_not_run(site
 
 
 # What is wrong in a site
+
+
+def test_app_is_cylinder_main_py_where_none_is_named(site):
+    site.write({
+        "site.page.get.py": RETURNS,
+        "site/about.page.get.py": "def main(response, storage): return response\n",
+        "cylinder_main.py": app_script('def app_map(request):\n    return HERE, "site", {"store": None}'),
+    })
+
+    assert site.check(app=None) == site.check(app="cylinder_main.py") == (1, [("site/about.page.get.py", 1, "error", "parameter")])
+    status, printed = site.command("explain", "GET", "/about")
+    assert (status, printed.splitlines()[0]) == (1, "GET /about")
+
+    # with no cylinder_main.py here, the command says what to give it
+    (site.directory / "cylinder_main.py").unlink()
+    for arguments in (["check"], ["explain", "GET", "/about"]):
+        with pytest.raises(SystemExit) as exit_of:
+            cylinder_cli.main(arguments)
+        assert exit_of.value.code == 2
+        assert "no cylinder_main.py here: give the script that makes the app" in site.capsys.readouterr().err
+
+
+def test_explain_with_a_file_where_the_method_goes_says_that_the_url_is_missing(site):
+    site.write({"site.page.get.py": RETURNS, "cylinder_main.py": app_script(SITE_MAP)})
+
+    with pytest.raises(SystemExit) as exit_of:
+        cylinder_cli.main(["explain", "cylinder_main.py", "GET"])
+
+    assert exit_of.value.code == 2
+    assert "'cylinder_main.py' is a file, and not a method: give the method and then the URL" in site.capsys.readouterr().err
 
 
 def test_script_that_makes_the_app_says_which_webapp_and_which_extras(site):
@@ -1033,6 +1066,18 @@ def test_handler_file_inside_the_directory_that_it_is_named_for_is_a_warning(sit
     assert (site.status("/admin/reports"), site.status("/admin/admin")) == (200, 403)
 
 
+def test_bytecode_that_python_caches_among_the_pages_is_left_out(site):
+    # as python -m compileall leaves it
+    site.write(["site.page.get.py", "site/users/{user_id}.page.get.py", "site/helpers.page.get.py"])
+    site.write({
+        "site/__pycache__/helpers.page.get.cpython-312.pyc": "",
+        "site/users/__pycache__/{user_id}.page.get.cpython-312.pyc": "",
+    })
+
+    assert site.check() == (0, [])
+    assert site.status("/__pycache__/helpers.page.get.cpython-312.pyc") == 404
+
+
 def test_page_named_index_is_a_warning_since_it_serves_a_url_of_its_own(site):
     site.write(["site/docs/index.page.get.py", "site/index.html"])
 
@@ -1424,13 +1469,41 @@ def test_status_that_a_page_or_a_hook_above_it_answers_with_is_a_warning_where_t
     assert site.check(*_document(site, document)) == (0, [])
 
 
+def test_status_of_a_hook_counts_only_for_the_methods_that_reach_it(site):
+    site.write(API).write({
+        "site/api.hook.early.py": 'METHODS = ("PATCH",)\n\n\ndef main(request, response, abort):\n'
+        '    if request.method in ("POST", "PUT") and not request.is_json:\n        abort(415)\n'
+        '    if request.method == "DELETE":\n        abort(403)\n'
+        '    if request.method not in ("GET", "HEAD"):\n        abort(405)\n    else:\n        abort(406)\n'
+        "    if request.method in METHODS:\n        abort(409)\n"
+        "    if request.args:\n        abort(400)\n    return response\n",
+    })
+    document = {"/api/users": {"get": {}, "post": {}}, "/api/users/{user_id}": {"get": {}, "delete": {}}}
+
+    status, printed = site.command("check", "site", *_document(site, document))
+
+    # a method that the code names is followed; anything else is taken to be possible
+    assert [line.split(" can answer with ")[1] for line in printed.splitlines() if "can answer" in line] == [
+        "400, 403, 405, 409, which the document does not list for it [openapi-status]",
+        "400, 406, 409, which the document does not list for it [openapi-status]",
+        "400, 406, 409, which the document does not list for it [openapi-status]",
+        "400, 405, 409, 415, which the document does not list for it [openapi-status]",
+    ]
+    assert [line.split(": warning: ")[1].split(" can")[0] for line in printed.splitlines() if "can answer" in line] == [
+        "DELETE /api/users/{user_id}",
+        "GET /api/users",
+        "GET /api/users/{user_id}",
+        "POST /api/users",
+    ]
+
+
 def test_chat_example_and_its_document_have_nothing_wrong(site, monkeypatch):
     monkeypatch.chdir(REPO)
 
     # its extras and its webapp are read from the script, and its app_map() is in another function there
     status, printed = site.command("check", "examples/chat/cylinder_main.py", "--openapi", f"{CHAT}/api/openapi.json")
 
-    assert (status, printed) == (0, f"Read 23 handler files of {CHAT}.\nFound nothing wrong.\n")
+    assert (status, printed) == (0, f"Read 24 handler files of {CHAT}.\nFound nothing wrong.\n")
 
 
 # What the package and the documentation say of the command

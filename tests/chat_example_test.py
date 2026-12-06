@@ -175,6 +175,8 @@ def test_messages_are_streamed_and_resumed(chat):
 
 def test_what_a_message_must_be(chat):
     assert chat.post("/api/chat/messages", data="text=hi").status_code == 415
+    # api.hook.early.py turns a form's body away for every URL under /api, before any page is looked for
+    assert (chat.post("/api/nothing", data="text=hi").status_code, chat.post("/api/nothing", json={}).status_code) == (415, 404)
     assert chat.post("/api/chat/messages", json=["ada", "hi"]).status_code == 400
     assert post(chat, "a", "hi").status_code == 400
     assert post(chat, "ada lovelace", "hi").status_code == 400
