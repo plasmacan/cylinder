@@ -1798,6 +1798,19 @@ def test_package_has_the_command_and_the_module_that_it_runs():
     assert sorted(project["tool"]["setuptools"]["py-modules"]) == ["cylinder", "cylinder_cli"]
 
 
+def test_pre_commit_hook_runs_the_command_that_the_package_installs_and_the_documentation_shows_it():
+    # read as text, since the jobs that test the oldest versions have no YAML parser
+    hooks = (REPO / ".pre-commit-hooks.yaml").read_text(encoding="utf-8")
+    scripts = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
+    shown = (REPO / "docs-src" / "cli.md").read_text(encoding="utf-8")
+
+    assert re.search(r"^- id: cylinder-check$", hooks, re.M)
+    assert re.search(r"^  entry: (\S+) check$", hooks, re.M)[1] in scripts
+    # installed by pre-commit from the repository, with no file names, which the command does not take
+    assert re.search(r"^  language: python$", hooks, re.M) and re.search(r"^  pass_filenames: false$", hooks, re.M)
+    assert "repo: https://github.com/plasmacan/cylinder" in shown and "id: cylinder-check" in shown
+
+
 def test_every_code_of_a_finding_is_one_that_can_be_ignored_and_that_the_documentation_explains():
     source = (REPO / "src" / "cylinder_cli.py").read_text(encoding="utf-8")
     documentation = (REPO / "docs-src" / "cli.md").read_text(encoding="utf-8")

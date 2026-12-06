@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 
 sys.path.append(os.path.join(os.getcwd(), "src"))
 
@@ -38,6 +39,12 @@ check_version = (
     f"import cylinder, cylinder_cli; assert cylinder.__version__ == {code_version!r}, cylinder.__file__"
 )
 subprocess.run([sys.executable, "-I", "-c", check_version], check=True)
+# So does the command that it installs, which a wheel that lost its entry point would not have.
+command = shutil.which("cylinder", path=sysconfig.get_path("scripts"))
+if command is None:
+    print("the wheel installs no cylinder command")
+    sys.exit(3)
+subprocess.run([command, "--help"], check=True, stdout=subprocess.DEVNULL)
 subprocess.run(
     [
         "twine",
