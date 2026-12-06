@@ -32,7 +32,6 @@ Table Of Contents
     reference
     security
     limits
-    design
     changelog
     ai-assistants
 
@@ -41,6 +40,7 @@ Table Of Contents
     :maxdepth: 0
 
     general/contributing
+    design
 
 .. toctree::
     :hidden:
