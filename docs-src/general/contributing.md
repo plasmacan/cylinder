@@ -22,10 +22,11 @@ Now, set up the pre-commit hook using `pre-commit install`
 
 To confirm all of the hooks work, run `pre-commit run -a`
 
-Before pushing, make sure to run `pytest`. Running that command will not only perform all of the functional
-tests, but will also build a test copy of the documentation (this documentation: which you are reading now)
-and produce a beautiful HTML coverage report. The documentation is written to the `docs-preview` directory
-and the coverage report to `.repo-reports/coverage`. Neither is committed.
+Before pushing, run `pytest`. Besides the tests, it builds this documentation into `docs-preview` and a
+coverage report into `.repo-reports/coverage`, neither of which is committed. Read the preview through a
+server, with `python -m http.server -d docs-preview -b 127.0.0.1`, at <http://127.0.0.1:8000>. Opened from
+disk, its search lists pages without the passages that match, because a browser lets such a page read no
+other file.
 
 Pytest is also run in CI. A failing test will block a merge, so make sure the tests are passing before
 making a pull request.
