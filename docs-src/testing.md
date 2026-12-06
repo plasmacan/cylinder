@@ -17,13 +17,17 @@ Here is an example using [pytest](https://docs.pytest.org/en/stable/) that tests
 `conftest.py`:
 
 ```python
+import pathlib
+
 import pytest
 import cylinder
+
+WEBAPPS = pathlib.Path(__file__).parent / "my_webapps"
 
 @pytest.fixture()
 def webapp1_app(caplog):
     def app_map(request):
-        return "my_webapps", "webapp1"
+        return WEBAPPS, "webapp1"
 
     app = cylinder.get_app(app_map, log_handler=caplog.handler)
 
@@ -49,8 +53,9 @@ def test_root(webapp1_app, caplog):
 
 ```
 
-Run `pytest` from the directory that contains `my_webapps`, because the webapp directory is found relative
-to the working directory.
+`conftest.py` sits beside `my_webapps` and finds it from its own path, as
+[in production](deployment.md#find-the-webapps-without-relying-on-the-working-directory), so `pytest` runs
+from any directory.
 
 ## Sending different kinds of request
 
@@ -80,7 +85,7 @@ def client():
     fake_users = {"1": {"id": "1", "name": "Ada"}}
 
     def app_map(request):
-        return "my_webapps", "webapp1", {"users": fake_users}
+        return WEBAPPS, "webapp1", {"users": fake_users}
 
     return cylinder.get_app(app_map).test_client()
 ```
@@ -135,9 +140,23 @@ Handler filenames contain dots, so they cannot be imported with an `import` stat
 loads one by path. Most projects find the test client covers everything they need, and it has the advantage
 of testing the routing too.
 
-## What no test requests
+## Beyond the test client
 
-A test finds what is wrong with the requests that it sends, and no others. The [`cylinder` command](cli.md)
-reads every handler file instead, and runs none of them, so it finds a mistake that is a `500` on a URL
-that no test asks for, such as a parameter that nothing passes. Run `cylinder check cylinder_main.py` in CI
-after the tests: see [On every change](cli.md#on-every-change).
+Three tools check what tests leave out, each from another side:
+
+-   **[`cylinder check`](cli.md)** reads every handler file and runs none of them, so it finds a mistake on
+    a URL that no test asks for: `cylinder check`, in the folder of `cylinder_main.py`.
+-   **Mozilla's [HTTP Observatory](https://developer.mozilla.org/en-US/observatory/)** scans the headers of
+    a running site, such as its Content-Security-Policy and cookies:
+    `npx @mdn/mdn-http-observatory localhost:8080/about`.
+-   **Google's [Lighthouse](https://developer.chrome.com/docs/lighthouse)** loads a page in Chrome and
+    scores its performance, accessibility, best practices, and SEO, on a phone and on a desktop:
+    `npx lighthouse http://localhost:8080/about`, and again with `--preset=desktop`.
+
+Run `cylinder check` in CI with the tests, as [On every change](cli.md#on-every-change) shows, and the
+other two on the pages that visitors see. Aim for:
+
+-   **Observatory:** every test passed. The two that need HTTPS pass once the site is served with it.
+-   **Lighthouse,** on a phone and a desktop: at least 90 for performance, and 100 for accessibility, best
+    practices, and SEO. A page that is kept out of search engines, such as an admin page, has no SEO
+    target.

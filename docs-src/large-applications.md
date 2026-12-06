@@ -126,8 +126,8 @@ A few habits make a big tree easy to move around in.
     hooks above it set.
 -   **To find every page that uses something, search for the parameter name.** Handlers ask for
     dependencies by name, so `db` or `render_template` is a reliable search term.
--   **Or ask.** `cylinder explain cylinder_main.py GET /account/orders/1234` prints the hooks, the page,
-    and the error handlers of that request in the order they run, without running any of them. See
+-   **Or ask.** `cylinder explain GET /account/orders/1234` prints the hooks, the page, and the error
+    handlers of that request in the order they run, without running any of them. See
     [The cylinder command](cli.md).
 
 ## Testing at scale

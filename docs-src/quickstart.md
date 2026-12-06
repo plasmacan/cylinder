@@ -29,7 +29,6 @@ my_project
 
 ```python
 import cylinder
-import waitress
 
 def app_map(request):
     # the directory that holds your webapps, and the webapp that answers this request
@@ -38,12 +37,14 @@ def app_map(request):
 app = cylinder.get_app(app_map)
 
 if __name__ == "__main__":
+    import waitress
+
     waitress.serve(app, host="127.0.0.1", port=8080)
 ```
 
 The rest of the guide shows only the part of this file that an example changes, which is usually
 `app_map()`. `app` is made at module level so that a server such as Gunicorn can import it, and only
-`python cylinder_main.py` starts Waitress.
+`python cylinder_main.py` imports Waitress and starts it.
 
 `webapp1.page.get.py` handles `GET /`:
 
@@ -195,7 +196,7 @@ The [`cylinder` command](cli.md) reads the same files, and runs none of them. As
 lists what answers it:
 
 ```text
-$ cylinder explain cylinder_main.py POST /foo/bar
+$ cylinder explain POST /foo/bar
 POST /foo/bar
 
 Runs, in this order:
@@ -208,7 +209,7 @@ Error handlers on its path, each for its status:
 Found nothing wrong.
 ```
 
-`cylinder check cylinder_main.py` reads every file of the site, and says what in them is wrong.
+`cylinder check` reads every file of the site, and says what in them is wrong.
 
 ## Where to go next
 
