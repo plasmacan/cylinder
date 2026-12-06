@@ -39,8 +39,10 @@ taken from the request, a redirect to where the request says, a cookie without i
 -   The session cookie is set with `httponly=True`, with `secure=True` in production, and perhaps with
     `samesite="Lax"`, and the server accepts only session IDs that it issued. See
     [Sessions](composition.md#sessions).
--   A site that signs in with a cookie and accepts form posts checks a CSRF token in an early hook. See
-    [When a hook needs the body](handlers.md#when-a-hook-or-an-error-handler-needs-the-body).
+-   An API takes its bodies as JSON, which another site cannot send, and a `GET` changes nothing. See
+    [Requests from other sites](json-apis.md#requests-from-other-sites). A site that takes plain form posts
+    checks a CSRF token in an early hook, as
+    [When a hook needs the body](handlers.md#when-a-hook-or-an-error-handler-needs-the-body) shows.
 
 ## Behind a proxy
 

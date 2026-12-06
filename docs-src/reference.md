@@ -226,15 +226,15 @@ one line `from cylinder import static_file as main`, or calls it from a `main()`
 ## The cylinder command
 
 ```text
-cylinder explain <app> <method> <url> [--extras NAMES] [--ignore CODES]
-cylinder check <app> [--extras NAMES] [--ignore CODES] [--openapi FILE]
+cylinder explain [<app>] <method> <url> [--extras NAMES] [--ignore CODES]
+cylinder check [<app>] [--extras NAMES] [--ignore CODES] [--openapi FILE]
 ```
 
-`<app>` is the script that makes the app with `get_app()`, such as `cylinder_main.py`, or the path of a
-webapp. `explain` prints the files that answer a request, and `check` what is wrong in the app. Both read
-the source and run none of it. The exit status is `0`, `1` where a finding is an error, and `2` for
-arguments that cannot be used, or an app that cannot be read. See [The cylinder command](cli.md), which has
-every finding in a table.
+`<app>` is the script that makes the app with `get_app()`, `cylinder_main.py` in the working directory
+where it is left out, or the path of a webapp. `explain` prints the files that answer a request, and
+`check` what is wrong in the app. Both read the source and run none of it. The exit status is `0`, `1`
+where a finding is an error, and `2` for arguments that cannot be used, or an app that cannot be read. See
+[The cylinder command](cli.md), which has every finding in a table.
 
 ## Status codes Cylinder produces itself
 

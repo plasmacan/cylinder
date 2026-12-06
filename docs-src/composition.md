@@ -118,6 +118,28 @@ def main(response, render_template):
 
 Any other template engine fits the same way.
 
+## A front end with no build step
+
+Cylinder shows an edit on the next request, and any front end with no build step keeps that loop: save,
+then reload. Two such that pair well with it also run under a strict Content-Security-Policy:
+
+-   [UnoCSS](https://unocss.dev)'s runtime makes the CSS in the browser from the classes that a page uses,
+    and knows Tailwind's classes through its wind4 preset: `core.global.js` and `preset-wind4.global.js` of
+    the `@unocss/runtime` package.
+-   [Alpine.js](https://alpinejs.dev)'s CSP build adds behaviour from attributes, with no `eval`:
+    `dist/cdn.min.js` of the `@alpinejs/csp` package.
+
+Serve their scripts from the site, as [Brotli files](static-files.md#pre-compressed-assets), and send a
+policy that allows scripts and styles only from the site and with a nonce that is new for each response.
+The pages call an [API that takes JSON](json-apis.md#requests-from-other-sites), which keeps other sites
+out of it.
+
+The [chat example](https://github.com/plasmacan/cylinder/tree/main/examples/chat) does all of this:
+`app_map()` makes the nonce, `chat.hook.late.py` sends the policy, `templates/base.html` loads the scripts,
+and `static/page.js` gives UnoCSS's styles the nonce in `inject()` and calls the API. Mozilla's Observatory
+gives its policy the best result. The runtime costs a few points of Lighthouse's performance score on a
+phone, the first time a page loads.
+
 ## Databases and SQLAlchemy
 
 Database setup is usually long enough to deserve its own module. With SQLAlchemy, define the engine and
