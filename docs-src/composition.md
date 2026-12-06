@@ -210,24 +210,18 @@ store the whole session in a signed cookie, which scales easily and invites peop
 the browser. Others keep the data on the server and send only an ID, which needs shared storage once there
 is more than one server.
 
-A session on the server is a few lines of `app_map()`. It reads the ID from a cookie, loads what the store
-holds for that ID, and passes it to every handler as an [extra parameter](#extra-parameters-on-main), such
-as a dictionary named `session` that saves what is put in it. The
-[chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat) in the repository signs its
-admin in this way: the sign-in page stores a new token in SQLite and sets it as a cookie, and an early hook
-lets in only a token that is stored. A few details:
+A session on the server is an [extra parameter](#extra-parameters-on-main) that `app_map()` makes from the
+ID in a cookie: an object, such as a dictionary named `session`, that loads what the store holds for the ID
+and saves what a handler puts in it. The
+[chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat) keeps only a sign-in token: its
+sign-in page stores one in SQLite and sets it as a cookie, and an early hook lets in only a stored one.
 
--   **Honor only an ID that the store issued.** Replace any other with a new one from
-    `secrets.token_urlsafe()`, so that a client cannot choose its own. This prevents session fixation,
-    where an attacker plants a known ID in a victim's browser.
--   **Set the cookie with `httponly=True`**, with `secure=True` in production, and perhaps with
-    `samesite="Lax"`.
--   **The cookie is sent however the request ends.** Cookies set before an `abort()` or a redirect are
-    [kept on the response](errors.md#what-survives-an-abort), so a visitor who is redirected to a login
-    page on their first request still receives a session.
+-   **Honor only an ID that the store issued**, and replace any other with one from
+    `secrets.token_urlsafe()`, so that no one can plant a known ID in a victim's browser.
+-   **Set the cookie with `httponly=True`**, `secure=True` in production, and perhaps `samesite="Lax"`.
+-   **The cookie is sent however the request ends**, since an `abort()` or a redirect
+    [keeps it](errors.md#what-survives-an-abort), so a visitor sent to a login page still gets a session.
 -   **Close the store's connection** with [`response.call_on_close()`](#cleaning-up-after-a-request).
-
-To scale beyond one server, keep the same shape and use shared storage such as PostgreSQL or Redis.
 
 ## The `g` object
 

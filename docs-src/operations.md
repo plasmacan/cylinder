@@ -163,11 +163,10 @@ does not have the fields `request_id` and `timestamp` there.
 ### A slow log handler
 
 Cylinder writes each log record on the thread that serves the request, so a handler that waits, such as one
-that sends each record over the network, holds the response up while it waits. Give a handler like that a
-thread of its own with the standard library's
-[`QueueHandler` and `QueueListener`](https://docs.python.org/3/library/logging.handlers.html#queuehandler),
-and pass the `QueueHandler` as `log_handler`. Cylinder gives it its format, so each line is put together on
-the thread that logged it, with its request ID.
+that sends records over the network, holds the response up. Put it behind a
+[`QueueListener`](https://docs.python.org/3/library/logging.handlers.html#queuelistener), start the
+listener, stop it at exit with `atexit.register(listener.stop)`, and pass a `QueueHandler` on the same
+queue as `log_handler`. Cylinder formats each line before it is queued, request ID included.
 
 ## Streaming
 

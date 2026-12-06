@@ -106,15 +106,14 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
 
 ## Releasing
 
-1.  Set `__version__` in `src/cylinder.py` to the new version, such as `0.3.0`. It is the number alone, as
-    `pip` shows it.
+1.  Set `__version__` in `src/cylinder.py` to the new version, such as `0.3.0`, and the `rev` in
+    [On every change](../cli.md#on-every-change) to its tag, `v0.3.0`.
 2.  In `docs-src/changelog.md`, rename the `Unreleased` section to the version number.
 3.  Merge that change to `main`, and wait for the testing workflow to pass there. That run is the only one
     of the merged commit, and the only one on macOS. The release workflow runs no tests.
-4.  Publish a GitHub release whose tag is that version with a `v` before it, such as `v0.3.0`, made on
-    `main`. The release workflow checks that the tag matches `__version__`, then uploads to Test PyPI and
-    to PyPI. It publishes the commit that the tag is on, whatever branch that is: GitHub has no branch
-    filter for a release.
+4.  Publish a GitHub release on `main` with that tag, such as `v0.3.0`. The release workflow checks that
+    the tag matches `__version__`, then uploads to Test PyPI and to PyPI. It publishes the commit that the
+    tag is on, whatever branch that is: GitHub has no branch filter for a release.
 
 A tag on its own does not publish anything; the workflow runs when a release is published. The README at
 that commit becomes the project description on PyPI and cannot be changed afterwards.

@@ -205,10 +205,9 @@ warning does not. It reads the app's folders as they are, with files that git do
 `SKIP=cylinder-check git commit` makes a commit without it while a new file is half written. To check
 another script, or an OpenAPI document too, give the hook `args`, as `args: [--openapi, openapi.json]`.
 
-pre-commit installs the hook for the Python that pre-commit itself runs on. Where the app is written for a
-newer one, give the hook that one, as `language_version: python3.14`, so that its files compile. Move `rev`
-along with the Cylinder that the app requires, since the check finds the files of a URL as that release
-does.
+pre-commit installs the hook for the Python that it runs on itself. Where the app needs a newer one, name
+it, as `language_version: python3.14`, so that the app's files compile. Keep `rev` at the Cylinder that the
+app requires, from v1.2.1 on, since the check finds files as that release does.
 
 ## What it leaves to the tests
 
