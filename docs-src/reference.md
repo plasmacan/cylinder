@@ -30,9 +30,10 @@ and its changelog says so. pip does not install a release where what it needs is
 installed stops working for it.
 
 Of the [`cylinder` command](cli.md), what a script relies on is promised: its commands and their options,
-its exit statuses, and the codes of its findings. The sentences that it prints are not. A release with a
-new minor number can add a finding, as a warning, and can make a check find more of what it already looks
-for, so a build that runs `cylinder check` can fail after an upgrade for a mistake that was there before.
+its exit statuses, the codes of its findings, and the id of its [pre-commit hook](cli.md#on-every-change),
+`cylinder-check`. The sentences that it prints are not. A release with a new minor number can add a
+finding, as a warning, and can make a check find more of what it already looks for, so a build that runs
+`cylinder check` can fail after an upgrade for a mistake that was there before.
 
 ## Filenames
 

@@ -1,9 +1,13 @@
 # The hook that a project adds to its own .pre-commit-config.yaml to run cylinder check, which pre-commit
 # installs from this repository. See "On every change" in docs-src/cli.md.
+# It runs on every commit, since the check reads more than the Python files that change: an OpenAPI
+# document, a page that is deleted, a link. It is verbose since pre-commit hides what a hook that passes
+# prints, and a warning lets the hook pass.
 - id: cylinder-check
   name: cylinder check
   description: Check a Cylinder app from its source, and run none of it.
   entry: cylinder check
   language: python
   pass_filenames: false
-  types: [python]
+  always_run: true
+  verbose: true
