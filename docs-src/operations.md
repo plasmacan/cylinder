@@ -162,36 +162,12 @@ does not have the fields `request_id` and `timestamp` there.
 
 ### A slow log handler
 
-Cylinder writes each log record as it is logged, on the thread that serves the request. The lines of a
-request are written by the time its response is returned. With the default handler, or a file, writing a
-line takes a few tens of microseconds.
-
-A handler that waits for something holds the response up while it waits. One that sends each record over
-the network, such as [`HTTPHandler`](https://docs.python.org/3/library/logging.handlers.html#httphandler),
-is the usual example. Give a handler like that a thread of its own, with the
-[`QueueHandler` and `QueueListener`](https://docs.python.org/3/library/logging.handlers.html#queuehandler)
-of the standard library:
-
-```python
-import atexit
-import logging
-import logging.handlers
-import queue
-
-import cylinder
-
-slow_handler = logging.handlers.HTTPHandler("logs.example.com", "/collect", method="POST", secure=True)
-log_queue = queue.SimpleQueue()
-listener = logging.handlers.QueueListener(log_queue, slow_handler)
-listener.start()
-atexit.register(listener.stop)  # sends what is still waiting when the process ends
-
-log_handler = logging.handlers.QueueHandler(log_queue)
-app = cylinder.get_app(app_map, log_handler=log_handler)
-```
-
-Cylinder gives the `QueueHandler` its format, or leaves it the formatter that you gave it. Each line is put
-together on the thread that logged it, with its request ID, and the slow handler only has to send it.
+Cylinder writes each log record on the thread that serves the request, so a handler that waits, such as one
+that sends each record over the network, holds the response up while it waits. Give a handler like that a
+thread of its own with the standard library's
+[`QueueHandler` and `QueueListener`](https://docs.python.org/3/library/logging.handlers.html#queuehandler),
+and pass the `QueueHandler` as `log_handler`. Cylinder gives it its format, so each line is put together on
+the thread that logged it, with its request ID.
 
 ## Streaming
 
@@ -244,43 +220,12 @@ def main(request, response, store, bell):
     return response
 ```
 
-`store` and `bell` are [extra parameters](composition.md#extra-parameters-on-main). The stream is a
-generator in an ordinary module:
-
-```python
-import json
-import re
-import threading
-
-class Bell:
-    """Wakes every open stream once a message has been stored."""
-
-    def __init__(self):
-        self.rings = 0
-        self._rung = threading.Condition()
-
-    def ring(self):
-        with self._rung:
-            self.rings += 1
-            self._rung.notify_all()
-
-    def wait(self, rings):
-        with self._rung:
-            return self._rung.wait_for(lambda: self.rings != rings, 15)
-
-def stream(store, bell, last_event_id):
-    after = int(last_event_id) if re.fullmatch(r"[0-9]{1,18}", last_event_id or "") else 0
-    yield ": open\n\n"
-    while True:
-        rings = bell.rings
-        for message in store.messages(after):
-            after = message["id"]
-            yield f"id: {after}\ndata: {json.dumps(message)}\n\n"
-        if not bell.wait(rings):
-            yield ": ping\n\n"
-```
-
-The handler that stores a message calls `bell.ring()`.
+`store` and `bell` are [extra parameters](composition.md#extra-parameters-on-main). `stream()` is a
+generator in an ordinary module. It yields each message stored after the one that `Last-Event-ID` names,
+then waits on the bell, which holds a `threading.Condition`, and which the handler that stores a message
+rings. The [chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat) in the repository is
+a whole app built this way, with SQLite and an admin page, and its `chatroom.py` has the stream and the
+bell.
 
 -   **The database is the record, and the bell says when to look at it.** No stream keeps a queue of its
     own, so there is nothing to clean up when a client leaves. `EventSource` reconnects by itself and sends
@@ -304,9 +249,6 @@ The handler that stores a message calls `bell.ring()`.
     something that they all hear, such as PostgreSQL's `LISTEN` and `NOTIFY` or Redis.
 -   **A test reads the stream a piece at a time.** `client.get(url, buffered=False)` returns before the
     body is made. Take the events from `iter(response.response)` and call `response.close()` at the end.
-
-The [chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat) in the repository is a whole
-app built this way, with SQLite and an admin page.
 
 ### Streaming a request
 

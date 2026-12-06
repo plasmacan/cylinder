@@ -210,74 +210,24 @@ store the whole session in a signed cookie, which scales easily and invites peop
 the browser. Others keep the data on the server and send only an ID, which needs shared storage once there
 is more than one server.
 
-Here is a complete server-side implementation, in `cylinder_main.py`. Session data lives in SQLite and the
-browser holds only an ID:
+A session on the server is a few lines of `app_map()`. It reads the ID from a cookie, loads what the store
+holds for that ID, and passes it to every handler as an [extra parameter](#extra-parameters-on-main), such
+as a dictionary named `session` that saves what is put in it. The
+[chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat) in the repository signs its
+admin in this way: the sign-in page stores a new token in SQLite and sets it as a cookie, and an early hook
+lets in only a token that is stored. A few details:
 
-```python
-import json
-import secrets
-import sqlite3
-from collections import UserDict
-
-def app_map(request, response):
-    session = SessionDict(request.cookies.get("session_id"))
-    response.call_on_close(session.conn.close)
-    # should also set `secure=True` in production
-    response.set_cookie("session_id", session.uid, httponly=True, samesite="Lax")
-    return "my_webapps", "webapp1", {"session": session}
-
-class SessionDict(UserDict):
-    def __init__(self, uid):
-        self.conn = sqlite3.connect("sessions.sqlite")
-        self.conn.execute(
-            "CREATE TABLE IF NOT EXISTS store (uid TEXT PRIMARY KEY, data TEXT)"
-        )
-        row = self.conn.execute(
-            "SELECT data FROM store WHERE uid=?", (uid,)
-        ).fetchone()
-        # only keep an ID that this server stored; never adopt one the client made up
-        self.uid = uid if row else secrets.token_urlsafe(32)
-        super().__init__(json.loads(row[0]) if row else {})
-
-    def _save(self):
-        self.conn.execute(
-            "INSERT OR REPLACE INTO store VALUES (?, ?)",
-            (self.uid, json.dumps(self.data)),
-        )
-        self.conn.commit()
-
-    def __setitem__(self, key, value):
-        super().__setitem__(key, value)
-        self._save()
-
-    def __delitem__(self, key):
-        super().__delitem__(key)
-        self._save()
-```
-
-A handler uses it like a dictionary:
-
-```python
-def main(response, session):
-    visits = session.get("visits", 0)
-    session["visits"] = visits + 1
-    return f"visits: {visits}"
-```
-
-A few details:
-
--   The database connection is closed with `response.call_on_close()`.
--   A `session_id` cookie is only honored if that ID is already in the store. Anything else is replaced
-    with a freshly generated ID, so a client cannot choose its own session ID. This prevents session
-    fixation, where an attacker plants a known ID in a victim's browser.
--   The cookie is sent however the request ends. Cookies set before an `abort()` or a redirect are
+-   **Honor only an ID that the store issued.** Replace any other with a new one from
+    `secrets.token_urlsafe()`, so that a client cannot choose its own. This prevents session fixation,
+    where an attacker plants a known ID in a victim's browser.
+-   **Set the cookie with `httponly=True`**, with `secure=True` in production, and perhaps with
+    `samesite="Lax"`.
+-   **The cookie is sent however the request ends.** Cookies set before an `abort()` or a redirect are
     [kept on the response](errors.md#what-survives-an-abort), so a visitor who is redirected to a login
     page on their first request still receives a session.
--   The session is saved when you assign or delete a top-level key. Changing a nested value in place, such
-    as `session["cart"].append(item)`, is not saved; assign the key again afterwards.
+-   **Close the store's connection** with [`response.call_on_close()`](#cleaning-up-after-a-request).
 
-To scale beyond one server, keep the same shape and swap SQLite for shared storage such as PostgreSQL or
-Redis.
+To scale beyond one server, keep the same shape and use shared storage such as PostgreSQL or Redis.
 
 ## The `g` object
 

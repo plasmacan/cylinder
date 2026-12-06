@@ -140,7 +140,3 @@ A few habits make a big tree easy to move around in.
     still rejects an anonymous request guards against a hook that was renamed or moved off the path.
 -   **Run [`cylinder check`](cli.md#what-is-wrong-in-an-app) in CI.** It reads every handler file, the ones
     that no test requests included, and fails the build for a mistake that would be a `500`.
-
-## Limits to know about
-
-What Cylinder does not do is on one page, whatever the size of the project: [Limits](limits.md).

@@ -32,69 +32,30 @@ making a pull request.
 
 ## What CI does
 
-CI checks your branch and never changes your files. The one commit that it can add is a merge:
-`autoupdate.yaml` merges `main` into an open pull request when `main` moves ahead of it.
+CI checks your branch and never changes your files, but for one merge: `autoupdate.yaml` merges `main` into
+an open pull request when `main` moves ahead of it. `.github/workflows/testing.yaml` says what each job
+runs, and why, in its comments.
 
-On every pull request, and on every push to `main`, CI:
+The first job runs every pre-commit hook, `pytest`, and the documentation build. A hook that changes a file
+counts as a failure, so run `pre-commit run -a` locally and commit the result. `pytest` requires 100%
+coverage, turns every warning into an error, and holds each of the two files in `src` to 1,000 executable
+lines. The other jobs run the tests on the oldest Python and Werkzeug that `pyproject.toml` allows, on each
+Python that the package is listed for, and on Windows and macOS. The macOS run is on `main` only, after a
+merge, because GitHub fails a job that waits too long for a macOS runner.
 
--   installs `requirements.txt` exactly as committed
--   runs every pre-commit hook. Several hooks fix files in place, and a hook that changes a file counts as
-    a failure, so run `pre-commit run -a` locally and commit the result. Ruff and complexipy hold each
-    function of the two files in `src`, the framework and the [`cylinder` command](../cli.md), to the
-    limits on complexity in `pyproject.toml`
--   runs `pytest`, which requires 100% test coverage and fails on any warning. It also holds each of those
-    two files to 1,000 executable lines, and runs the ASGI app under a real Uvicorn
--   builds this documentation from `docs-src`, treating warnings as errors
+The Windows and macOS job installs the newest Werkzeug, so it is where a new release is noticed. A call
+that it warns about fails there first: replace the call, and do not silence the warning. The
+[design notes](../design.md#what-is-not-asked-of-werkzeug) say which calls were replaced. Once the tests
+pass on a new minor release, raise the upper bound in `pyproject.toml` and in the
+[reference](../reference.md#requirements).
 
-A second job runs the tests on the oldest versions that `pyproject.toml` allows: Python 3.11 with Werkzeug
-3.1.7. It is there so that code which needs something newer fails in CI and not for a user. That job does
-not install `requirements.txt`: the tools pinned there need a newer Python, and the Werkzeug pinned there
-is not the oldest. So the job installs only what the tests need, and leaves the documentation build to the
-first job.
+Tests keep the workflow, `pyproject.toml`, and the reference in step. They fail where one is changed
+without the others: a new oldest Python or Werkzeug, a newly listed Python, or a job that `all tests job`
+does not wait for. Branch protection asks for that one job, so a failure in any of the others holds up a
+merge.
 
-When you raise the oldest Python or Werkzeug in `pyproject.toml`, change that job and the
-[reference](../reference.md#requirements) to match, and for Python the classifiers and the `target-version`
-of the linter in `pyproject.toml` too. A test checks that they all agree. The same test checks that the
-reference names the first Werkzeug that `pyproject.toml` does not allow.
-
-A third job runs the tests on Windows and on macOS. Cylinder finds a file by its name, and those systems
-match a name in any letter case. Windows also has junctions, short names, and drive letters. Some of the
-tests for those can only run there: the one for junctions is skipped everywhere else. That job does not
-install `requirements.txt` either, because the file is compiled on Linux and has no pin for a package that
-only another system needs. It installs what the tests need, and leaves the documentation build to the first
-job.
-
-The macOS half of that job runs on `main` only, after a merge. GitHub is short of macOS runners, and
-cancels a job that none takes within 15 minutes, which fails the run. Pull requests whose tests had all
-passed were marked as failed that way. No merge waited for the macOS half, so a pull request loses nothing
-that held it back. If a change breaks on macOS only, the run on `main` after the merge is where it shows.
-
-A warning fails the test that it is raised in, because `pytest.ini` turns every warning into an error.
-Werkzeug and Python warn about a call for a release or more before they take it away. The third job
-installs the newest Werkzeug each time it runs, so a call of Cylinder's that a new release warns about
-fails there first. Replace the call, and do not silence the warning. The
-[design notes](../design.md#what-is-not-asked-of-werkzeug) say which calls were replaced, and which one
-could not be yet.
-
-That job is also how a new Werkzeug is noticed. `pyproject.toml` allows none that the tests have not run
-on, and the third job installs the newest there is, whether `pyproject.toml` allows it or not. Once the
-tests pass there on a new minor release, raise the upper bound in `pyproject.toml` and in the reference.
-
-A fourth job runs the tests on each Python between the oldest and the newest that the package is listed
-for: 3.12, 3.13, and 3.14. What some code does changes with Python, as the
-[design notes](../design.md#a-handler-file-as-a-module) record for a dataclass. The job installs what the
-tests need, with the Werkzeug that `requirements.txt` pins, so that Python is what differs from the first
-job. When you list a new Python in `pyproject.toml`, add it to a job: a test checks that the workflow names
-every Python that the package is listed for.
-
-A last job, `all tests job`, passes only when every job before it has passed. Branch protection asks for
-it, and auto-merge waits only for the checks that branch protection asks for, so a failure in any of those
-jobs holds up a merge. When you add a job, add it to the `needs` of that one: a test checks that every job
-but the one that publishes the documentation is there.
-
-On a push to `main`, CI also publishes the built documentation to GitHub Pages, together with the coverage
-and code quality reports and the data behind the badges in the README. None of that generated output is
-kept in the repository: `docs-src` is the only copy of the documentation.
+On a push to `main`, CI also publishes the documentation to GitHub Pages, with the coverage and code
+quality reports. `docs-src` is the only copy of the documentation.
 
 ## Changing dependencies
 
@@ -110,38 +71,21 @@ On Windows, run that command inside WSL.
 
 ## Actions in the workflows
 
-A workflow names each action it uses by a commit, with the version that the commit is in a comment:
-
-```yaml
-uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-```
-
-A tag such as `v5` can be moved to other code by whoever controls the repository of the action. A commit
-cannot be changed. The image that `autoupdate.yaml` runs is named by its digest for the same reason, and it
-is given a personal access token.
-
-`automerge.yaml` uses that token too, and gives it to no action. It turns on auto-merge by calling `gh`
-itself, so that no code from outside this repository is handed the token there.
-
-That workflow runs on `pull_request_target`, because a pull request from Dependabot is given no Actions
-secrets under `pull_request`. GitHub does not start a workflow on `pull_request_target` in a public
-repository unless an Actions policy allows the event. The repository has one, named "Allow
-pull_request_target for the auto-merge workflow", under Settings, Actions, Policies. It allows the event
-for `automerge.yaml` and for no other file. Two things follow:
-
--   **`automerge.yaml` never runs code from a pull request.** On this event a pull request from a fork
-    starts the workflow with the token. The file that runs is the one on `main`, and it does not check out
-    the pull request.
--   **If a run of `automerge.yaml` ends in a startup failure, look at the policy first.** That is how a run
-    ends when its event is not allowed. Another workflow that needs `pull_request_target` is not covered by
-    the policy.
-
-To move to a newer release of an action, look up the commit of its tag, and change the commit and the
-comment together:
+A workflow names each action that it uses by a commit, with the version in a comment, because a tag can be
+moved to other code and a commit cannot. The image that `autoupdate.yaml` runs is named by its digest for
+the same reason. To move to a newer release, change the commit and the comment together:
 
 ```bash
 gh api repos/actions/checkout/commits/v5.1.0 --jq .sha
 ```
+
+`autoupdate.yaml` and `automerge.yaml` are given a personal access token. `automerge.yaml` gives it to no
+action, and turns on auto-merge by calling `gh` itself. It runs on `pull_request_target`, because a pull
+request from Dependabot is given no secrets under `pull_request`. On that event a pull request from a fork
+starts it with the token, so it never checks out the pull request: the file that runs is the one on `main`.
+A public repository starts a workflow on that event only where an Actions policy allows it. The one under
+Settings, Actions, Policies allows it for `automerge.yaml` alone, so a run of it that ends in a startup
+failure points to the policy first.
 
 ## Working on the documentation
 
