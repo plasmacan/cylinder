@@ -182,7 +182,7 @@ def extras_of(text):
 
 def codes_of(text):
     """Return the codes in the value of --ignore. One that no finding has is refused, so a slip is seen."""
-    codes = tuple(filter(None, text.split(",")))
+    codes = tuple(filter(None, (code.strip() for code in text.split(","))))
     unknown = [code for code in codes if code not in CODES]
     if unknown:
         message = f"no finding has the code {unknown[0]!r}; the codes are {', '.join(CODES)}"
@@ -468,12 +468,17 @@ def parent_of(path, levels):
 
 
 def from_here(path):
-    """Return a path from the working directory, as the command prints paths, or an absolute one where there is none."""
+    """Return a path as the command prints it: from the working directory where it is beneath it, and whole
+    where it is not. A relative path stays relative, as it was given.
+    """
+    if not os.path.isabs(path):
+        return os.path.normpath(path)
     try:
-        return os.path.relpath(path)
+        relative = os.path.relpath(path)
     # windows has no path from one drive to another
     except ValueError:
-        return os.path.abspath(path)
+        return path
+    return path if relative == os.pardir or relative.startswith(os.pardir + os.sep) else relative
 
 
 def extras_value(node, tree):
@@ -1074,8 +1079,10 @@ def statements_after_a_call(nodes):
 def end_of(body):
     """Return the statement that a block can end on without leaving its function, or None if none is known.
 
-    Only the shape of the code is read, and only an if and a with are looked into. A call is taken to
-    leave the function, as abort() does, and so is a statement of any kind that is not named here.
+    Only the shape of the code is read. A loop can finish, and a try can end where its body or a handler
+    does, and a match where a case does or where none matches. A call is taken to leave the function, as
+    abort() does, unless it is the logger's, the response's or print(), and so is a statement of any kind
+    that is not named here.
     """
     last = body[-1]
     match last:
@@ -1085,11 +1092,78 @@ def end_of(body):
             return end_of(last.body) or end_of(last.orelse)
         case ast.With() | ast.AsyncWith():
             return end_of(last.body)
-        case ast.Expr(value=ast.Call() | ast.Await()):
-            return None
+        case ast.For() | ast.AsyncFor() | ast.While():
+            return loop_end(last)
+        case ast.Try() | ast.TryStar():
+            return try_end(last)
+        case ast.Match(cases=cases):
+            ends = [end_of(case.body) for case in cases]
+            return next(filter(None, ends), None) or (None if any(map(matches_all, cases)) else last)
+        case ast.Expr(value=ast.Call() as call) | ast.Expr(value=ast.Await(value=ast.Call() as call)):
+            return last if returns_to_caller(call) else None
         case ast.Assign() | ast.AugAssign() | ast.AnnAssign() | ast.Expr() | ast.Pass():
             return last
     return None
+
+
+def loop_end(loop):
+    """Return the loop where the code after it can run, or where its else can end, or None.
+
+    A loop finishes when what it goes through runs out, or its test is false, and then its else runs. A
+    break goes past the else, and while True ends only by a break.
+    """
+    if breaks(loop):
+        return loop
+    if isinstance(loop, ast.While) and isinstance(loop.test, ast.Constant) and loop.test.value:
+        return None
+    return end_of(loop.orelse) if loop.orelse else loop
+
+
+def breaks(loop):
+    """Return True if a loop's body has a break of its own, and not of a loop or a def inside it."""
+    todo = list(loop.body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.Break):
+            return True
+        inner = (
+            ast.For,
+            ast.AsyncFor,
+            ast.While,
+            ast.FunctionDef,
+            ast.AsyncFunctionDef,
+            ast.Lambda,
+            ast.ClassDef,
+        )
+        if not isinstance(node, inner):
+            todo.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def try_end(statement):
+    """Return where a try can end: its body, then its else, or a handler. A finally that leaves ends none."""
+    if statement.finalbody and end_of(statement.finalbody) is None:
+        return None
+    body = end_of(statement.body)
+    if body and statement.orelse:
+        body = end_of(statement.orelse)
+    return next(filter(None, [body, *(end_of(handler.body) for handler in statement.handlers)]), None)
+
+
+def matches_all(case):
+    """Return True if a case of a match takes whatever is matched: case _, or a name with no guard."""
+    return case.guard is None and isinstance(case.pattern, ast.MatchAs) and case.pattern.pattern is None
+
+
+def returns_to_caller(call):
+    """Return True if a call is sure to return: one of the logger's or the response's, or print()."""
+    func = call.func
+    while isinstance(func, ast.Attribute):
+        func = func.value
+    if not isinstance(func, ast.Name):
+        return False
+    # print() itself, or a method of the logger or of the response, as logger.info() or response.headers.add()
+    return func.id == "print" if func is call.func else func.id in ("logger", "response")
 
 
 def body_findings(path, root, is_first):
@@ -1169,6 +1243,12 @@ def answer_findings(path, function):
         match node:
             case ast.Return(value=value) if is_text(value):
                 message = "returns a body without abort(), so the page still runs, and its body takes this one's place"
+                yield warning("answer", path, message, node.lineno)
+            case (
+                ast.Assign(targets=[ast.Attribute(value=ast.Name(id="response"), attr="data")])
+                | ast.Call(func=ast.Attribute(value=ast.Name(id="response"), attr="set_data"))
+            ):
+                message = "puts a body on the response without abort(), so the page still runs, and its body takes this one's place"
                 yield warning("answer", path, message, node.lineno)
             case ast.Assign(
                 targets=[ast.Attribute(attr="status_code")], value=ast.Constant(value=int() as status)
@@ -1310,12 +1390,42 @@ def cache_findings(path, role, function, asked):
             message = "sets a Cache-Control that lets errors and redirects be stored too: check response.status_code"
             yield warning("cache", path, message, lines[0])
     elif role[0] in ("page", "tree"):
-        later = sorted(node.lineno for node in own if is_abort(node) and node.lineno > lines[0])
+        first = min((node for node in own if lets_store(node)), key=lambda node: node.lineno)
+        later = abort_after(function, first)
         if later:
             message = (
-                f"sets a Cache-Control before the abort() on line {later[0]}, which keeps it on the error"
+                f"sets a Cache-Control before the abort() on line {later}, which keeps it on the error"
             )
             yield warning("cache", path, message, lines[0])
+
+
+def abort_after(function, node):
+    """Return the line of an abort() that can run after a node of a function, or None.
+
+    The statements after the one that holds the node, in its block, run up to a return or a raise. Where
+    none of them leaves, an abort() on any later line can run too.
+    """
+    blocks = {
+        id(statement): (block, index)
+        for each in ast.walk(function)
+        for name in ("body", "orelse", "finalbody")
+        if isinstance(block := getattr(each, name, None), list)
+        for index, statement in enumerate(block)
+    }
+    holders = [each for each in ast.walk(function) if id(each) in blocks and node in ast.walk(each)]
+    block, index = blocks[id(min(holders, key=lambda each: len(list(ast.walk(each)))))]
+    for statement in block[index + 1 :]:
+        aborts = sorted(each.lineno for each in ast.walk(statement) if is_abort(each))
+        if aborts:
+            return aborts[0]
+        if isinstance(statement, (ast.Return, ast.Raise)):
+            return None
+    later = sorted(
+        each.lineno
+        for each in own_nodes(function)
+        if is_abort(each) and each.lineno > block[-1].end_lineno
+    )
+    return later[0] if later else None
 
 
 def lets_store(node):

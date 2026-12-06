@@ -751,6 +751,18 @@ RETURN_MISTAKES = {
     'def main(response):\n    """Says what it does, and does nothing."""\n': 2,
     "def main(response): yield response\n": 1,
     "def main(response): yield from ()\n": 1,
+    # a loop that finishes, a try whose handler does, a match that nothing matches, and a call of the logger
+    "def main(request):\n    for each in ('a',):\n        if request.args:\n            return each\n": 2,
+    "def main(request, response):\n    while request.args:\n        return response\n": 2,
+    "def main(response):\n    while True:\n        break\n": 2,
+    "def main(request, response):\n    for each in (1,):\n        if not request.args:\n            break\n    else:\n"
+    "        return response\n": 2,
+    "async def main(response, ready):\n    await ready\n": 2,
+    "def main(request, response, logger):\n    try:\n        return response if request.args else int('x')\n"
+    "    except ValueError:\n        logger.warning('no')\n": 5,
+    "def main(request):\n    match request.args.get('x'):\n        case '1':\n            return 'one'\n": 2,
+    "def main(response, logger):\n    response.data = 'x'\n    logger.info('done')\n": 3,
+    "def main(response):\n    for each in (1,):\n        pass\n": 2,
 }
 
 
@@ -771,7 +783,16 @@ def test_main_that_can_return_none_is_an_error(site, source):
         "def main(response, abort):\n    abort(404)\n",
         "def main(response):\n    raise LookupError('nothing')\n",
         "def main(response):\n    try:\n        return response\n    finally:\n        pass\n",
-        "def main(response):\n    for each in ():\n        pass\n",
+        "def main(response):\n    for each in (1,):\n        pass\n    else:\n        return response\n",
+        "def main(response):\n    while True:\n        return response\n",
+        "def main(response):\n    match response.status_code:\n        case status:\n            return response\n",
+        "def main(response):\n    try:\n        return response\n    except ValueError:\n        raise\n",
+        "def main(response):\n    for each in (1,):\n        for other in (2,):\n            break\n    else:\n"
+        "        return response\n",
+        "def main(response, abort, logger):\n    try:\n        logger.info('x')\n    finally:\n        abort(500)\n",
+        "def main(response, handlers):\n    handlers['done'](response)\n",
+        "def main(response):\n    try:\n        number = int('1')\n    except ValueError:\n        return 'no'\n"
+        "    else:\n        return response\n",
         "def main(response):\n    def helper():\n        return None\n    helper()\n    return response\n",
         "def main(response):\n    helper = lambda: None\n    return helper() or response\n",
         "async def main(response, pool):\n    await pool.close()\n",
@@ -1130,6 +1151,18 @@ def test_handler_file_inside_the_directory_that_it_is_named_for_is_a_warning(sit
     assert (site.status("/admin/reports"), site.status("/admin/admin")) == (200, 403)
 
 
+def test_early_hook_that_puts_a_body_on_the_response_without_abort_is_a_warning(site):
+    puts = (
+        "def main(request, response):\n    if request.args:\n        response.data = 'Sign in first'\n"
+        "    else:\n        response.set_data(b'Sign in')\n    return response\n"
+    )
+    site.write({"site.page.get.py": 'def main(response):\n    return "secret"\n', "site.hook.early.py": puts})
+
+    assert site.check() == (0, [("site.hook.early.py", 3, "warning", "answer"), ("site.hook.early.py", 5, "warning", "answer")])
+    client = site.client()
+    assert (client.get("/?x=1").data, client.get("/").data) == (b"secret", b"secret")
+
+
 def test_bytecode_that_python_caches_among_the_pages_is_left_out(site):
     # as python -m compileall leaves it
     site.write(["site.page.get.py", "site/users/{user_id}.page.get.py", "site/helpers.page.get.py"])
@@ -1227,6 +1260,8 @@ def test_cache_control_that_an_error_keeps_is_a_warning(site):
         "        abort(404)\n    return response\n",
         "site/b.page.get.py": 'def main(response):\n    response.headers.set("Cache-Control", "no-store")\n    return response\n',
         "site/c.page.get.py": "def main(response):\n    response.cache_control.public = True\n    return response\n",
+        "site/d.page.get.py": "def main(request, response, abort):\n    if request.args:\n        response.cache_control.max_age = 60\n"
+        "        response.data = 'x'\n        return response\n    abort(404)\n",
         # an error handler says for itself how long its error may be kept
         "site.404.py": "def main(response):\n    response.cache_control.max_age = 60\n    return response\n",
     })
@@ -1234,7 +1269,7 @@ def test_cache_control_that_an_error_keeps_is_a_warning(site):
     assert site.check() == (0, [("site.hook.late.py", 2, "warning", "cache"), ("site/a.page.get.py", 2, "warning", "cache")])
     client = site.client()
     assert client.get("/a?x=1").headers["Cache-Control"] == "public, max-age=600"
-    assert [client.get(url).status_code for url in ("/a", "/b", "/c")] == [200, 200, 200]
+    assert [client.get(url).status_code for url in ("/a", "/b", "/c", "/d?x=1")] == [200, 200, 200, 200]
 
     # a late hook that looks at the status first
     site.write({"site.hook.late.py": "def main(response):\n    if response.status_code == 200:\n        response.cache_control.public = True\n    return response\n"})
@@ -1242,6 +1277,8 @@ def test_cache_control_that_an_error_keeps_is_a_warning(site):
     assert site.check() == (0, [("site/a.page.get.py", 2, "warning", "cache")])
     assert "public" not in client.get("/a?x=1").headers.get("Cache-Control", "")
     assert "public" in client.get("/c").headers["Cache-Control"]
+    # the abort() of a page that sets its Cache-Control only where it returns, which the 404 handler answers
+    assert client.get("/d").status_code == 404
 
 
 def test_async_def_where_a_plain_function_is_needed_is_an_error(site):
@@ -1296,6 +1333,7 @@ def test_ignored_code_is_left_out_of_the_findings_and_of_the_exit_status(site):
 
     assert site.check()[0] == 1
     assert site.check("--ignore", "return") == (0, [("site.402.py", 0, "warning", "error-status")])
+    assert site.check("--ignore", " return , error-status") == (0, [])
     assert site.command("check", "site", "--ignore", "return,error-status,") == (
         0,
         "Read 2 handler files of site.\nFound nothing wrong.\n",
@@ -1358,6 +1396,17 @@ def test_webapp_with_no_path_from_the_working_directory_is_printed_with_its_whol
     status, printed = site.command("check", "main.py")
 
     assert (status, printed.splitlines()[0]) == (0, f"Read 1 handler file of {(site.directory / 'webapps' / 'site').as_posix()}.")
+
+
+def test_webapp_outside_the_working_directory_is_printed_with_its_whole_path(site, monkeypatch):
+    webapps = site.directory / "srv" / "webapps"
+    script = app_script(f'def app_map(request):\n    return {str(webapps)!r}, "site"')
+    site.write({"srv/webapps/site.page.get.py": RETURNS, "project/main.py": script})
+    monkeypatch.chdir(site.directory / "project")
+
+    status, printed = site.command("check", "main.py")
+
+    assert (status, printed.splitlines()[0]) == (0, f"Read 1 handler file of {(webapps / 'site').as_posix()}.")
 
 
 def test_file_that_cannot_be_read_exits_with_2_and_says_which(site, monkeypatch):

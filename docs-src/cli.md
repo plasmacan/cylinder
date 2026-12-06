@@ -106,8 +106,8 @@ that is meant can be left out with `--ignore`.
 -   **`body`**. Code that runs before the page reads the request body without
     [opting in](handlers.md#when-a-hook-or-an-error-handler-needs-the-body). An error in `app_map()` and an
     early hook, and a warning in a late hook or an error handler.
--   **`answer`**, a warning. An early hook returns a body or sets an error status without `abort()`, so the
-    page runs all the same.
+-   **`answer`**, a warning. An early hook returns a body, puts one on the response, or sets a status of
+    300 or more without `abort()`, so the page runs all the same.
 -   **`redirect`**, an error. `abort()` with a redirect's status and no URL.
 -   **`location`**, a warning. A redirect to a path that no page serves, such as one that ends in a slash.
 -   **`open-redirect`**, a warning. A redirect to a location taken from the request, which
