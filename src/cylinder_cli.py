@@ -1443,7 +1443,8 @@ def abort_after(function, node):
 
     What can run after the statement that holds the node, before its block is done with, is looked at:
     see runs_after(). Where the block does not leave the function, so are the statements after the
-    statement that holds the block, and so on out to the body of the function.
+    statement that holds the block, or after the loop that a break or a continue goes on from, and so on
+    out to the body of the function. A loop that is continued can run out, and so into its else.
     """
     parents = {
         id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)
@@ -1453,30 +1454,46 @@ def abort_after(function, node):
         statement = parents[id(statement)]
     while statement is not function:
         holder = parents[id(statement)]
-        reached, leaves_function = runs_after(statement, holder, parents)
+        reached, end = runs_after(statement, holder, parents)
+        statement = goes_on_from(holder, end, parents)
+        if isinstance(end, ast.Continue):
+            reached += statement.orelse
         aborts = sorted(inner.lineno for each in reached for inner in ast.walk(each) if is_abort(inner))
-        if aborts or leaves_function:
+        if aborts or isinstance(end, (ast.Return, ast.Raise)):
             return aborts[0] if aborts else None
-        # a handler of a try and a case of a match are left by the statement that holds them
-        statement = (
-            parents[id(holder)] if isinstance(holder, (ast.ExceptHandler, ast.match_case)) else holder
-        )
     return None
 
 
-def runs_after(statement, holder, parents):
-    """Return (reached, leaves): what can run after a statement before its block is done with, and whether
-    the block leaves the function on the way.
+def goes_on_from(holder, end, parents):
+    """Return the statement after which the code goes on, once a block of holder has ended with end.
 
-    The statements after it in its block run, up to a return or a raise. So do the handlers of a try whose
+    That is the loop around it after a break or a continue, the try or the match of a handler or a case,
+    and holder itself otherwise.
+    """
+    if isinstance(end, (ast.Break, ast.Continue)):
+        while not isinstance(holder, LOOPS):
+            holder = parents[id(holder)]
+        return holder
+    return parents[id(holder)] if isinstance(holder, (ast.ExceptHandler, ast.match_case)) else holder
+
+
+def runs_after(statement, holder, parents):
+    """Return (reached, end): what can run after a statement before its block is done with, and the return,
+    raise, break or continue that ends the block on the way, or None.
+
+    The statements after it in its block run, up to the first of those. So do the handlers of a try whose
     body it is, which an error in the rest of the body leads to, and the finally of a try, which runs
-    however its body, its else or a handler ends. Where the block does not leave, the else of a loop or of a
+    however its body, its else or a handler ends. Where nothing ends the block, the else of a loop or of a
     try whose body it is runs too. The other branches of an if or of a match do not.
     """
     blocks = (getattr(holder, name, None) or [] for name in ("body", "orelse", "finalbody"))
     block = next(block for block in blocks if any(each is statement for each in block))
     rest = block[[id(each) for each in block].index(id(statement)) + 1 :]
-    ends = [index for index, each in enumerate(rest) if isinstance(each, (ast.Return, ast.Raise))]
+    ends = [
+        index
+        for index, each in enumerate(rest)
+        if isinstance(each, (ast.Return, ast.Raise, ast.Break, ast.Continue))
+    ]
     reached = rest[: ends[0] + 1] if ends else rest
     if isinstance(holder, TRIES) and block is holder.body:
         reached += holder.handlers
@@ -1486,7 +1503,7 @@ def runs_after(statement, holder, parents):
         reached += parents[id(holder)].finalbody
     if not ends and (isinstance(holder, LOOPS) or isinstance(holder, TRIES) and block is holder.body):
         reached += holder.orelse
-    return reached, bool(ends)
+    return reached, rest[ends[0]] if ends else None
 
 
 def lets_store(node):
