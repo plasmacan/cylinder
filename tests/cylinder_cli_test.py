@@ -986,6 +986,53 @@ def test_state_at_the_top_of_a_handler_file_is_a_warning_since_it_starts_again_o
     assert client.get("/").data == client.get("/").data == b"2"
 
 
+def test_handler_file_inside_the_directory_that_it_is_named_for_is_a_warning(site):
+    site.write({
+        # each of these is meant for the URL of its directory, and is one segment too deep
+        "site/site.page.get.py": RETURNS,
+        "site/users/users.page.get.py": RETURNS,
+        "site/admin/admin.hook.early.py": "def main(abort): abort(403)\n",
+        "site/admin/reports.page.get.py": RETURNS,
+        # and these have no name before the kind of file
+        "site/blog/page.get.py": RETURNS,
+        "site/api/404.py": RETURNS,
+        # beside its directory, as the files of /shop go
+        "site/shop.page.get.py": RETURNS,
+        "site/shop/cart.page.get.py": RETURNS,
+    })
+
+    status, printed = site.command("check", "site")
+
+    assert (status, [(m["path"], m["code"]) for m in FINDING.finditer(printed)]) == (
+        0,
+        [
+            ("site/admin/admin", "inside"),
+            ("site/api/404.py", "filename"),
+            ("site/blog/page.get.py", "filename"),
+            ("site/site", "inside"),
+            ("site/users/users", "inside"),
+        ],
+    )
+    assert (
+        "site/admin/admin: warning: names /admin/admin, and not /admin: the files of /admin go beside the "
+        "directory admin, so its hook runs for /admin/admin alone [inside]" in printed
+    )
+    assert (
+        "site/blog/page.get.py: warning: has no name, so it never runs: the file for /blog is blog.page.get.py, "
+        "beside the directory blog [filename]" in printed
+    )
+    assert [site.status(url) for url in ("/", "/site", "/users", "/users/users", "/blog", "/shop/cart")] == [
+        404,
+        200,
+        404,
+        200,
+        404,
+        200,
+    ]
+    # the hook guards none of the section that it was meant for
+    assert (site.status("/admin/reports"), site.status("/admin/admin")) == (200, 403)
+
+
 def test_page_named_index_is_a_warning_since_it_serves_a_url_of_its_own(site):
     site.write(["site/docs/index.page.get.py", "site/index.html"])
 
