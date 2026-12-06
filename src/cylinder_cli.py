@@ -1455,7 +1455,7 @@ def abort_after(function, node):
     while statement is not function:
         holder = parents[id(statement)]
         reached, end = runs_after(statement, holder, parents)
-        statement = goes_on_from(holder, end, parents)
+        statement = goes_on_from(statement, holder, end, parents)
         if isinstance(end, ast.Continue):
             reached += statement.orelse
         aborts = sorted(inner.lineno for each in reached for inner in ast.walk(each) if is_abort(inner))
@@ -1464,16 +1464,19 @@ def abort_after(function, node):
     return None
 
 
-def goes_on_from(holder, end, parents):
-    """Return the statement after which the code goes on, once a block of holder has ended with end.
+def goes_on_from(statement, holder, end, parents):
+    """Return the statement after which the code goes on, once the block of holder that holds statement has
+    ended with end.
 
     That is the loop around it after a break or a continue, the try or the match of a handler or a case,
-    and holder itself otherwise.
+    and holder itself otherwise. A break or a continue in the else of a loop is one of the loop around that.
     """
     if isinstance(end, (ast.Break, ast.Continue)):
-        while not isinstance(holder, LOOPS):
-            holder = parents[id(holder)]
-        return holder
+        is_else = isinstance(holder, LOOPS) and any(each is statement for each in holder.orelse)
+        loop = parents[id(holder)] if is_else else holder
+        while not isinstance(loop, LOOPS):
+            loop = parents[id(loop)]
+        return loop
     return parents[id(holder)] if isinstance(holder, (ast.ExceptHandler, ast.match_case)) else holder
 
 
