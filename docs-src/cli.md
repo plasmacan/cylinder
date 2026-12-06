@@ -201,8 +201,9 @@ repos:
 ```
 
 It runs on every commit, and prints what it finds even when it passes: an error stops the commit, and a
-warning does not. To check another script, or an OpenAPI document too, give the hook `args`, as
-`args: [--openapi, openapi.json]`.
+warning does not. It reads the app's folders as they are, with files that git does not track yet, so
+`SKIP=cylinder-check git commit` makes a commit without it while a new file is half written. To check
+another script, or an OpenAPI document too, give the hook `args`, as `args: [--openapi, openapi.json]`.
 
 pre-commit installs the hook for the Python that pre-commit itself runs on. Where the app is written for a
 newer one, give the hook that one, as `language_version: python3.14`, so that its files compile. Move `rev`
