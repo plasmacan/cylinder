@@ -1,0 +1,72 @@
+"""Sends a request on to the old site, and its answer back: all that no page of Cylinder's serves yet."""
+
+import functools
+import http.client
+from urllib.parse import quote, urlsplit
+from wsgiref.util import is_hop_by_hop
+
+# What a path may hold as it is, by RFC 3986. quote() writes anything else as %XX.
+IN_A_PATH = "/:@!$&'()*+,;="
+# what a client says of the proxies before it, which is said afresh here
+FORWARDED = ("forwarded", "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host")
+# what the server in front of Cylinder writes into each answer itself, which the old site's would double
+SERVERS_OWN = ("date", "server")
+
+
+def connect(url):
+    """Return a function that opens a connection to the old site, at a URL such as http://127.0.0.1:8081.
+
+    An old site that takes more than 60 seconds to let it connect, or to send the next piece of an answer, is
+    a 502.
+    """
+    parts = urlsplit(url)
+    kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    return functools.partial(kind, parts.netloc, timeout=60)
+
+
+def forward(request, response, abort, logger, old_site):
+    """Ask the old site what the request asks, and answer with what it answers."""
+    # request.path has its %XX decoded: a %3F in it is a ? again, which would start the query
+    url = quote(request.path, safe=IN_A_PATH)
+    if request.query_string:
+        url += "?" + request.query_string.decode("latin-1")
+    headers = http.client.HTTPMessage()  # headers in order, where a name can come more than once
+    for name, value in for_the_next_hop(request.headers.items()):
+        if name.lower() not in FORWARDED:
+            headers[name] = value
+    headers["X-Forwarded-For"] = request.remote_addr
+    headers["X-Forwarded-Proto"] = request.scheme
+    headers["X-Forwarded-Host"] = request.host
+    connection = old_site()
+    try:
+        # a redirect is not followed: it goes back to the browser
+        connection.request(request.method, url, body=request.get_data() or None, headers=headers)
+        answer = connection.getresponse()
+    except (OSError, http.client.HTTPException) as error:
+        connection.close()
+        logger.warning("The old site did not answer: %s", error)
+        abort(502)
+    # the old site's headers, and no others, each of them: a page can set several cookies
+    response.status_code = answer.status
+    response.headers.clear()
+    for name, value in for_the_next_hop(answer.getheaders()):
+        if name.lower() not in SERVERS_OWN:
+            response.headers.add(name, value)
+    # sent on as it comes, compressed if it was, and the connection is closed once the answer has been sent
+    response.response = iter(lambda: answer.read1(65536), b"")
+    response.call_on_close(connection.close)
+    return response
+
+
+def for_the_next_hop(pairs):
+    """Return the headers that go on: none that is about one connection, by its name or as Connection names it."""
+    pairs = list(pairs)
+    named = {
+        part.strip().lower()
+        for name, value in pairs
+        if name.lower() == "connection"
+        for part in value.split(",")
+    }
+    return [
+        (name, value) for name, value in pairs if not is_hop_by_hop(name) and name.lower() not in named
+    ]

@@ -19,6 +19,7 @@ Table Of Contents
     composition
     json-apis
     large-applications
+    migrating
     testing
     cli
     operations
