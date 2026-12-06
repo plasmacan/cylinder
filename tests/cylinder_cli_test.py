@@ -493,6 +493,15 @@ def test_app_map_that_get_app_is_given_by_name_is_the_one_read(site):
     assert site.served("main.py", "/") == 200
 
 
+def test_app_map_that_can_end_once_its_loop_runs_out_is_a_warning(site):
+    define = 'def app_map(request):\n    for host in ("localhost",):\n        if request.host == host:\n            return HERE, "site"'
+    site.write({"site.page.get.py": RETURNS, "app.py": app_script(define)})
+
+    assert site.check(app="app.py") == (0, [("app.py", 9, "warning", "app-map")])
+    # a host that the loop does not find runs it out, and app_map() returns None: a 500
+    assert (site.served("app.py", "/"), site.served("app.py", "/", base_url="http://example.com")) == (200, 500)
+
+
 APP_MAP_MISTAKES = {
     # each is a 500 for every request, or for the requests that the second value of each sends
     'def app_map(request):\n    return "webapps/site"': (9, "returns 'webapps/site', and not (site_dir"),
@@ -751,17 +760,23 @@ RETURN_MISTAKES = {
     'def main(response):\n    """Says what it does, and does nothing."""\n': 2,
     "def main(response): yield response\n": 1,
     "def main(response): yield from ()\n": 1,
-    # a loop that finishes, a try whose handler does, a match that nothing matches, and a call of the logger
+    # a try whose handler finishes, with a finally that does too, a match that nothing matches, a call of the logger
+    "async def main(response, ready):\n    await ready\n": 2,
+    "def main(request, response, logger):\n    try:\n        return response if request.args else int('x')\n"
+    "    except ValueError:\n        logger.warning('no')\n": 5,
+    "def main(request, response, logger):\n    try:\n        return response if request.args else int('x')\n"
+    "    except ValueError:\n        logger.warning('no')\n    finally:\n        dict.clear({})\n": 5,
+    "def main(request):\n    match request.args.get('x'):\n        case '1':\n            return 'one'\n": 2,
+    "def main(response, logger):\n    response.data = 'x'\n    logger.info('done')\n": 3,
+}
+
+# Each ends where its loop runs out, which a loop that returns or raises on its last turn never does.
+LOOP_ENDS = {
     "def main(request):\n    for each in ('a',):\n        if request.args:\n            return each\n": 2,
     "def main(request, response):\n    while request.args:\n        return response\n": 2,
     "def main(response):\n    while True:\n        break\n": 2,
     "def main(request, response):\n    for each in (1,):\n        if not request.args:\n            break\n    else:\n"
     "        return response\n": 2,
-    "async def main(response, ready):\n    await ready\n": 2,
-    "def main(request, response, logger):\n    try:\n        return response if request.args else int('x')\n"
-    "    except ValueError:\n        logger.warning('no')\n": 5,
-    "def main(request):\n    match request.args.get('x'):\n        case '1':\n            return 'one'\n": 2,
-    "def main(response, logger):\n    response.data = 'x'\n    logger.info('done')\n": 3,
     "def main(response):\n    for each in (1,):\n        pass\n": 2,
 }
 
@@ -775,6 +790,28 @@ def test_main_that_can_return_none_is_an_error(site, source):
         assert site.status("/") == 500
         # the other branch of an if runs too, so that every line of the file has run
         assert site.status("/?x=1") in (200, 500)
+
+
+@pytest.mark.parametrize("source", LOOP_ENDS)
+def test_main_that_can_return_none_once_its_loop_runs_out_is_a_warning(site, source):
+    site.write({"site.page.get.py": source})
+
+    assert site.check() == (0, [("site.page.get.py", LOOP_ENDS[source], "warning", "return")])
+    assert site.status("/") == 500
+    assert site.status("/?x=1") in (200, 500)
+
+
+def test_loop_that_raises_on_its_last_turn_is_no_error(site):
+    # the loop never runs out, which is the point, so coverage is told not to wait for it to
+    retries = (
+        "def main(request, logger):\n    for attempt in range(2):  # pragma: no branch\n        try:\n"
+        "            return str(int(request.args['n']))\n        except (KeyError, ValueError):\n"
+        "            logger.warning('attempt %d failed', attempt)\n            if attempt == 1:\n                raise\n"
+    )
+    site.write({"site.page.get.py": retries})
+
+    assert site.check() == (0, [("site.page.get.py", 2, "warning", "return")])
+    assert (site.status("/?n=1"), site.status("/")) == (200, 400)
 
 
 @pytest.mark.parametrize(
@@ -1262,23 +1299,56 @@ def test_cache_control_that_an_error_keeps_is_a_warning(site):
         "site/c.page.get.py": "def main(response):\n    response.cache_control.public = True\n    return response\n",
         "site/d.page.get.py": "def main(request, response, abort):\n    if request.args:\n        response.cache_control.max_age = 60\n"
         "        response.data = 'x'\n        return response\n    abort(404)\n",
+        # set in the else of an if, with the abort() in the if, or in a case of a match: neither can follow it
+        "site/e.page.get.py": "def main(request, response, abort):\n    if not request.args:\n        abort(404)\n    else:\n"
+        "        response.cache_control.max_age = 60\n        response.data = 'x'\n    return response\n",
+        "site/h.page.get.py": "def main(request, response, abort):\n    match request.args.get('k'):\n        case 'a':\n"
+        "            response.cache_control.max_age = 60\n            response.data = 'a'\n        case _:\n"
+        "            abort(404)\n    return response\n",
+        # set in a handler of a try, after which only its return comes
+        "site/i.page.get.py": "def main(request, response):\n    try:\n        response.data = request.args['k']\n"
+        "    except KeyError:\n        response.cache_control.max_age = 60\n        response.data = 'none'\n    return response\n",
+        # the second Cache-Control, which an abort() can follow
+        "site/f.page.get.py": "def main(request, response, abort):\n    if request.args.get('fresh'):\n"
+        "        response.cache_control.max_age = 600\n        return response\n    response.cache_control.max_age = 60\n"
+        "    if request.args.get('missing'):\n        abort(404)\n    return response\n",
+        "site/j.page.get.py": "def main(request, response, abort):\n    response.headers.set('Cache-Control', 'public, max-age=60')\n"
+        "    if request.args:\n        abort(404)\n    return response\n",
+        # set in the body of a try, whose handler an error in the body leads to
+        "site/g.page.get.py": "def main(request, response, abort):\n    try:\n        response.cache_control.max_age = 60\n"
+        "        response.data = request.args['k']\n    except KeyError:\n        abort(404)\n    return response\n",
         # an error handler says for itself how long its error may be kept
         "site.404.py": "def main(response):\n    response.cache_control.max_age = 60\n    return response\n",
     })
 
-    assert site.check() == (0, [("site.hook.late.py", 2, "warning", "cache"), ("site/a.page.get.py", 2, "warning", "cache")])
+    kept = [
+        ("site/a.page.get.py", 2, "warning", "cache"),
+        ("site/f.page.get.py", 5, "warning", "cache"),
+        ("site/g.page.get.py", 3, "warning", "cache"),
+        ("site/j.page.get.py", 2, "warning", "cache"),
+    ]
+    assert site.check() == (0, [("site.hook.late.py", 2, "warning", "cache"), *kept])
     client = site.client()
     assert client.get("/a?x=1").headers["Cache-Control"] == "public, max-age=600"
     assert [client.get(url).status_code for url in ("/a", "/b", "/c", "/d?x=1")] == [200, 200, 200, 200]
+    pages = ("/e?x=1", "/e", "/h?k=a", "/h", "/i?k=a", "/i", "/f?fresh=1", "/f?missing=1", "/f", "/g?k=a", "/g", "/j", "/j?x=1")
+    assert [client.get(url).status_code for url in pages] == [200, 404, 200, 404, 200, 200, 200, 404, 200, 200, 404, 200, 404]
 
     # a late hook that looks at the status first
     site.write({"site.hook.late.py": "def main(response):\n    if response.status_code == 200:\n        response.cache_control.public = True\n    return response\n"})
 
-    assert site.check() == (0, [("site/a.page.get.py", 2, "warning", "cache")])
+    assert site.check() == (0, kept)
     assert "public" not in client.get("/a?x=1").headers.get("Cache-Control", "")
     assert "public" in client.get("/c").headers["Cache-Control"]
     # the abort() of a page that sets its Cache-Control only where it returns, which the 404 handler answers
     assert client.get("/d").status_code == 404
+
+
+def test_cache_control_that_no_abort_follows_is_no_warning_in_a_main_that_falls_off(site):
+    site.write({"site.page.get.py": "def main(response):\n    response.cache_control.max_age = 60\n    response.data = 'x'\n"})
+
+    assert site.check() == (1, [("site.page.get.py", 3, "error", "return")])
+    assert site.status("/") == 500
 
 
 def test_async_def_where_a_plain_function_is_needed_is_an_error(site):
