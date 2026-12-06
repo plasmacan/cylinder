@@ -360,6 +360,26 @@ def test_app_is_cylinder_main_py_where_none_is_named(site):
         assert "no cylinder_main.py here: give the script that makes the app" in site.capsys.readouterr().err
 
 
+def test_extras_are_names_with_any_spaces_around_them_and_nothing_else(site):
+    site.write({"site.page.get.py": "def main(response, store, bell):\n    return response\n"})
+
+    assert site.check("--extras", " store , bell,") == (0, [])
+    with pytest.raises(SystemExit) as exit_of:
+        cylinder_cli.main(["check", "site", "--extras", "store,the-bell"])
+    assert exit_of.value.code == 2
+    assert "'the-bell' is not the name of a parameter" in site.capsys.readouterr().err
+
+
+def test_script_that_is_not_there_is_said_to_be_missing_and_not_taken_for_a_webapp(site):
+    site.write(["site.page.get.py"])
+
+    with pytest.raises(SystemExit) as exit_of:
+        cylinder_cli.main(["check", "cylindr_main.py"])
+
+    assert exit_of.value.code == 2
+    assert "there is no script cylindr_main.py" in site.capsys.readouterr().err
+
+
 def test_explain_with_a_file_where_the_method_goes_says_that_the_url_is_missing(site):
     site.write({"site.page.get.py": RETURNS, "cylinder_main.py": app_script(SITE_MAP)})
 
@@ -427,6 +447,21 @@ def test_directory_of_the_webapp_is_one_from_the_directory_of_the_script(site, m
     # served from the directory of the script, as a relative path is meant to be
     monkeypatch.chdir(site.directory / "project")
     assert site.served("project/main.py", "/") == 200
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        'pathlib.Path(__file__).parent.parent / "webapps", "shop"',
+        'os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "webapps"), "shop"',
+    ],
+)
+def test_directory_of_the_webapp_can_be_above_the_directory_of_the_script(site, written):
+    define = f"import os\n\n\ndef app_map(request):\n    return {written}"
+    site.write({"project/webapps/shop.page.get.py": RETURNS, "project/src/main.py": app_script(define)})
+
+    assert site.command("check", "project/src/main.py") == (0, "Read 1 handler file of project/webapps/shop.\nFound nothing wrong.\n")
+    assert site.served("project/src/main.py", "/") == 200
 
 
 APP_MAP_MISTAKES = {
@@ -1099,6 +1134,23 @@ def test_placeholder_used_as_a_number_is_a_warning_since_it_is_a_str(site):
     assert [site.status(url) for url in ("/users/7", "/pages/1", "/items/1")] == [200, 500, 200]
 
 
+def test_redirect_to_a_url_with_escapes_is_held_against_the_page_that_it_names(site):
+    site.write({"site/\u00fcber.page.get.py": RETURNS, "site/old.page.get.py": 'def main(abort):\n    abort(302, "/%C3%BCber?x=1")\n'})
+
+    assert site.check() == (0, [])
+    assert site.client().get("/old", follow_redirects=True).status_code == 200
+
+
+def test_redirect_with_no_url_among_other_arguments_is_an_error(site):
+    site.write({
+        "site.page.get.py": 'def main(abort):\n    abort(302, description="moved")\n',
+        "site/options.page.get.py": 'OPTIONS = {"location": "/"}\n\n\ndef main(abort):\n    abort(302, **OPTIONS)\n',
+    })
+
+    assert site.check() == (1, [("site.page.get.py", 2, "error", "redirect")])
+    assert (site.status("/"), site.status("/options")) == (500, 302)
+
+
 def test_redirect_to_where_no_page_is_or_to_where_the_request_says_is_a_warning(site):
     site.write({
         "site/new.page.get.py": RETURNS,
@@ -1402,6 +1454,9 @@ def test_paths_of_a_document_follow_the_path_of_its_first_server(site):
 
     assert site.check(*_document(site, paths, servers=[{"url": "https://example.com/api/"}, {"url": "/v2"}])) == (0, [])
     assert site.check(*_document(site, paths, servers=[]))[0] == 1
+    # relative to where the document is served, which is taken to be the root
+    assert site.check(*_document(site, paths, servers=[{"url": "./api"}])) == (0, [])
+    assert site.check(*_document(site, paths, servers=[{"url": "api"}])) == (0, [])
 
 
 def test_variables_in_the_url_of_a_server_have_their_default_values(site):
@@ -1495,6 +1550,18 @@ def test_status_of_a_hook_counts_only_for_the_methods_that_reach_it(site):
         "GET /api/users/{user_id}",
         "POST /api/users",
     ]
+
+
+def test_status_of_a_hook_counts_for_every_method_where_its_test_of_the_method_is_not_equality(site):
+    site.write(API).write({
+        "site/api.hook.early.py": 'def main(request, response, abort):\n    if request.method is "POST":\n'
+        "        abort(415)\n    return response\n",
+    })
+
+    status, printed = site.command("check", "site", *_document(site, {"/api/users": {"get": {}, "post": {}}}))
+
+    assert "GET /api/users can answer with 415" in printed
+    assert "POST /api/users can answer with 415" in printed
 
 
 def test_chat_example_and_its_document_have_nothing_wrong(site, monkeypatch):

@@ -129,7 +129,7 @@ def main(argv=None):
     )
     shared.add_argument(
         "--extras",
-        type=lambda names: frozenset(filter(None, names.split(","))),
+        type=extras_of,
         metavar="NAMES",
         help="the extra parameters that app_map() returns, as name,name, in place of what the script "
         "says: with it, a handler that asks for any other name is an error",
@@ -171,6 +171,15 @@ def main(argv=None):
     return int(any(finding.level == "error" for finding in findings))
 
 
+def extras_of(text):
+    """Return the names in the value of --extras, with any spaces around them. One that no parameter can have is refused."""
+    names = frozenset(filter(None, (name.strip() for name in text.split(","))))
+    unusable = sorted(name for name in names if not name.isidentifier())
+    if unusable:
+        raise argparse.ArgumentTypeError(f"{unusable[0]!r} is not the name of a parameter")
+    return names
+
+
 def codes_of(text):
     """Return the codes in the value of --ignore. One that no finding has is refused, so a slip is seen."""
     codes = tuple(filter(None, text.split(",")))
@@ -202,6 +211,8 @@ def scope_of(path, extras):
     """
     if os.path.isfile(path):
         site, read, abort_extra, findings = app_of(path)
+    elif path.endswith(".py") and not os.path.exists(path):
+        raise UsageError(f"there is no script {path}")
     else:
         site, read, abort_extra, findings = site_of(path), None, None, []
     placeholders = {
@@ -221,7 +232,9 @@ def shown(site, path):
     """
     if site is None or not path.startswith(f"{site.directory}{os.sep}"):
         return path
-    return os.path.join(site.given, path[len(site.directory) :].lstrip(os.sep)).replace(os.sep, "/")
+    inside = path[len(site.directory) :].lstrip(os.sep)
+    # normpath() takes out a "." that a directory such as Path(__file__).parent can start with
+    return os.path.normpath(os.path.join(site.given, inside)).replace(os.sep, "/")
 
 
 def report_of(scope, findings, command):
@@ -329,7 +342,7 @@ def returned_by(path, function, tree):
         written = path_value(site_dir, tree, here), path_value(name, tree, here)
         if None in written:
             raise UsageError(f"cannot tell from {path} which webapp app_map() returns: {INSTEAD}")
-        sites[os.path.join(os.path.dirname(path), written[0]), written[1]] = node.lineno
+        sites[os.path.normpath(os.path.join(os.path.dirname(path), written[0])), written[1]] = node.lineno
         named = extras_value(rest[0] if rest else None, tree)
         taken = sorted(set(OWN_PARAMETERS).intersection(named or ()))
         if taken:
@@ -404,7 +417,9 @@ def path_value(node, tree, here):
     """Return the str that a script writes out for a path or a name, or None where only running it would tell.
 
     here is the name of the script, which __file__ stands for, so that a relative path is one from the
-    directory of the script. A path is made of str, __file__, and what pathlib and os.path make of them.
+    directory of the script. A path is made of str, __file__, and what pathlib and os.path make of them. A
+    parent is the directory above, as it is for Path.parent, so that one of "main.py" is "." and the parent
+    of that is "..": os.path.dirname() of either would be "".
     """
     match node:
         case ast.Constant(value=str() as written):
@@ -419,7 +434,7 @@ def path_value(node, tree, here):
             | ast.Call(func=ast.Attribute(attr="dirname"), args=[inner])
         ):
             inner = path_value(inner, tree, here)
-            return None if inner is None else os.path.dirname(inner)
+            return None if inner is None else os.path.normpath(os.path.join(inner, os.pardir))
         case ast.Call(func=ast.Attribute(value=inner, attr="resolve" | "absolute"), args=[]):
             return path_value(inner, tree, here)
         case ast.BinOp(left=left, op=ast.Div(), right=right):
@@ -1101,13 +1116,16 @@ def abort_findings(scope, path, node, status, rest):
         else:
             message = f"abort({status}) is a 500: the abort_extra of get_app() gives it no class"
             yield error("abort-status", path, message, node.lineno)
-    elif not rest and not node.keywords:
+    # None is the name of **options, which may hold the location
+    elif location is None and all(each.arg for each in node.keywords):
         yield error("redirect", path, f"abort({status}) needs the URL to redirect to", node.lineno)
     elif from_request(location):
         message = f"abort({status}) sends the visitor where the request says, which can be another site"
         yield warning("open-redirect", path, message, node.lineno)
     elif isinstance(location, ast.Constant) and local_path.match(str(location.value)):
-        route = route_of(scope.site, "GET", re.split("[?#]", location.value)[0], scope.extras or ())
+        # a server routes the path with its escapes decoded, as explain_request() does
+        url_path = urllib.parse.unquote(re.split("[?#]", location.value)[0], errors="replace")
+        route = route_of(scope.site, "GET", url_path, scope.extras or ())
         if route.status == HTTPStatus.NOT_FOUND:
             message = f"redirects to {location.value}, which no page serves: a request for it is a 404"
             yield warning("location", path, message, node.lineno)
@@ -1471,7 +1489,8 @@ def operations_of(document):
         url = server["url"]
         for name, variable in server.get("variables", {}).items():
             url = url.replace(f"{{{name}}}", str(variable["default"]))
-        base = urllib.parse.urlsplit(url).path.rstrip("/")
+        # a relative URL is relative to where the document is served, which is taken to be the root
+        base = urllib.parse.urlsplit(urllib.parse.urljoin("/", url)).path.rstrip("/")
         return [
             (base + url_path, method, set(item[method].get("responses", ())))
             for url_path, item in content["paths"].items()
@@ -1527,8 +1546,8 @@ def aborted_for(node, method):
 def branches_for(test, method):
     """Return (body, orelse): whether each branch of an if with this test can run for a request of a method.
 
-    A test that names the methods as written, as request.method in ("POST", "PUT"), decides it, and so does
-    one that is joined to others with and. Any other test leaves both branches possible.
+    A test of equality that names the methods as written, as request.method in ("POST", "PUT"), decides it,
+    and so does one that is joined to others with and. Any other test leaves both branches possible.
     """
     match test:
         case ast.BoolOp(op=ast.And(), values=values):
@@ -1537,7 +1556,8 @@ def branches_for(test, method):
             left=ast.Attribute(value=ast.Name(id="request"), attr="method"), ops=[op], comparators=[named]
         ):
             names = named.elts if isinstance(named, (ast.Tuple, ast.List, ast.Set)) else [named]
-            if all(isinstance(name, ast.Constant) for name in names):
+            is_equality = isinstance(op, (ast.Eq, ast.NotEq, ast.In, ast.NotIn))
+            if is_equality and all(isinstance(name, ast.Constant) for name in names):
                 is_one = method in {name.value for name in names}
                 is_asked = isinstance(op, (ast.Eq, ast.In))
                 return is_one == is_asked, is_one != is_asked

@@ -19,9 +19,13 @@ def connect(url):
     """Return a function that opens a connection to the old site, at a URL such as http://127.0.0.1:8081.
 
     An old site that takes more than 60 seconds to let it connect, or to send the next piece of an answer, is
-    a 502.
+    a 502. The URL is the old site's address alone: each request goes to the path that it has here, so a path
+    of the old site's own would be lost.
     """
     parts = urlsplit(url)
+    if parts.path not in ("", "/") or parts.query or parts.fragment or parts.username or parts.password:
+        # the URL is left out of the message, since a part of it can be a password
+        raise ValueError("OLD_SITE is the address of the old site alone, such as http://127.0.0.1:8081")
     kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
     return functools.partial(kind, parts.netloc, timeout=60)
 
@@ -40,10 +44,13 @@ def forward(request, response, abort, logger, old_site):
         headers["X-Forwarded-For"] = request.remote_addr
     headers["X-Forwarded-Proto"] = request.scheme
     headers["X-Forwarded-Host"] = request.host
+    # A body with a length is sent on as it comes, and is not held in memory, as an upload can be large. So
+    # nothing before this reads it.
+    body = request.stream if request.content_length else request.get_data() or None
     connection = old_site()
     try:
         # a redirect is not followed: it goes back to the browser
-        connection.request(request.method, url, body=request.get_data() or None, headers=headers)
+        connection.request(request.method, url, body=body, headers=headers)
         answer = connection.getresponse()
     except (OSError, http.client.HTTPException) as error:
         connection.close()

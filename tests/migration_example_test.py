@@ -1,7 +1,9 @@
 """The site in examples/migration, part of the way through its move from PHP: what Cylinder serves, and what it sends on."""
 
 import gzip
+import io
 import json
+import re
 import socket
 import sys
 import threading
@@ -90,6 +92,7 @@ def test_a_page_with_a_file_of_its_own_is_served_by_cylinder(site):
     assert response.status_code == 200
     assert "Served by Cylinder" in response.text
     assert "default-src 'none'" in response.headers["Content-Security-Policy"]
+    assert (response.headers["X-Content-Type-Options"], response.headers["Referrer-Policy"]) == ("nosniff", "no-referrer")
     assert site.get("/new.css").mimetype == "text/css"
 
 
@@ -216,13 +219,13 @@ def test_the_answer_is_sent_on_as_it_comes(through):
 
 
 def test_an_old_site_that_does_not_answer_is_a_502(example, caplog):
-    with socket.socket() as unused:
-        unused.bind(("127.0.0.1", 0))
-        port = unused.getsockname()[1]
-    app = example.make_app(example.connect(f"http://127.0.0.1:{port}"))
-    app.logger.addHandler(caplog.handler)
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        # it takes the connection, and closes it with no answer
+        threading.Thread(target=lambda: listener.accept()[0].close(), daemon=True).start()
+        app = example.make_app(example.connect(f"http://127.0.0.1:{listener.getsockname()[1]}"))
+        app.logger.addHandler(caplog.handler)
 
-    assert Client(app).get("/about.php").status_code == 502
+        assert Client(app).get("/about.php").status_code == 502
     assert "The old site did not answer" in caplog.text
 
 
@@ -230,6 +233,68 @@ def test_an_old_site_can_be_reached_over_https(example):
     connection = example.connect("https://old.example.com")()
 
     assert (type(connection).__name__, connection.host, connection.port) == ("HTTPSConnection", "old.example.com", 443)
+
+
+@pytest.mark.parametrize(
+    "url", ["http://127.0.0.1:8081/legacy", "http://user:secret@127.0.0.1:8081", "http://127.0.0.1:8081/?x=1"]
+)
+def test_old_site_is_given_by_its_address_alone(example, url):
+    # a path of its own would be lost, since each request goes to the path that it has here
+    with pytest.raises(ValueError, match="the address of the old site alone") as refused:
+        example.connect(url)
+
+    assert "secret" not in str(refused.value)
+    assert example.connect("http://127.0.0.1:8081/")().host == "127.0.0.1"
+
+
+def test_an_upload_is_sent_on_as_it_comes(through):
+    first = threading.Event()
+
+    @Request.application
+    def old_site(request):
+        start = request.stream.read(5)
+        first.set()
+        return Response(start + request.stream.read())
+
+    class Upload(io.RawIOBase):
+        """A body whose second piece comes only once the old site has the first, as a large upload's does."""
+
+        pieces = [b"first", b"second"]
+
+        def readable(self):
+            return True
+
+        def readinto(self, buffer):
+            if len(self.pieces) == 1 and not first.wait(5):
+                raise AssertionError("the old site was sent nothing until all of the body had come")
+            piece = self.pieces.pop(0) if self.pieces else b""
+            buffer[: len(piece)] = piece
+            return len(piece)
+
+    # given to the app as a server gives it, since the test client measures a body by seeking in it
+    environ = werkzeug.test.EnvironBuilder("/upload.php", method="POST").get_environ()
+    environ.update({"wsgi.input": Upload(), "CONTENT_LENGTH": "11", "REMOTE_ADDR": "127.0.0.1"})
+    body, status, _ = werkzeug.test.run_wsgi_app(through(old_site).application, environ, buffered=True)
+
+    assert (status, b"".join(body)) == ("200 OK", b"firstsecond")
+
+
+def test_text_of_the_moved_pages_is_readable_in_both_themes():
+    css = (EXAMPLE / "webapps" / "site" / "new.css").read_text(encoding="utf-8")
+    light, dark = (dict(re.findall(r"--(\w+): (#[0-9a-f]{6});", part)) for part in css.split("@media")[:2])
+    assert light.keys() == dark.keys() == {"text", "muted", "page", "card", "accent"}
+    for c in (light, dark):
+        # the text of a card and of the page, links, the button's label, and the footer
+        pairs = [(c["text"], c["card"]), (c["text"], c["page"]), (c["accent"], c["card"]), (c["card"], c["accent"])]
+        for text, background in [*pairs, (c["muted"], c["page"])]:
+            lighter, darker = sorted((luminance(text), luminance(background)), reverse=True)
+            assert (lighter + 0.05) / (darker + 0.05) >= 4.5, (text, background)
+
+
+def luminance(colour):
+    channels = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
 def test_the_command_finds_nothing_wrong(monkeypatch, capsys):

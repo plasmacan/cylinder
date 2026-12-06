@@ -176,8 +176,9 @@ webapps/shop/api/refunds.page.get.py: error: serves GET /api/refunds, which is n
     `.default`, and file-server pages are not counted. Ignore the code for pages that stay out on purpose,
     such as a health check.
 -   **`openapi-parameter`**, a warning. The document names a path parameter otherwise than the file does.
--   **`openapi-status`**, a warning. A page, or an early hook on its path, answers with a status, written
-    as a number, that its operation does not list. A range such as `4XX`, or `default`, lists every status
+-   **`openapi-status`**, a warning. A page answers with a status, or an early hook on its path aborts with
+    an error, that its operation does not list. Only a status written as a number is seen, and only a
+    hook's `abort()` for the methods that reach it. A range such as `4XX`, or `default`, lists every status
     that it covers.
 
 Schemas and request bodies are not compared: that is for the [tests](testing.md).

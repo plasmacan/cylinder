@@ -36,9 +36,9 @@ Cylinder in front of a PHP site of your own, set `OLD_SITE` to where it answers,
 one connection. The old site gets the visitor's `Host`, so its links name the site, and learns who asked
 from `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host`, which replace any that the visitor
 sent. The answer comes back as it is sent, compressed if it was, with every cookie, and a redirect goes
-back to the browser. Its `Date` and `Server` are left to the server in front, which writes its own, and a
-cookie that Cylinder set before, such as a session's, goes with it. An old site that does not answer is a
-`502`, and the log says why.
+back to the browser. An upload is sent on as it comes, and not held in memory. Its `Date` and `Server` are
+left to the server in front, which writes its own, and a cookie that Cylinder set before, such as a
+session's, goes with it. An old site that does not answer is a `502`, and the log says why.
 
 The contact page's form still posts to `/contact.php`, which has no `.post` file yet, so the old site takes
 the message and sends the browser back to the new page.

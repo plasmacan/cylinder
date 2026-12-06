@@ -16,18 +16,23 @@ from proxy import connect
 
 HERE = Path(__file__).parent
 templates = jinja2.Environment(loader=jinja2.FileSystemLoader(HERE / "templates"), autoescape=True)
-# The pages that have moved use the site's own stylesheet and nothing else, and post only to the site. The
-# old site's pages keep their own headers.
-POLICY = (
-    "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; "
-    "frame-ancestors 'none'"
-)
+# The headers that Mozilla's HTTP Observatory looks for. The pages that have moved use the site's own
+# stylesheet and nothing else, and post only to the site. The old site's pages keep their own headers.
+HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; "
+    "base-uri 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
 
 
 def render(response, name, **values):
     response.mimetype = "text/html"
     response.data = templates.get_template(name).render(**values)
-    response.headers["Content-Security-Policy"] = POLICY
+    response.headers.update(HEADERS)
     return response
 
 
