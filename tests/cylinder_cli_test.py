@@ -1347,6 +1347,13 @@ def test_cache_control_that_an_error_keeps_is_a_warning(site):
         "site/l.page.get.py": "def main(request, response, abort):\n    for each in request.args.getlist('k'):\n"
         "        response.cache_control.max_age = 60\n        if each == 'a':\n            return response\n    else:\n"
         "        abort(404)\n",
+        # a break goes on after its loop, and past its else; a continue can run the loop out, and so into its else
+        "site/m.page.get.py": "def main(request, response, abort):\n    for each in request.args.getlist('k'):\n"
+        "        if each == 'a':\n            response.cache_control.max_age = 60\n            response.data = each\n"
+        "            break\n    else:\n        abort(404)\n    return response\n",
+        "site/n.page.get.py": "def main(request, response, abort):\n    for each in request.args.getlist('k'):\n"
+        "        if each == 'a':\n            response.cache_control.max_age = 60\n            continue\n"
+        "        return response\n    else:\n        abort(404)\n",
         # set in the body of a try, whose handler an error in the body leads to
         "site/g.page.get.py": "def main(request, response, abort):\n    try:\n        response.cache_control.max_age = 60\n"
         "        response.data = request.args['k']\n    except KeyError:\n        abort(404)\n    return response\n",
@@ -1361,6 +1368,7 @@ def test_cache_control_that_an_error_keeps_is_a_warning(site):
         ("site/j.page.get.py", 2, "warning", "cache"),
         ("site/k.page.get.py", 3, "warning", "cache"),
         ("site/l.page.get.py", 3, "warning", "cache"),
+        ("site/n.page.get.py", 4, "warning", "cache"),
     ]
     assert site.check() == (0, [("site.hook.late.py", 2, "warning", "cache"), *kept])
     client = site.client()
@@ -1368,8 +1376,8 @@ def test_cache_control_that_an_error_keeps_is_a_warning(site):
     assert [client.get(url).status_code for url in ("/a", "/b", "/c", "/d?x=1")] == [200, 200, 200, 200]
     pages = ("/e?x=1", "/e", "/h?k=a", "/h", "/i?k=a", "/i", "/f?fresh=1", "/f?missing=1", "/f", "/g?k=a", "/g", "/j", "/j?x=1")
     assert [client.get(url).status_code for url in pages] == [200, 404, 200, 404, 200, 200, 200, 404, 200, 200, 404, 200, 404]
-    pages = ("/k?k=a", "/k", "/l?k=a", "/l?k=b", "/l")
-    assert [client.get(url).status_code for url in pages] == [200, 404, 200, 404, 404]
+    pages = ("/k?k=a", "/k", "/l?k=a", "/l?k=b", "/l", "/m?k=a", "/m?k=b", "/m", "/n?k=a", "/n?k=b", "/n")
+    assert [client.get(url).status_code for url in pages] == [200, 404, 200, 404, 404, 200, 404, 404, 404, 200, 404]
 
     # a late hook that looks at the status first
     site.write({"site.hook.late.py": "def main(response):\n    if response.status_code == 200:\n        response.cache_control.public = True\n    return response\n"})
