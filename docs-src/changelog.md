@@ -5,6 +5,12 @@ nothing of an app are left out. From 1.0, a change to [what is promised](referen
 comes only with a new major number. A minor release can still fix what was wrong, and its entry here says
 what that asks of an app.
 
+## 1.2.0
+
+-   **New: the `cylinder` command.** `cylinder explain` prints the files that answer a request, and
+    `cylinder check` what is wrong in an app, from its source alone. It asks nothing of an app: see
+    [The cylinder command](cli.md).
+
 ## 1.1.0
 
 -   **New: async handlers and ASGI.** A handler, a hook, an error handler, or `app_map()` can be an

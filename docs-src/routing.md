@@ -256,13 +256,9 @@ Five rules keep a placeholder predictable:
     part in the request. If `me` is also a directory, `/users/me/posts` is looked for in that directory
     only.
 -   **One placeholder to a directory.** `{user_id}.page.get.py` and the directory `{user_id}` belong
-    together. With a second placeholder of another name beside them, a request that needs one gets a `500`,
-    and the log names both.
--   **A placeholder cannot take the name of another parameter.** That covers the built-in parameters, the
-    ones from `app_map()`, and a placeholder higher up the same path. A request that reaches one gets a
-    `500`. That `500`, and the one for a second placeholder, is found on the way down the URL, before any
-    early hook has run. It is answered [as any error is](errors.md#cylinder-always-answers), by the `500`
-    handler and the late hooks for the path of the directory and for the paths above it.
+    together, and nothing in a URL could say which of two placeholders a value is for.
+-   **A placeholder has a name of its own.** It is not the name of a built-in parameter, of one from
+    `app_map()`, or of a placeholder higher up the same path.
 -   **The name is a Python identifier.** Braces around anything else, such as `{user-id}`, make an ordinary
     name that matches only itself.
 
@@ -323,9 +319,8 @@ A `.page.` handler serves its own path and nothing beneath it. As `bar.page.get.
 
 What a handler serves is decided by its filename alone. The parameters it asks for never change it.
 
-A `.tree.` handler has taken on every path beneath it that has no closer match. It should turn down the
-ones it does not serve, as the example above does with `abort(404)`. Otherwise it answers `200` for URLs
-that do not exist.
+A `.tree.` handler takes on every path beneath it that has no closer match, and decides which of them it
+serves. The example above turns down the rest with `abort(404)`.
 
 ## Static files
 
@@ -357,12 +352,11 @@ def app_map(request):
 `request.host` has the port in it when the port is not the usual one for the scheme. A site that is reached
 on port 8080 is `foo.com:8080` there, and has to be in the table under that name.
 
-This plays a role similar to Apache virtual hosts or nginx server blocks, expressed in Python. Look the
-hostname up in a fixed table as shown, and do not pass a value from the request straight through as the
-webapp name.
+This plays a role similar to Apache virtual hosts or nginx server blocks, expressed in Python, with the
+table as the list of the sites that a request can reach.
 
-The webapp name is one name, and not a path: one such as `"customers/foo"` names nothing in the directory,
-and is a `500`. Webapps that are kept in different directories differ in the first value:
+The webapp name is one name in the directory. Webapps that are kept in different directories differ in the
+first value:
 
 ```python
 SITES = {

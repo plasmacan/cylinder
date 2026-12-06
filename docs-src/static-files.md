@@ -209,10 +209,8 @@ A request for one of them gets a `404`, as a request for a file that is not ther
 
 Every other file beneath a handler that serves files is content, and anyone can ask for it. That goes for a
 Python file too: a page that runs Python in the browser, as one does with [Brython](https://brython.info/),
-asks for `main.py` and the modules that it imports as it asks for a script. So a module that your handlers
-import is sent as well, where a handler serves the directory it is in.
+asks for `main.py` and the modules that it imports as it asks for a script.
 
-Keep a file that is not content for visitors, such as a module of your own, a template, a database, or a
-configuration file, out of the directories that are served. Beside the webapp directory is the usual place
-for it. [Composing an application](composition.md) shows the layouts, and [Security](security.md) lists
-what to check before deploying.
+A file that is not content for visitors, such as a module of your own, a template, a database, or a
+configuration file, lives beside the webapp directory, where no file server reaches it.
+[Composing an application](composition.md) shows the layouts.

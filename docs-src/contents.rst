@@ -20,6 +20,7 @@ Table Of Contents
     json-apis
     large-applications
     testing
+    cli
     operations
     deployment
     async

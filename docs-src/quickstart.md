@@ -191,6 +191,25 @@ my_project
 
 Six files, and the listing tells you what the site does. That stays true as the site grows.
 
+The [`cylinder` command](cli.md) reads the same files, and runs none of them. Asked about a request, it
+lists what answers it:
+
+```text
+$ cylinder explain cylinder_main.py POST /foo/bar
+POST /foo/bar
+
+Runs, in this order:
+  page        my_webapps/webapp1/foo/bar.page.post.py  main(request, response)
+  late hook   my_webapps/webapp1.hook.late.py          main(response)
+
+Error handlers on its path, each for its status:
+  404         my_webapps/webapp1.404.py                main(request, response)
+
+Found nothing wrong.
+```
+
+`cylinder check cylinder_main.py` reads every file of the site, and says what in them is wrong.
+
 ## Where to go next
 
 -   [Routing](routing.md) explains exactly how a URL is matched to a file, including URLs with dynamic

@@ -96,8 +96,7 @@ def main(response, abort):
 
 Use it where code has to answer a request and cannot do so by returning. An early hook returns to let the
 request go on, so a hook that [answers a request itself](hooks.md#example-answering-a-preflight-request)
-ends it this way. It is also the way to stop with a status that is not an error. `abort(204)` cannot do
-that: Werkzeug has no exception for a status that is not an error, so that call is a `500`.
+ends it this way. It is also the way to stop with a status that is not an error, such as `204`.
 
 Everything else is as it is for any abort, but for one thing. The early hooks below and the page handler do
 not run, and the late hooks do. No [error handler file](#error-handler-files) runs, whatever the status of
@@ -207,11 +206,11 @@ such as sending an alert. One exception arrives wrapped. For a `StopIteration` t
 `next()` raises it for an iterator with nothing left, `e.original_exception` is a `RuntimeError`, and its
 `__cause__` is the `StopIteration`.
 
-Returning the traceback to the browser can be handy while developing. Do not do it in production, where it
-tells a stranger how your code is laid out.
+A traceback in the response is handy while developing. In production it stays in the log, where it tells
+you how your code is laid out, and tells a visitor nothing.
 
-Because uncaught exceptions already mean `500`, you generally should not call `abort(500)` yourself. For a
-failure you expect, use the most specific status that fits, such as `503`.
+An uncaught exception is already a `500`, so a failure that you expect is answered with the status that
+fits it best, such as `503`.
 
 ### Cylinder always answers
 
@@ -278,17 +277,15 @@ def main(request, response, abort):
 
 The supported redirect codes are `301`, `302`, `303`, `307`, and `308`.
 
-A redirect needs somewhere to go. `abort(302)`, or a location that is `None`, empty, or not a `str`, is a
-`500`, and so is one that cannot be sent, such as `//[` or a URL with a line break in it.
+The destination is a `str`: a path of the site, such as `/login`, or a whole URL.
 
 ### Redirecting to a URL from the request
 
-A location that is built from the request can be made to leave the site: a browser reads `//evil.example`
-and `/\evil.example` as another host, and drops a tab or a line break from a URL before it reads it.
+A destination can come from the request, such as the `next` parameter that a login page returns to. A
+browser reads `//example.com` and `/\example.com` as another host, so such a destination is one you check:
 
--   Take a destination from the request, such as the `next` parameter that a login page returns to, only if
-    it is one you expect. Look it up in a table, or accept nothing but a path that starts with a single `/`
-    and is made of the characters your own paths use, such as letters, digits, `/`, `-`, and `_`.
+-   Look it up in a table, or accept a path that starts with a single `/` and is made of the characters
+    your own paths use, such as letters, digits, `/`, `-`, and `_`.
 -   `request.path` is the path with the client's percent-encoding undone. Before it goes into a location,
     encode it again with `urllib.parse.quote()`, as
     [the hook that redirects a stray slash](hooks.md#example-redirecting-a-stray-slash) does.

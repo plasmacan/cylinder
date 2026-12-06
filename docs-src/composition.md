@@ -152,9 +152,8 @@ def main(response, SessionLocal):
     return f"{len(users)} users found"
 ```
 
-Define your models in a normal module such as `models.py`, and import them from handlers. Do not declare
-them inside a handler file: handler files run on every request, as
-[Handlers](handlers.md#what-belongs-at-the-top-of-a-handler-file) explains.
+The models are defined once, in a normal module such as `models.py` that the handlers import, since a
+handler file [runs afresh for each request](handlers.md#what-belongs-at-the-top-of-a-handler-file).
 
 ## Cleaning up after a request
 

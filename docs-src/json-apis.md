@@ -219,3 +219,10 @@ curl -i -X DELETE http://127.0.0.1:8080/API/users/1
 ```
 
 The fourth request returns a `404` with a JSON body, and the fifth a `405` with an `Allow` header.
+
+## Describing it
+
+Cylinder writes no OpenAPI document from the files, and a document that you write can fall behind them.
+[`cylinder check --openapi`](cli.md#an-openapi-document) holds the two together: it reports an operation
+that no page serves, a page that the document leaves out, and a status that a page answers with and its
+operation does not list.
