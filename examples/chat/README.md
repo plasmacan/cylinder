@@ -20,7 +20,7 @@ server restarts whenever a module changes. An edited handler file needs no resta
 ## Check it
 
 ```bash
-cylinder check cylinder_main.py --openapi webapps/chat/api/openapi.json
+cylinder check --openapi webapps/chat/api/openapi.json
 ```
 
 The [`cylinder` command](https://plasmacan.github.io/cylinder/cli/) reads the app and the API's document,
@@ -47,25 +47,25 @@ it.
 
 ## Where each feature is used
 
-| Cylinder feature                           | Where                                                         |
-| ------------------------------------------ | ------------------------------------------------------------- |
-| A page handler for each method             | `api/session.page.get.py`, `.post.py`, and `.delete.py`       |
-| A placeholder                              | `api/admin/bans/{ban_id}.page.delete.py`                      |
-| A tree handler, `remainder`, `static_file` | `static.tree.get.py`: a browser keeps `vendor/` a year        |
-| Pre-compressed files                       | `static/vendor/*.br`, at Brotli's level 11                    |
-| Early hooks                                | `chat.hook.early.py`, and two under `api/` for bans and admin |
-| Late hooks                                 | `chat.hook.late.py` and `api.hook.late.py`                    |
-| Error handler files for each section       | `chat.404.py` and `chat.500.py`, and `api.500.py`             |
-| `abort()` with a description or a redirect | the handlers, and `chat.hook.early.py`                        |
-| `logger`, `request_id`, and `e`            | `api/session.page.post.py`, `chat.500.py`, `api.hook.late.py` |
-| Extra parameters, and `call_on_close()`    | `app_map()` in `cylinder_main.py`                             |
-| Jinja2 templates                           | `templates/`, beside the webapps                              |
-| Streaming a response                       | `api/chat/events.page.get.py`, and the admin's                |
-| Thread safety                              | `Bell`, in `chatroom.py`                                      |
-| `get_app()`'s options, and the reloader    | `cylinder_main.py`                                            |
-| A module-level `app`, behind a proxy       | `cylinder_main.py`, with `CHAT_PROXY`                         |
-| `HEAD`, and a `405` with `Allow`           | nothing to write: try `HEAD /api/chat/events`                 |
-| The test client, its logs, a lone handler  | `tests/chat_example_test.py`                                  |
+| Cylinder feature                           | Where                                                           |
+| ------------------------------------------ | --------------------------------------------------------------- |
+| A page handler for each method             | `api/session.page.get.py`, `.post.py`, and `.delete.py`         |
+| A placeholder                              | `api/admin/bans/{ban_id}.page.delete.py`                        |
+| A tree handler, `remainder`, `static_file` | `static.tree.get.py`: a browser keeps `vendor/` a year          |
+| Pre-compressed files                       | `static/vendor/*.br`, at Brotli's level 11                      |
+| Early hooks                                | `chat.hook.early.py`, `api.hook.early.py`, and two under `api/` |
+| Late hooks                                 | `chat.hook.late.py` and `api.hook.late.py`                      |
+| Error handler files for each section       | `chat.404.py` and `chat.500.py`, and `api.500.py`               |
+| `abort()` with a description or a redirect | the handlers, and `chat.hook.early.py`                          |
+| `logger`, `request_id`, and `e`            | `api/session.page.post.py`, `chat.500.py`, `api.hook.late.py`   |
+| Extra parameters, and `call_on_close()`    | `app_map()` in `cylinder_main.py`                               |
+| Jinja2 templates                           | `templates/`, beside the webapps                                |
+| Streaming a response                       | `api/chat/events.page.get.py`, and the admin's                  |
+| Thread safety                              | `Bell`, in `chatroom.py`                                        |
+| `get_app()`'s options, and the reloader    | `cylinder_main.py`                                              |
+| A module-level `app`, behind a proxy       | `cylinder_main.py`, with `CHAT_PROXY`                           |
+| `HEAD`, and a `405` with `Allow`           | nothing to write: try `HEAD /api/chat/events`                   |
+| The test client, its logs, a lone handler  | `tests/chat_example_test.py`                                    |
 
 Nothing here needs a `.default` handler, `abort(response)`, `abort_extra`, `request.stream`, the `g`
 object, a hook that reads the body, or a second webapp, so they are not used.
@@ -76,8 +76,9 @@ object, a hook that reads the body, or a second webapp, so they are not used.
 styles that UnoCSS writes, and the other headers that
 [Mozilla's HTTP Observatory](https://developer.mozilla.org/en-US/observatory/) looks for. Scanned on
 localhost, the app passes each of its tests but the two that need HTTPS, with the best result for the CSP.
-A request with a body must say that it is JSON, which a form on another site cannot do, and the admin's
-session is kept on the server, in a cookie that is `HttpOnly` and `SameSite=Strict`.
+A request with a body must say that it is JSON, which a form on another site cannot do, so no CSRF token is
+needed: `api.hook.early.py` turns any other body away. The admin's session is kept on the server, in a
+cookie that is `HttpOnly` and `SameSite=Strict`.
 
 Behind a reverse proxy, which brings HTTPS:
 

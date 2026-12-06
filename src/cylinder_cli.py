@@ -65,6 +65,8 @@ misnamed_hook = re.compile(r"\.hook\.[^.]+\.py$")
 url_parts = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*)?([^?#]*)", re.DOTALL)
 # a Cache-Control that lets a response be stored and used again
 reusable = re.compile(r"public|immutable|max-age=[1-9]", re.IGNORECASE)
+# the script that makes the app where none is given, by the name that the documentation gives it
+DEFAULT_APP = "cylinder_main.py"
 # what to do where the script that makes the app does not say which webapp it serves
 INSTEAD = "give the path of the webapp, and name its extras with --extras"
 # a location that is a path of the site the request was for, and not of another host
@@ -121,8 +123,9 @@ def main(argv=None):
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument(
         "app",
-        help="the script that makes the app with get_app(), such as cylinder_main.py, or the path of a "
-        "webapp: the directory that its pages are in",
+        nargs="?",
+        help=f"the script that makes the app with get_app(), {DEFAULT_APP} where none is given, or the "
+        "path of a webapp: the directory that its pages are in",
     )
     shared.add_argument(
         "--extras",
@@ -141,9 +144,15 @@ def main(argv=None):
     check = commands.add_parser("check", parents=[shared], help="look for what is wrong in the app")
     check.add_argument("--openapi", metavar="FILE", help="an OpenAPI document in JSON to hold it against")
     args = parser.parse_args(argv)
+    # The app can be left out, so a script named where the method goes is the app of a request whose URL is
+    # missing, as in "cylinder explain cylinder_main.py GET".
+    if args.command == "explain" and os.path.isfile(args.method):
+        parser.error(f"{args.method!r} is a file, and not a method: give the method and then the URL")
+    if args.app is None and not os.path.isfile(DEFAULT_APP):
+        parser.error(f"no {DEFAULT_APP} here: give the script that makes the app, or the path of a webapp")
 
     try:
-        scope, findings = scope_of(args.app, args.extras)
+        scope, findings = scope_of(args.app or DEFAULT_APP, args.extras)
         # with no site, what is wrong in app_map() is all there is to say
         lines, more = [], []
         if scope.site and args.command == "explain":
@@ -629,9 +638,11 @@ def directories_of(site):
             ]
         if levels:
             yield levels
-        # in reverse, so that the directories are taken from the end of the list in their order
+        # In reverse, so that the directories are taken from the end of the list in their order. Python
+        # writes the bytecode of what it compiles into __pycache__, which has no handler file in it.
         for level in reversed(levels):
-            if listing.kinds.get(level.name) == "dir" and can_be_a_segment(level.name):
+            is_cache = level.name == "__pycache__"
+            if listing.kinds.get(level.name) == "dir" and can_be_a_segment(level.name) and not is_cache:
                 todo.append((path_of(level), level.segments))
 
 
@@ -1486,13 +1497,51 @@ def operation_findings(document, operation, statuses, route):
             yield warning("openapi-parameter", document, message)
     aborted, assigned = statuses_in(route.page)
     answers = aborted | assigned
-    for hook in route.early:
-        answers |= {status for status in statuses_in(hook)[0] if status >= HTTPStatus.BAD_REQUEST}
+    method = operation.partition(" ")[0]
+    for tree in filter(None, (read_source(hook).tree for hook in route.early)):
+        answers |= {status for status in aborted_for(tree, method) if status >= HTTPStatus.BAD_REQUEST}
     missing = [status for status in sorted(answers) if not is_listed(status, statuses)]
     if missing:
         answers = ", ".join(map(str, missing))
         message = f"{operation} can answer with {answers}, which the document does not list for it"
         yield warning("openapi-status", document, message)
+
+
+def aborted_for(node, method):
+    """Yield the statuses, as numbers, that code beneath a node can abort with for a request of a method.
+
+    Of an if that asks for the method of the request, only the branches that the method can take are read.
+    """
+    if isinstance(node, ast.If):
+        body, orelse = branches_for(node.test, method)
+        for each in [node.test, *(node.body if body else ()), *(node.orelse if orelse else ())]:
+            yield from aborted_for(each, method)
+        return
+    match node:
+        case ast.Call(func=ast.Name(id="abort"), args=[ast.Constant(value=int() as status), *_]):
+            yield status
+    for child in ast.iter_child_nodes(node):
+        yield from aborted_for(child, method)
+
+
+def branches_for(test, method):
+    """Return (body, orelse): whether each branch of an if with this test can run for a request of a method.
+
+    A test that names the methods as written, as request.method in ("POST", "PUT"), decides it, and so does
+    one that is joined to others with and. Any other test leaves both branches possible.
+    """
+    match test:
+        case ast.BoolOp(op=ast.And(), values=values):
+            return all(branches_for(value, method)[0] for value in values), True
+        case ast.Compare(
+            left=ast.Attribute(value=ast.Name(id="request"), attr="method"), ops=[op], comparators=[named]
+        ):
+            names = named.elts if isinstance(named, (ast.Tuple, ast.List, ast.Set)) else [named]
+            if all(isinstance(name, ast.Constant) for name in names):
+                is_one = method in {name.value for name in names}
+                is_asked = isinstance(op, (ast.Eq, ast.In))
+                return is_one == is_asked, is_one != is_asked
+    return True, True
 
 
 def is_listed(status, statuses):

@@ -32,9 +32,9 @@ my_webapps
 -   A [`.tree.` handler](routing.md#handlers-for-a-whole-tree) serves every file beneath its path.
     `GET /assets/site.css` returns the stylesheet and `GET /assets/img/logo.png` the image.
 -   A `.page.` handler serves the one file it is named for. `GET /robots.txt` returns the text file.
--   The same line in `webapp1.tree.get.py`, beside the webapp's directory, serves every file in the site.
-    That is the model PHP made familiar. It makes every file you add public, apart from the handler files
-    themselves, so prefer a directory that holds nothing but files for the browser.
+-   The same line in `webapp1.tree.get.py`, the root's handler beside the webapp's directory, serves every
+    file in the site. That is the model PHP made familiar. It makes every file you add public, apart from
+    the handler files themselves, so prefer a directory that holds nothing but files for the browser.
 
 The `Content-Type` comes from the file extension, in the table of Python's standard
 [`mimetypes`](https://docs.python.org/3/library/mimetypes.html) module. What the machine adds to that table

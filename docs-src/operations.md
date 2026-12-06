@@ -297,6 +297,9 @@ The handler that stores a message calls `bell.ring()`.
     open, as [Many slow requests at once](deployment.md#many-slow-requests-at-once) says, and connections
     to match. The werkzeug development server needs `threaded=True`, or one stream holds up every other
     request.
+-   **A browser opens about six HTTP/1.1 connections to a site**, across all of its tabs, and each open
+    stream holds one. Over HTTP/2 the streams share one connection, so serve the site through a
+    [reverse proxy](deployment.md#behind-a-reverse-proxy) that speaks it.
 -   **A bell rings in its own process.** Where a server runs several processes, wake their streams through
     something that they all hear, such as PostgreSQL's `LISTEN` and `NOTIFY` or Redis.
 -   **A test reads the stream a piece at a time.** `client.get(url, buffered=False)` returns before the

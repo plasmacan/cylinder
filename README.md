@@ -69,7 +69,6 @@ my_project
 
 ```python
 import cylinder
-import waitress
 
 def app_map(request):
     # the directory that holds your webapps, and the webapp that answers this request
@@ -78,6 +77,8 @@ def app_map(request):
 app = cylinder.get_app(app_map)
 
 if __name__ == "__main__":
+    import waitress
+
     waitress.serve(app, host="127.0.0.1", port=8080)
 ```
 
