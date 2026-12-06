@@ -300,6 +300,13 @@ send a visitor the traceback.
 **Release a resource after the request.** Call `response.call_on_close(function)`, in `app_map()`, a hook,
 or a handler. The function runs however the request ends.
 
+**Move a site from PHP, or from another server.** Put Cylinder in front of it: a `<webapp>.tree.default.py`
+that sends every request that it gets on to the old site, and a `<webapp>.hook.early.py` that sends on a
+URL with a slash at the end, which no page handler sees. A page then moves when its file is added under its
+old URL, such as `contact.php.page.get.py`. The
+[migration example](https://github.com/plasmacan/cylinder/tree/main/examples/migration) has the code that
+sends a request on, which keeps the path as it was sent and every cookie: use its `proxy.py`.
+
 **Test.** Give the test an `app_map()` of its own, which can pass other extras than production does:
 
 ```python
@@ -371,6 +378,8 @@ Each reference is one page of the documentation as raw Markdown. Fetch only the 
 -   Templates, databases, sessions, cleanup, data for one request:
     <https://plasmacan.github.io/cylinder/_sources/composition.md.txt>
 -   A complete JSON API: <https://plasmacan.github.io/cylinder/_sources/json-apis.md.txt>
+-   Moving a site from PHP, or another server, a page at a time:
+    <https://plasmacan.github.io/cylinder/_sources/migrating.md.txt>
 -   Laying out a large project: <https://plasmacan.github.io/cylinder/_sources/large-applications.md.txt>
 -   The test client and pytest: <https://plasmacan.github.io/cylinder/_sources/testing.md.txt>
 -   The `cylinder` command, each of its findings, checking an OpenAPI document:

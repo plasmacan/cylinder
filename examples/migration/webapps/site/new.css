@@ -1,0 +1,102 @@
+:root {
+    color-scheme: light dark;
+    --text: #1f2933;
+    --muted: #52606d;
+    --page: #f5f7fa;
+    --card: #fff;
+    --accent: #1d4ed8;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --page: #0b1120;
+        --card: #162032;
+        --accent: #7ab3ff;
+    }
+}
+
+body {
+    margin: 0;
+    font:
+        1rem/1.5 system-ui,
+        sans-serif;
+    color: var(--text);
+    background: var(--page);
+}
+
+nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    padding: 1rem 1.5rem;
+    background: var(--card);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+nav a {
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+nav a[aria-current="page"] {
+    text-decoration: underline;
+}
+
+main {
+    max-width: 36rem;
+    margin: 2rem auto;
+    padding: 1.5rem;
+    background: var(--card);
+    border-radius: 0.75rem;
+}
+
+h1 {
+    margin-top: 0;
+    font-size: 1.5rem;
+}
+
+label {
+    display: block;
+    margin-bottom: 0.25rem;
+    font-weight: 600;
+}
+
+textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.5rem;
+    font: inherit;
+    color: inherit;
+    background: var(--page);
+    border: 1px solid var(--muted);
+    border-radius: 0.5rem;
+}
+
+button {
+    margin-top: 0.75rem;
+    padding: 0.5rem 1.25rem;
+    font: inherit;
+    font-weight: 600;
+    color: var(--card);
+    background: var(--accent);
+    border: 0;
+    border-radius: 0.5rem;
+    cursor: pointer;
+}
+
+.notice {
+    padding: 0.75rem 1rem;
+    background: var(--page);
+    border-left: 4px solid var(--accent);
+    border-radius: 0.5rem;
+}
+
+footer {
+    padding: 0 1.5rem 2rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+    text-align: center;
+}

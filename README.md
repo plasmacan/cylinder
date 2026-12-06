@@ -38,6 +38,9 @@ tree is the list of routes.
     full stack framework brings layers that you may not want. Cylinder gives a team one obvious place for
     each page, hook, and error handler, and leaves templates, databases, and sessions to the libraries you
     already use.
+-   **A site moves to it a page at a time.** Put Cylinder in front of a PHP site, or any other, and it
+    serves the pages that have moved and sends the rest on. A page moves as one file, at its old URL. See
+    [Moving a site to Cylinder](https://plasmacan.github.io/cylinder/migrating/).
 -   **It suits AI coding assistants.** The same properties mean an assistant can find the right file
     without searching and change it with very little context. See
     [AI assistants](https://plasmacan.github.io/cylinder/ai-assistants/).
@@ -192,7 +195,8 @@ and the [reference](https://plasmacan.github.io/cylinder/reference/) has every r
 [`cylinder` command](https://plasmacan.github.io/cylinder/cli/) says which files answer a URL, and checks a
 whole app without running it. [A chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat),
 with server-sent events and an admin page, is an example app that uses most of what the documentation
-describes.
+describes, and [a site moving from PHP](https://github.com/plasmacan/cylinder/tree/main/examples/migration)
+puts Cylinder in front of an old site.
 
 ## Contributing
 

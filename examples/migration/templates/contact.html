@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Contact us</title>
+        <meta name="description" content="Write to Acme Widgets." />
+        <link rel="stylesheet" href="/new.css" />
+    </head>
+    <body>
+        <nav>
+            <a href="/">Home</a>
+            <a href="/about.php">About</a>
+            <a href="/news/">News</a>
+            <a href="/contact.php" aria-current="page">Contact</a>
+        </nav>
+        <main>
+            <h1>Contact us</h1>
+            {% if sent %}
+            <p class="notice" role="status">Thank you: your message is on its way.</p>
+            {% endif %}
+            <form method="post" action="/contact.php">
+                <label for="message">Message</label>
+                <textarea id="message" name="message" rows="5" required></textarea>
+                <button>Send</button>
+            </form>
+        </main>
+        <footer>Served by Cylinder. This page has moved, and its form still posts to the old site.</footer>
+    </body>
+</html>
