@@ -27,8 +27,8 @@ changes:
 | `GET /news/`        | The old site, through the early hook                          |
 | `GET /new.css`      | Cylinder, from a [file server](static-files.md) for that file |
 
-A URL keeps its name, `.php` and all, so links and bookmarks still lead to it. The move is done when the
-root's two files are deleted.
+A URL keeps its name, `.php` and all, so links and bookmarks still lead to it, but for a slash at its end,
+[as below](#what-the-move-asks-of-the-site). The move is done when the root's two files are deleted.
 
 The [migration example](https://github.com/plasmacan/cylinder/tree/main/examples/migration) has the
 handler, the hook, and the module that sends a request on and its answer back. Its tests are in the

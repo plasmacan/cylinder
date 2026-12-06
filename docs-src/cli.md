@@ -16,10 +16,11 @@ finds a request's files with the functions that find them for a server, so it an
 ## How it finds the app
 
 Run in a project's folder, the command reads `cylinder_main.py` there. Another script, or a webapp's path,
-can come first: `cylinder check other/main.py`. From `app_map()` in the script, the command reads the
-webapp's directory and name, the keys of its extras, and the statuses that `abort_extra` gives a class. A
-relative directory is taken from the script's own directory. Where the script decides as it runs, as with a
-table of hostnames, give the webapp's path and name its extras instead:
+can come first: `cylinder check other/main.py`. From the `app_map()` that the script gives `get_app()`,
+even one defined inside a `make_app()`, the command reads the webapp's directory and name, the keys of its
+extras, and the statuses that `abort_extra` gives a class. A relative directory is taken from the script's
+own directory. Where the script decides as it runs, as with a table of hostnames, give the webapp's path
+and name its extras instead:
 
 ```bash
 cylinder check my_webapps/webapp1 --extras config,db
@@ -55,9 +56,10 @@ Asked of app_map(): nonce, render_template, store
 Found nothing wrong.
 ```
 
-Where no page serves the request, the page's line says what the answer is instead, such as a `405`, unless
-an early hook above it answers first. The URL can be a path or a whole URL. In Git Bash on Windows, give a
-whole URL: Git Bash turns an argument that starts with a slash into a Windows path.
+Where no page serves the request, the page's line says what the answer is instead, such as a `405`. An
+early hook above it may answer first, which the command cannot see. The URL can be a path or a whole URL.
+In Git Bash on Windows, give a whole URL: Git Bash turns an argument that starts with a slash into a
+Windows path.
 
 ## What is wrong in an app
 
@@ -131,8 +133,8 @@ that is meant can be left out with `--ignore`.
 -   **`placeholder-str`**, a warning. A placeholder's value used as a number: it is a `str`.
 -   **`shadowed`**, a warning. A hook or an error handler named for one value of a placeholder, which makes
     that URL a `404`.
--   **`tree`**, a warning. A `.tree.` handler that reads neither `remainder` nor `request.path`, so it
-    answers every path beneath it alike.
+-   **`tree`**, a warning. A `.tree.` handler that reads neither `remainder` nor the path of `request`, and
+    passes `request` to nothing, so it answers every path beneath it alike.
 -   **`remainder`**, a warning. A `.page.` handler asks for `remainder`, which is always empty there.
 -   **`index`**, a warning. A page named `index`, which serves `/docs/index` and not `/docs`: Cylinder has
     [no index files](routing.md#why-there-are-no-index-files).
@@ -181,9 +183,9 @@ webapps/shop/api/refunds.page.get.py: error: serves GET /api/refunds, which is n
     such as a health check.
 -   **`openapi-parameter`**, a warning. The document names a path parameter otherwise than the file does.
 -   **`openapi-status`**, a warning. A page answers with a status, or an early hook on its path aborts with
-    an error, that its operation does not list. Only a status written as a number is seen, and only a
-    hook's `abort()` for the methods that reach it. A range such as `4XX`, or `default`, lists every status
-    that it covers.
+    an error, that its operation does not list. Only a status written as a number is seen. A hook's
+    `abort()` counts for the methods that reach it: under `if request.method == "PUT":`, for `PUT` alone. A
+    range such as `4XX`, or `default`, lists every status that it covers.
 
 Schemas and request bodies are not compared: that is for the [tests](testing.md).
 

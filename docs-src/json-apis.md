@@ -244,4 +244,5 @@ The fourth request returns a `404` with a JSON body, and the fifth a `405` with 
 Cylinder writes no OpenAPI document from the files, and a document that you write can fall behind them.
 [`cylinder check --openapi`](cli.md#an-openapi-document) holds the two together: it reports an operation
 that no page serves, a page that the document leaves out, and a status that a page answers with and its
-operation does not list.
+operation does not list. Serve the document with the [file server](static-files.md), as `API/openapi.json`
+beside `API/openapi.json.page.get.py`, so that the check does not take its page for an operation.
