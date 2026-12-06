@@ -160,3 +160,7 @@ other two on the pages that visitors see. Aim for:
 -   **Lighthouse,** on a phone and a desktop: at least 90 for performance, and 100 for accessibility, best
     practices, and SEO. A page that is kept out of search engines, such as an admin page, has no SEO
     target.
+
+Lighthouse loads a page in its light colours only. Where the pages have a dark theme too, a test checks the
+contrast of its text, as
+[the chat example's tests](https://github.com/plasmacan/cylinder/blob/main/tests/chat_example_test.py) do.

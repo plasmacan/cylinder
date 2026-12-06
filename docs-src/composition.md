@@ -72,10 +72,13 @@ The options on `get_app()` itself are few, and are listed in the [reference](ref
 Template rendering is added like any other dependency. Here is a minimal Jinja2 setup:
 
 ```python
+import pathlib
+
 import jinja2
 
 jinja_env = jinja2.Environment(
-    loader=jinja2.FileSystemLoader("templates"),
+    # beside this file, wherever the server is started from
+    loader=jinja2.FileSystemLoader(pathlib.Path(__file__).parent / "templates"),
     autoescape=jinja2.select_autoescape(),
 )
 
@@ -135,10 +138,10 @@ The pages call an [API that takes JSON](json-apis.md#requests-from-other-sites),
 out of it.
 
 The [chat example](https://github.com/plasmacan/cylinder/tree/main/examples/chat) does all of this:
-`app_map()` makes the nonce, `chat.hook.late.py` sends the policy, `templates/base.html` loads the scripts,
-and `static/page.js` gives UnoCSS's styles the nonce in `inject()` and calls the API. Mozilla's Observatory
-gives its policy the best result. The runtime costs a few points of Lighthouse's performance score on a
-phone, the first time a page loads.
+`app_map()` makes the nonce, `webapps/chat.hook.late.py` sends the policy, `templates/base.html` loads the
+scripts, and `webapps/chat/static/page.js` gives UnoCSS's styles the nonce in `inject()` and calls the API.
+Mozilla's Observatory gives its policy the best result. The runtime costs a few points of Lighthouse's
+performance score on a phone, the first time a page loads.
 
 ## Databases and SQLAlchemy
 
@@ -220,7 +223,7 @@ def app_map(request, response):
     session = SessionDict(request.cookies.get("session_id"))
     response.call_on_close(session.conn.close)
     # should also set `secure=True` in production
-    response.set_cookie("session_id", session.uid, httponly=True)
+    response.set_cookie("session_id", session.uid, httponly=True, samesite="Lax")
     return "my_webapps", "webapp1", {"session": session}
 
 class SessionDict(UserDict):

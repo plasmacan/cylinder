@@ -46,8 +46,9 @@ the message and sends the browser back to the new page.
 
 1.  Add its file under its old URL: `about.php.page.get.py` serves `/about.php`. Only the methods that have
     a file move.
-2.  A URL with a slash at the end, such as `/news/`, loses it: `news.page.get.py` serves `/news`. Have the
-    old site redirect `/news/` there.
+2.  A URL with a slash at the end, such as `/news/`, loses it: `news.page.get.py` serves `/news`. Redirect
+    `/news/` there with a `308`, from the old site or from `site.hook.early.py`, so that the page has one
+    address.
 3.  Once every page has moved, delete `site.tree.default.py` and `site.hook.early.py`.
 
 ## Check it
@@ -57,5 +58,6 @@ cylinder check
 ```
 
 The [`cylinder` command](https://plasmacan.github.io/cylinder/cli/) finds nothing wrong, and a test keeps
-it so. [Moving a site to Cylinder](https://plasmacan.github.io/cylinder/migrating/) says what the move asks
-of a site.
+it so. The tests of the example are in the repository's `tests/migration_example_test.py`.
+[Moving a site to Cylinder](https://plasmacan.github.io/cylinder/migrating/) says what the move asks of a
+site.

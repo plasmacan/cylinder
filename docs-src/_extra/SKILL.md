@@ -103,9 +103,10 @@ if __name__ == "__main__":
 
 -   `<name>` is the last segment of the URL path. The file for `/foo/bar` is `bar.*` inside the directory
     `foo`. The files for the root of the site have the name of the webapp, and sit beside its directory;
-    every other file is inside it.
--   A section's hooks and error handlers are named for it, beside its directory: `api.hook.early.py` and
-    `api.404.py` run for `/api` and everything beneath it. `api/hook.early.py` has no name, and never runs.
+    every other file is inside it. A name can hold dots: `robots.txt.page.get.py` serves `/robots.txt`.
+-   A section's hooks and error handlers are named for it, beside its directory, which need not exist:
+    `api.hook.early.py` and `api.404.py` run for `/api` and everything beneath it. `api/hook.early.py` has
+    no name, and never runs.
 -   There are no `index` files. `/foo` is handled by `foo.page.get.py`, and the pages beneath it are in a
     directory `foo` next to that file.
 -   `<method>` is the HTTP method in lowercase, or `default` for every method that has no file of its own.
@@ -226,17 +227,19 @@ answers before the `404` does, and a header set in a hook is on that `404` too.
     and looks at `response.status_code` where it treats them otherwise; for static files it accepts `200`,
     `206`, and `304`.
 8.  **A file is public only where a handler serves it.** To serve the files in a directory, write
-    `<dir>.tree.get.py` beside it with the one line `from cylinder import static_file as main`. To serve
-    one file, write `<filename>.page.get.py` beside it with the same line. Ruff calls that import unused,
-    and `ruff check --fix` deletes it, so end the line with `# noqa: F401`. A file is sent with the content
-    type of its extension, and a URL that is not a file is a `404`. Give the files for the browser a
-    directory of their own, such as `assets`. Modules, templates, databases, and configuration go beside
-    the webapp directory. Handler files and hidden paths are never sent. To set headers on files, call
+    `<dir>.tree.get.py` beside it with the one line
+    `from cylinder import static_file as main  # noqa: F401`. To serve one file, write
+    `<filename>.page.get.py` beside it with the same line. The `noqa` keeps `ruff check --fix` from
+    deleting an import that looks unused. A file is sent with the content type of its extension, and a URL
+    that is not a file is a `404`. Give the files for the browser a directory of their own, such as
+    `assets`. Modules, templates, databases, and configuration go beside the webapp directory. Handler
+    files and hidden paths are never sent. To set headers on files, call
     `static_file(request, response, abort)` from a `main()` of your own and change the response it returns.
 9.  **Check what a client sends.** Cylinder validates and converts nothing. A placeholder's value, a query
     parameter, a form field, and a JSON body come from the client unchecked, and a placeholder's value is
-    always a `str`. Check each one in the handler that uses it, and `abort(400)` where it fails. A value in
-    a URL is not a permission: `/users/123/settings` says which user is asked about, not who is asking.
+    always a `str`. Check each one in the handler that uses it: `abort(400)` where it is malformed, and
+    `abort(404)` where it names nothing. A value in a URL is not a permission: `/users/123/settings` says
+    which user is asked about, not who is asking.
 
 ## What Cylinder leaves to you
 
@@ -303,12 +306,14 @@ body in an ordinary module, and give each file a `main(response, e)` that calls 
 **Build the pages for the browser.** Keep the front end that a project already has. In a new one, use a
 front end with no build step, so that an edit shows on reload: UnoCSS's runtime with its wind4 preset, and
 Alpine's CSP build, served from the site as Brotli files, under a Content-Security-Policy with a nonce that
-is new for each response. The [chat example](https://github.com/plasmacan/cylinder/tree/main/examples/chat)
-has all of it: the `nonce` extra in `cylinder_main.py`, the policy in `chat.hook.late.py`, the scripts in
-`templates/base.html`, and the nonce given to UnoCSS's styles in `static/page.js`. Check each page with
-Lighthouse, on a phone and a desktop, for at least 90 in performance and 100 in the rest, SEO aside on a
-page kept out of search engines, and with Mozilla's HTTP Observatory, for every test but the two that need
-HTTPS: the testing reference has the commands.
+is new for each response. Give the pages light and dark themes from `prefers-color-scheme`, with a test of
+the text's contrast in both: Lighthouse sees only the light one. The
+[chat example](https://github.com/plasmacan/cylinder/tree/main/examples/chat) has all of it: the `nonce`
+extra in `cylinder_main.py`, the policy in `webapps/chat.hook.late.py`, the scripts in
+`templates/base.html`, and the nonce given to UnoCSS's styles in `webapps/chat/static/page.js`. Check each
+page with Lighthouse, on a phone and a desktop, for at least 90 in performance and 100 in the rest, SEO
+aside on a page kept out of search engines, and with Mozilla's HTTP Observatory, for every test but the two
+that need HTTPS: the testing reference has the commands.
 
 **Customize an error page.** Add `<name>.<status>.py`. Its `response` already has the status, and
 Werkzeug's HTML page for it as the body, with the content type `text/html`. Ask for `e` and use `e.code`,

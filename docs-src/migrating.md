@@ -31,15 +31,18 @@ A URL keeps its name, `.php` and all, so links and bookmarks still lead to it. T
 root's two files are deleted.
 
 The [migration example](https://github.com/plasmacan/cylinder/tree/main/examples/migration) has the
-handler, the hook, and the module that sends a request on and its answer back, with tests. It runs with a
-stand-in for the PHP site, and can be put in front of a real one.
+handler, the hook, and the module that sends a request on and its answer back. Its tests are in the
+repository's
+[`tests/migration_example_test.py`](https://github.com/plasmacan/cylinder/blob/main/tests/migration_example_test.py).
+It runs with a stand-in for the PHP site, and can be put in front of a real one.
 
 ## What the move asks of the site
 
 -   **A URL with a slash at the end reaches no page handler**, the root's `.tree.` handler included: it is
     a URL in [no spelling](routing.md#one-spelling-for-each-url) that Cylinder serves. The hooks still run,
     so the early hook sends it on. A page that moves loses the slash, as `news.page.get.py` serves `/news`,
-    and the old site redirects `/news/` there.
+    and `/news/` redirects there with a `308`, from the old site or from the early hook, so that the page
+    has one address.
 -   **A `.tree.` handler takes the whole of its tree from the old site.** A file server for `/assets` makes
     each file there that has not been copied a `404`. Copy the directory whole, or serve each moved file
     with a `.page.` handler, as the example does with its stylesheet.

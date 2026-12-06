@@ -329,7 +329,7 @@ comes with that page handler, so serving the files in a directory takes a handle
 
 ```python
 # assets.tree.get.py
-from cylinder import static_file as main
+from cylinder import static_file as main  # noqa: F401
 ```
 
 [Static files](static-files.md) has the rest: serving a single file, caching, compressed files, and what is

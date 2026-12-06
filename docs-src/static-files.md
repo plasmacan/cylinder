@@ -10,7 +10,7 @@ not public.
 Cylinder comes with the page handler that sends files. A handler file that uses it is one line:
 
 ```python
-from cylinder import static_file as main
+from cylinder import static_file as main  # noqa: F401
 ```
 
 Where that file goes says which files it serves, as it does for any page handler:
@@ -49,14 +49,9 @@ headers without reading the file. Where the URL is not the path of a file, the r
 apply to it as they do to one you write. A page handler closer to the URL answers in its place,
 [hooks](hooks.md) run around it, and a `POST` to a file gets a `405`, because the handler is named `.get`.
 
-A linter that looks for unused imports reports the one line, because nothing in the file uses the name
-`main`. Ruff does, as `F401`, and `ruff check --fix` then deletes the import. What is left is a handler
-file with no `main()`, and every request that it served gets a `500`. Say on the line that the import is
-meant:
-
-```python
-from cylinder import static_file as main  # noqa: F401
-```
+The `# noqa: F401` is for a linter that looks for unused imports, which would report the one line, because
+nothing in the file uses the name `main`. Ruff does, as `F401`, and `ruff check --fix` then deletes the
+import. What is left is a handler file with no `main()`, and every request that it served gets a `500`.
 
 ## Changing what is sent
 
