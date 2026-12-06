@@ -200,8 +200,14 @@ repos:
           - id: cylinder-check
 ```
 
-It runs whenever a Python file changes. To check another script, or an OpenAPI document too, give the hook
-`args`, as `args: [--openapi, openapi.json]`.
+It runs on every commit, and prints what it finds even when it passes: an error stops the commit, and a
+warning does not. To check another script, or an OpenAPI document too, give the hook `args`, as
+`args: [--openapi, openapi.json]`.
+
+pre-commit installs the hook for the Python that pre-commit itself runs on. Where the app is written for a
+newer one, give the hook that one, as `language_version: python3.14`, so that its files compile. Move `rev`
+along with the Cylinder that the app requires, since the check finds the files of a URL as that release
+does.
 
 ## What it leaves to the tests
 

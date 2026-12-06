@@ -1808,7 +1808,12 @@ def test_pre_commit_hook_runs_the_command_that_the_package_installs_and_the_docu
     assert re.search(r"^  entry: (\S+) check$", hooks, re.M)[1] in scripts
     # installed by pre-commit from the repository, with no file names, which the command does not take
     assert re.search(r"^  language: python$", hooks, re.M) and re.search(r"^  pass_filenames: false$", hooks, re.M)
+    # on every commit, since the check reads more than the Python files that change, and printing what it finds
+    # where it passes, which pre-commit otherwise hides
+    assert re.search(r"^  always_run: true$", hooks, re.M) and re.search(r"^  verbose: true$", hooks, re.M)
     assert "repo: https://github.com/plasmacan/cylinder" in shown and "id: cylinder-check" in shown
+    # at the release that this version is
+    assert f"rev: v{cylinder.__version__}\n" in shown
 
 
 def test_every_code_of_a_finding_is_one_that_can_be_ignored_and_that_the_documentation_explains():
