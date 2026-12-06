@@ -52,7 +52,7 @@ PATH_MAKERS = frozenset(("Path", "PurePath", "join", "str", "fspath", "abspath",
 # Every code that a finding can have, which --ignore takes. The documentation says what each one means.
 CODES = (
     "syntax main parameter return body redirect placeholder link app-map async abort-status error-status "
-    "filename module shadowed remainder static static-root cookie answer state index placeholder-str "
+    "filename module shadowed remainder static static-root cookie answer state index inside placeholder-str "
     "location open-redirect tree cache exception openapi openapi-unlisted openapi-parameter openapi-status"
 ).split()
 
@@ -798,12 +798,23 @@ def name_findings(scope, level):
     # the site is a name in the directory that holds it, where no placeholder stands for anything
     if not level.segments:
         return
+    url, above = "/" + "/".join(level.segments), "/" + "/".join(level.segments[:-1])
+    folder = os.path.basename(level.directory)
     if name == "index" and name in listing.pages:
-        url, above = "/" + "/".join(level.segments), "/" + "/".join(level.segments[:-1])
         yield warning("index", path, f"serves {url}, and not {above}: Cylinder has no index files")
-    # A python file that no request runs is a module, most likely. One that a page is named for is there
-    # to be served, as main.py is beside main.py.page.get.py.
-    if is_file and not is_like_a_handler and name.endswith(".py") and name not in listing.pages:
+    # the files of a URL go beside its directory, and not in it as users/users.page.get.py is
+    if name == folder and level.files:
+        message = f"names {url}, and not {above}: the files of {above} go beside the directory {folder}"
+        if any(kind == "hook" for _, (kind, _) in level.files):
+            message += f", so its hook runs for {url} alone"
+        yield warning("inside", path, message)
+    # A python file that no request runs is a module, most likely, unless it is named as a handler file is
+    # with nothing before the kind, as page.get.py. One that a page is named for is there to be served, as
+    # main.py is beside main.py.page.get.py.
+    if is_file and cylinder.handler_suffix.fullmatch(f".{name}"):
+        message = f"has no name, so it never runs: the file for {above} is {folder}.{name}, beside the directory {folder}"
+        yield warning("filename", path, message)
+    elif is_file and not is_like_a_handler and name.endswith(".py") and name not in listing.pages:
         if is_sent(scope, level):
             reason = "and the file server above it sends its source to whoever asks"
         else:

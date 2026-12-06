@@ -255,9 +255,17 @@ slip: one that is meant can be [left out](#leaving-a-finding-out).
 -   **`index`**, a warning. A page is named `index`, as it would be elsewhere, so it serves `/docs/index`
     and not `/docs`. Cylinder has [no index files](routing.md#why-there-are-no-index-files): the page of
     `/docs` is `docs.page.get.py`, beside the directory `docs`.
+-   **`inside`**, a warning. A handler file is in the directory that it is named for, as
+    `users/users.page.get.py` is, so it answers `/users/users` and not `/users`. The files of a URL go
+    beside its directory: the page of `/users` is `users.page.get.py`, next to the directory `users`, and
+    the page of the site's root has the name of the webapp, next to the webapp's directory. A hook put
+    inside its directory runs for that one deeper URL alone, so the section it was meant to guard is open,
+    and the finding says so.
 -   **`filename`**, a warning. A name that looks like a handler file or a placeholder and is not one, so
     that it never runs, or matches only itself: a copy such as `users.page.get.py.bak`, a hook named
-    `.hook.middle.py`, a method in capitals, `{user-id}`, or a name that no URL can have.
+    `.hook.middle.py`, a method in capitals, `{user-id}`, or a name that no URL can have. A handler file
+    with no name at all, as `blog/page.get.py` or `api/404.py`, is one too, and the finding names the file
+    that it is meant to be, such as `blog.page.get.py` beside the directory `blog`.
 -   **`link`**. A symbolic link or a junction, which Cylinder
     [finds nothing through](static-files.md#what-is-never-served). It is an error for a handler file, which
     never runs, so a hook that is a link checks nothing. It is a warning for a directory or another file.
