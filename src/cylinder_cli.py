@@ -306,8 +306,11 @@ def app_map_of(tree):
         if isinstance(node, ast.Call) and name_of(node) in ("get_app", "get_asgi_app"):
             call = node
             break
-    if call and call.args and isinstance(call.args[0], ast.Name):
-        name = call.args[0].id
+    if call:
+        given = (
+            call.args[0] if call.args else {each.arg: each.value for each in call.keywords}.get("app_map")
+        )
+        name = given.id if isinstance(given, ast.Name) else name
     functions = (ast.FunctionDef, ast.AsyncFunctionDef)
     defs = [node for node in ast.walk(tree) if isinstance(node, functions) and node.name == name]
     return call, defs[0] if len(defs) == 1 else None
@@ -321,8 +324,9 @@ def returned_by(path, function, tree):
     write its extras out. A return that only running the script would tell raises UsageError.
     """
     sites, extras, findings = {}, frozenset(), []
-    # a path from the directory of the script, as __file__ is from there its name
-    here = os.path.basename(path)
+    # __file__ is the path of the script, which Python makes absolute, so that a parent of its directory is
+    # the directory above it
+    here = os.path.abspath(path)
     for node in own_nodes(function):
         if not isinstance(node, ast.Return):
             continue
@@ -342,7 +346,8 @@ def returned_by(path, function, tree):
         written = path_value(site_dir, tree, here), path_value(name, tree, here)
         if None in written:
             raise UsageError(f"cannot tell from {path} which webapp app_map() returns: {INSTEAD}")
-        sites[os.path.normpath(os.path.join(os.path.dirname(path), written[0])), written[1]] = node.lineno
+        # a relative path is one from the directory of the script, as it is when the server is started there
+        sites[from_here(os.path.join(os.path.dirname(path), written[0])), written[1]] = node.lineno
         named = extras_value(rest[0] if rest else None, tree)
         taken = sorted(set(OWN_PARAMETERS).intersection(named or ()))
         if taken:
@@ -408,7 +413,10 @@ def assigned(node, tree):
     values = []
     for each in ast.walk(tree):
         match each:
-            case ast.Assign(targets=[ast.Name(id=name)], value=value) if name == node.id:
+            case (
+                ast.Assign(targets=[ast.Name(id=name)], value=value)
+                | ast.AnnAssign(target=ast.Name(id=name), value=value)
+            ) if name == node.id and value is not None:
                 values.append(value)
     return values[0] if len(values) == 1 and not changes(tree, node.id) else None
 
@@ -416,10 +424,8 @@ def assigned(node, tree):
 def path_value(node, tree, here):
     """Return the str that a script writes out for a path or a name, or None where only running it would tell.
 
-    here is the name of the script, which __file__ stands for, so that a relative path is one from the
-    directory of the script. A path is made of str, __file__, and what pathlib and os.path make of them. A
-    parent is the directory above, as it is for Path.parent, so that one of "main.py" is "." and the parent
-    of that is "..": os.path.dirname() of either would be "".
+    here is the absolute path of the script, which __file__ stands for. A path is made of str, __file__, and
+    what pathlib and os.path make of them.
     """
     match node:
         case ast.Constant(value=str() as written):
@@ -429,14 +435,19 @@ def path_value(node, tree, here):
         case ast.Name():
             value = assigned(node, tree)
             return None if value is None else path_value(value, tree, here)
-        case (
-            ast.Attribute(value=inner, attr="parent")
-            | ast.Call(func=ast.Attribute(attr="dirname"), args=[inner])
-        ):
+        case ast.Attribute(value=inner, attr="parent"):
+            return parent_of(path_value(inner, tree, here), 1)
+        case ast.Subscript(
+            value=ast.Attribute(value=inner, attr="parents"), slice=ast.Constant(value=int() as above)
+        ) if above >= 0:
+            return parent_of(path_value(inner, tree, here), above + 1)
+        case ast.Call(func=ast.Attribute(attr="dirname"), args=[inner]):
             inner = path_value(inner, tree, here)
-            return None if inner is None else os.path.normpath(os.path.join(inner, os.pardir))
+            return None if inner is None else os.path.dirname(inner)
         case ast.Call(func=ast.Attribute(value=inner, attr="resolve" | "absolute"), args=[]):
             return path_value(inner, tree, here)
+        case ast.Call(func=ast.Attribute(value=inner, attr="joinpath"), args=more):
+            parts = [inner, *more]
         case ast.BinOp(left=left, op=ast.Div(), right=right):
             parts = [left, right]
         case ast.Call(args=parts) if name_of(node) in PATH_MAKERS:
@@ -445,6 +456,24 @@ def path_value(node, tree, here):
             return None
     values = [path_value(part, tree, here) for part in parts]
     return os.path.join(*values) if values and None not in values else None
+
+
+def parent_of(path, levels):
+    """Return the directory some levels above a path, as Path.parent finds it, where "." is its own parent."""
+    if path is None:
+        return None
+    for _ in range(levels):
+        path = os.path.dirname(os.path.normpath(path)) or os.curdir
+    return path
+
+
+def from_here(path):
+    """Return a path from the working directory, as the command prints paths, or an absolute one where there is none."""
+    try:
+        return os.path.relpath(path)
+    # windows has no path from one drive to another
+    except ValueError:
+        return os.path.abspath(path)
 
 
 def extras_value(node, tree):

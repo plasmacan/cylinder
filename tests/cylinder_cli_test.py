@@ -454,6 +454,7 @@ def test_directory_of_the_webapp_is_one_from_the_directory_of_the_script(site, m
     [
         'pathlib.Path(__file__).parent.parent / "webapps", "shop"',
         'os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "webapps"), "shop"',
+        'pathlib.Path(__file__).parents[1].joinpath("webapps"), "shop"',
     ],
 )
 def test_directory_of_the_webapp_can_be_above_the_directory_of_the_script(site, written):
@@ -462,6 +463,34 @@ def test_directory_of_the_webapp_can_be_above_the_directory_of_the_script(site, 
 
     assert site.command("check", "project/src/main.py") == (0, "Read 1 handler file of project/webapps/shop.\nFound nothing wrong.\n")
     assert site.served("project/src/main.py", "/") == 200
+
+
+def test_constants_with_a_type_are_read_as_those_without_one(site):
+    define = (
+        'WEBAPPS: pathlib.Path = HERE / "webapps"\nEXTRAS: dict = {"store": None}\n\n\n'
+        'def app_map(request):\n    return WEBAPPS, "shop", EXTRAS'
+    )
+    site.write({"webapps/shop.page.get.py": "def main(response, store):\n    return response\n", "main.py": app_script(define)})
+
+    # the extras are read too, or the command would say that it took store to be one
+    assert site.command("check", "main.py") == (0, "Read 1 handler file of webapps/shop.\nFound nothing wrong.\n")
+
+
+def test_parent_of_a_relative_path_is_as_python_has_it(site):
+    # Path("webapps").parent is ".", and so is the parent of "."
+    define = 'def app_map(request):\n    return pathlib.Path("webapps").parent.parent / "webapps", "shop"'
+    site.write({"webapps/shop.page.get.py": RETURNS, "main.py": app_script(define)})
+
+    assert site.command("check", "main.py") == (0, "Read 1 handler file of webapps/shop.\nFound nothing wrong.\n")
+    assert site.served("main.py", "/") == 200
+
+
+def test_app_map_that_get_app_is_given_by_name_is_the_one_read(site):
+    script = app_script('def route(request):\n    return HERE, "site"').replace("get_app(app_map", "get_app(app_map=route")
+    site.write({"site.page.get.py": RETURNS, "main.py": script})
+
+    assert site.check(app="main.py") == (0, [])
+    assert site.served("main.py", "/") == 200
 
 
 APP_MAP_MISTAKES = {
@@ -1291,6 +1320,7 @@ def test_ignored_code_is_left_out_of_the_findings_and_of_the_exit_status(site):
         # a script whose webapp only running it would tell
         ["check", "table.py"],
         ["check", "environment.py"],
+        ["check", "above.py"],
         ["check", "two.py"],
         ["check", "nothing.py"],
         ["check", "aborts.py"],
@@ -1303,6 +1333,7 @@ def test_arguments_that_cannot_be_used_exit_with_2(site, arguments):
     site.write({
         "table.py": app_script('SITES = {"a": ("webapps", "a")}\n\n\ndef app_map(request):\n    return SITES[request.host]'),
         "environment.py": app_script('import os\n\n\ndef app_map(request):\n    return os.environ["WEBAPPS"], "site"'),
+        "above.py": app_script('import os\n\n\ndef app_map(request):\n    return pathlib.Path(os.environ["APP"]).parent, "site"'),
         "two.py": app_script('def app_map(request):\n    if request.args:\n        return HERE, "site"\n    return HERE, "other"'),
         "nothing.py": "import cylinder\n",
         "aborts.py": app_script("def app_map(abort):\n    abort(404)"),
@@ -1314,6 +1345,19 @@ def test_arguments_that_cannot_be_used_exit_with_2(site, arguments):
 
     assert exit_of.value.code == 2
     assert "error: " in site.capsys.readouterr().err
+
+
+def test_webapp_with_no_path_from_the_working_directory_is_printed_with_its_whole_path(site, monkeypatch):
+    site.write({"webapps/site.page.get.py": RETURNS, "main.py": app_script(SITE_MAP.replace("HERE", 'HERE / "webapps"'))})
+
+    def other_drive(path, start=os.curdir):
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+    # as windows has no relative path from one drive to another
+    monkeypatch.setattr(os.path, "relpath", other_drive)
+    status, printed = site.command("check", "main.py")
+
+    assert (status, printed.splitlines()[0]) == (0, f"Read 1 handler file of {(site.directory / 'webapps' / 'site').as_posix()}.")
 
 
 def test_file_that_cannot_be_read_exits_with_2_and_says_which(site, monkeypatch):
