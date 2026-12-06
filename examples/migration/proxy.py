@@ -5,6 +5,8 @@ import http.client
 from urllib.parse import quote, urlsplit
 from wsgiref.util import is_hop_by_hop
 
+from werkzeug.http import remove_entity_headers
+
 # What a path may hold as it is, by RFC 3986. quote() writes anything else as %XX.
 IN_A_PATH = "/:@!$&'()*+,;="
 # what a client says of the proxies before it, which is said afresh here
@@ -47,12 +49,17 @@ def forward(request, response, abort, logger, old_site):
         connection.close()
         logger.warning("The old site did not answer: %s", error)
         abort(502)
-    # the old site's headers, and no others, each of them: a page can set several cookies
+    # The old site's headers, each of them, in place of those of the same name and of those that describe a
+    # body, which is the old site's now. Cookies are added to any set before, such as a session's: both sides
+    # can set one, and a page can set several.
+    answered = for_the_next_hop(answer.getheaders())
+    answered = [(name, value) for name, value in answered if name.lower() not in SERVERS_OWN]
     response.status_code = answer.status
-    response.headers.clear()
-    for name, value in for_the_next_hop(answer.getheaders()):
-        if name.lower() not in SERVERS_OWN:
-            response.headers.add(name, value)
+    remove_entity_headers(response.headers, allowed=())
+    for name in {name.lower() for name, _ in answered} - {"set-cookie"}:
+        response.headers.remove(name)
+    for name, value in answered:
+        response.headers.add(name, value)
     # sent on as it comes, compressed if it was, and the connection is closed once the answer has been sent
     response.response = iter(lambda: answer.read1(65536), b"")
     response.call_on_close(connection.close)

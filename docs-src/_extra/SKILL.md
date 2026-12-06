@@ -237,9 +237,10 @@ answers before the `404` does, and a header set in a hook is on that `404` too.
     `static_file(request, response, abort)` from a `main()` of your own and change the response it returns.
 9.  **Check what a client sends.** Cylinder validates and converts nothing. A placeholder's value, a query
     parameter, a form field, and a JSON body come from the client unchecked, and a placeholder's value is
-    always a `str`. Check each one in the handler that uses it: `abort(400)` where it is malformed, and
-    `abort(404)` where it names nothing. A value in a URL is not a permission: `/users/123/settings` says
-    which user is asked about, not who is asking.
+    always a `str`. Check each one in the handler that uses it, and `abort(400)` where it is not what the
+    handler takes. A value in the URL that names nothing, such as the ID of a user who does not exist, is a
+    `404` instead. A value in a URL is not a permission: `/users/123/settings` says which user is asked
+    about, not who is asking.
 
 ## What Cylinder leaves to you
 

@@ -12,6 +12,7 @@ import werkzeug.serving
 import werkzeug.test
 from werkzeug.wrappers import Request, Response
 
+import cylinder
 import cylinder_cli
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "migration"
@@ -42,11 +43,11 @@ def through(example, caplog):
     """Return a test client of the example, in front of a WSGI app that a server runs for the old site."""
     servers = []
 
-    def client(old_site):
+    def client(old_site, make_app=example.make_app):
         server = werkzeug.serving.make_server("127.0.0.1", 0, old_site, threaded=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
-        app = example.make_app(example.connect(f"http://127.0.0.1:{server.port}"))
+        app = make_app(example.connect(f"http://127.0.0.1:{server.port}"))
         app.logger.addHandler(caplog.handler)
         return Client(app)
 
@@ -154,6 +155,29 @@ def test_the_test_client_of_the_documentation_reaches_the_old_site_too(through):
     plain = through(echo).application.test_client()
 
     assert "X-Forwarded-For" not in received(plain.get("/about.php", buffered=True))["headers"]
+
+
+def test_what_cylinder_set_before_the_answer_stays_where_the_answer_says_nothing_of_it(example, through):
+    import old_site as stand_in
+
+    def make_app(old_site):
+        def app_map(request, response):
+            # as a session that app_map() keeps, and a hook's header
+            response.set_cookie("session", "s1")
+            response.headers.update({"X-Request-Id": "r1", "Content-Language": "fr"})
+            response.mimetype = "application/json"
+            return example.HERE / "webapps", "site", {"old_site": old_site, "render": example.render}
+
+        return cylinder.get_app(app_map)
+
+    home = through(stand_in.app, make_app).get("/")
+
+    cookies = [cookie.partition(";")[0] for cookie in home.headers.getlist("Set-Cookie")]
+    assert cookies == ["session=s1", "PHPSESSID=1", "seen=1"]
+    assert home.headers["X-Request-Id"] == "r1"
+    # what describes a body is the old site's, whose body this is
+    assert home.headers.getlist("Content-Type") == ["text/html; charset=utf-8"]
+    assert "Content-Language" not in home.headers
 
 
 def test_the_answer_comes_back_as_it_is(through):
