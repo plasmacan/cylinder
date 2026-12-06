@@ -5,6 +5,12 @@ nothing of an app are left out. From 1.0, a change to [what is promised](referen
 comes only with a new major number. A minor release can still fix what was wrong, and its entry here says
 what that asks of an app.
 
+## 1.3.0
+
+-   **New: a pre-commit hook for `cylinder check`.** A project names Cylinder's repository and the hook
+    `cylinder-check` in its `.pre-commit-config.yaml`, and pre-commit installs the command itself: see
+    [On every change](cli.md#on-every-change). It asks nothing of an app.
+
 ## 1.2.0
 
 -   **New: the `cylinder` command.** `cylinder explain` prints the files that answer a request, and

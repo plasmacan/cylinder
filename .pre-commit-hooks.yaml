@@ -1,0 +1,9 @@
+# The hook that a project adds to its own .pre-commit-config.yaml to run cylinder check, which pre-commit
+# installs from this repository. See "On every change" in docs-src/cli.md.
+- id: cylinder-check
+  name: cylinder check
+  description: Check a Cylinder app from its source, and run none of it.
+  entry: cylinder check
+  language: python
+  pass_filenames: false
+  types: [python]

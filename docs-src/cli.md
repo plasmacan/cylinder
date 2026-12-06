@@ -189,19 +189,19 @@ Schemas and request bodies are not compared: that is for the [tests](testing.md)
 
 ## On every change
 
-Run `cylinder check` in CI after the tests, or as a [pre-commit](https://pre-commit.com) hook that uses the
-project's own environment:
+Run `cylinder check` in CI after the tests, or as a [pre-commit](https://pre-commit.com) hook. Cylinder's
+repository has one, which pre-commit installs with the command itself, at the release that `rev` names:
 
 ```yaml
 repos:
-    - repo: local
+    - repo: https://github.com/plasmacan/cylinder
+      rev: v1.3.0
       hooks:
           - id: cylinder-check
-            name: cylinder check
-            entry: cylinder check
-            language: system
-            pass_filenames: false
 ```
+
+It runs whenever a Python file changes. To check another script, or an OpenAPI document too, give the hook
+`args`, as `args: [--openapi, openapi.json]`.
 
 ## What it leaves to the tests
 
