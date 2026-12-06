@@ -204,5 +204,5 @@ def test_an_old_site_can_be_reached_over_https(example):
 def test_the_command_finds_nothing_wrong(monkeypatch, capsys):
     monkeypatch.chdir(EXAMPLE)
 
-    assert cylinder_cli.main(["check", "cylinder_main.py"]) == 0
+    assert cylinder_cli.main(["check"]) == 0
     assert capsys.readouterr().out.endswith("Found nothing wrong.\n")

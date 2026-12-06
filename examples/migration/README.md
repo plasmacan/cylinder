@@ -53,7 +53,7 @@ the message and sends the browser back to the new page.
 ## Check it
 
 ```bash
-cylinder check cylinder_main.py
+cylinder check
 ```
 
 The [`cylinder` command](https://plasmacan.github.io/cylinder/cli/) finds nothing wrong, and a test keeps
