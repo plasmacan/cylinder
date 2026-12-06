@@ -27,7 +27,10 @@ def connect(url):
         # the URL is left out of the message, since a part of it can be a password
         raise ValueError("OLD_SITE is the address of the old site alone, such as http://127.0.0.1:8081")
     kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    return functools.partial(kind, parts.netloc, timeout=60)
+    opener = functools.partial(kind, parts.netloc, timeout=60)
+    # made once now, which connects to nothing yet, so that a port that is no number is refused at start
+    opener()
+    return opener
 
 
 def forward(request, response, abort, logger, old_site):
@@ -56,6 +59,11 @@ def forward(request, response, abort, logger, old_site):
         connection.close()
         logger.warning("The old site did not answer: %s", error)
         abort(502)
+    # Anything else is the request's own, such as an upload that breaks off as it is sent on: the connection
+    # is closed, and the error goes on as it would without the old site.
+    except BaseException:
+        connection.close()
+        raise
     # The old site's headers, each of them, in place of those of the same name and of those that describe a
     # body, which is the old site's now. Cookies are added to any set before, such as a session's: both sides
     # can set one, and a page can set several.

@@ -1,6 +1,7 @@
 """The site in examples/migration, part of the way through its move from PHP: what Cylinder serves, and what it sends on."""
 
 import gzip
+import http.client
 import io
 import json
 import re
@@ -10,6 +11,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import werkzeug.exceptions
 import werkzeug.serving
 import werkzeug.test
 from werkzeug.wrappers import Request, Response
@@ -244,6 +246,12 @@ def test_old_site_is_given_by_its_address_alone(example, url):
         example.connect(url)
 
     assert "secret" not in str(refused.value)
+
+
+
+def test_old_site_with_a_port_that_is_no_number_is_refused_at_start(example):
+    with pytest.raises(http.client.InvalidURL, match="80a1"):
+        example.connect("http://127.0.0.1:80a1")
     assert example.connect("http://127.0.0.1:8081/")().host == "127.0.0.1"
 
 
@@ -277,6 +285,40 @@ def test_an_upload_is_sent_on_as_it_comes(through):
     body, status, _ = werkzeug.test.run_wsgi_app(through(old_site).application, environ, buffered=True)
 
     assert (status, b"".join(body)) == ("200 OK", b"firstsecond")
+
+
+def test_upload_that_breaks_off_closes_the_connection_to_the_old_site(through, monkeypatch):
+    @Request.application
+    def old_site(request):
+        return Response(request.get_data())
+
+    class Broken(io.RawIOBase):
+        """A visitor's upload that breaks off after its first piece."""
+
+        pieces = [b"first"]
+
+        def readable(self):
+            return True
+
+        def readinto(self, buffer):
+            if not self.pieces:
+                raise werkzeug.exceptions.ClientDisconnected()
+            buffer[:5] = self.pieces.pop()
+            return 5
+
+    closed, close = [], http.client.HTTPConnection.close
+
+    def recorded(connection):
+        closed.append(connection.host)
+        close(connection)
+
+    monkeypatch.setattr(http.client.HTTPConnection, "close", recorded)
+    environ = werkzeug.test.EnvironBuilder("/upload.php", method="POST").get_environ()
+    environ.update({"wsgi.input": Broken(), "CONTENT_LENGTH": "11", "REMOTE_ADDR": "127.0.0.1"})
+    body, status, _ = werkzeug.test.run_wsgi_app(through(old_site).application, environ, buffered=True)
+
+    assert status.startswith("400")
+    assert closed == ["127.0.0.1"]
 
 
 def test_text_of_the_moved_pages_is_readable_in_both_themes():
