@@ -92,9 +92,10 @@ that is meant can be left out with `--ignore`.
 -   **`parameter`**, an error. `main()` asks for a name that nothing passes it, which is usually a
     misspelling. A name that only some requests have takes a default value, and a file that may run only
     beneath the placeholder of that name gets a warning instead.
--   **`return`**, an error. `main()` can end without returning the response, a `str`, or `bytes`. Where it
-    can end only once a loop runs out, which a loop that returns or raises on its last turn never does, it
-    is a warning.
+-   **`return`**, an error. `main()` can end without returning the response, a `str`, or `bytes`. Where
+    that turns on what the source does not tell, it is a warning: once a loop ends, which one that returns
+    or raises on its last turn never does, or where no case of a `match` is taken, which cannot happen
+    where its cases cover every value.
 -   **`state`**, a warning. The top of the file keeps a global, a cache, a list or dict that a function
     changes, or a class, all of which
     [start again on every request](handlers.md#what-belongs-at-the-top-of-a-handler-file). Keep it in a
@@ -152,7 +153,8 @@ that is meant can be left out with `--ignore`.
 
 ### app_map()
 
--   **`app-map`**, an error. `app_map()` returns what a server cannot use: not two or three values, a
+-   **`app-map`**, an error. `app_map()` can end without returning the webapp, a warning where that turns
+    on a loop or a `match` as for `return`, or returns what a server cannot use: not two or three values, a
     directory or a webapp that is not there, an extra with the name of a parameter, or a webapp taken from
     the request.
 
