@@ -213,8 +213,9 @@ is more than one server.
 A session on the server is an [extra parameter](#extra-parameters-on-main) that `app_map()` makes from the
 ID in a cookie: an object, such as a dictionary named `session`, that loads what the store holds for the ID
 and saves what a handler puts in it. The
-[chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat) keeps only a sign-in token: its
-sign-in page stores one in SQLite and sets it as a cookie, and an early hook lets in only a stored one.
+[chat room](https://github.com/plasmacan/cylinder/tree/main/examples/chat) keeps only a sign-in token:
+`api/session.page.post.py` checks the password, stores a token in SQLite and sets it as a cookie,
+`api/session.page.delete.py` signs out, and `api/admin.hook.early.py` lets in only a stored token.
 
 -   **Honor only an ID that the store issued**, and replace any other with one from
     `secrets.token_urlsafe()`, so that no one can plant a known ID in a victim's browser.
