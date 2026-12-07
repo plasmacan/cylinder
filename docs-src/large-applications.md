@@ -112,7 +112,7 @@ tool that share a database can live in separate directories and still share the 
 
 ## Working in a large codebase
 
-A few habits make a big tree easy to move around in.
+A few habits make a big tree easy to move around in, and to share.
 
 -   **To find the code for a URL, build the path.** In the `store` webapp, `/account/orders/1234` is
     handled by `store/account/orders/1234.page.get.py`. Nobody names a file for one order, so look in that
@@ -129,6 +129,10 @@ A few habits make a big tree easy to move around in.
 -   **Or ask.** `cylinder explain GET /account/orders/1234` prints the hooks, the page, and the error
     handlers of that request in the order they run, without running any of them. See
     [The cylinder command](cli.md).
+-   **A team works side by side.** Each page is a file of its own, so branches that add pages merge without
+    conflicts. To give a section its own reviewers, give `/my_webapps/store/account/` and
+    `/my_webapps/store/account.*` the same owners in `CODEOWNERS`: a section's hooks sit beside its
+    directory.
 
 ## Testing at scale
 
