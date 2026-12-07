@@ -89,6 +89,8 @@ def app_map(request):
     return "my_webapps", "webapp1", {"render_template": render_template}
 ```
 
+Jinja2 reloads a template that has changed, so an edit to one shows on the next request too.
+
 Templates are neither handlers nor content for visitors, so they go beside the webapp directory:
 
 ```text
