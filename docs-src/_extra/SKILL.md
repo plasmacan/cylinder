@@ -1,8 +1,8 @@
 ---
 name: cylinder
 description: >-
-    Build, modify, and debug web applications that use Cylinder, the Python WSGI and ASGI framework from
-    Plasma with file-based routing on top of Werkzeug. Use whenever a project imports `cylinder`, calls
+    Build, modify, and debug web applications that use Cylinder, the Python web framework from Plasma with
+    file-based routing on top of Werkzeug. Use whenever a project imports `cylinder`, calls
     `cylinder.get_app()` or `cylinder.get_asgi_app()`, has an `app_map()` function, or contains handler
     files named like `name.page.get.py`, `name.tree.get.py`, `name.hook.early.py`, `name.hook.late.py`, or
     `name.404.py`. Read it before starting a Cylinder project, and before adding or changing a page, a URL,
@@ -11,9 +11,9 @@ description: >-
 
 # Cylinder
 
-Cylinder is a small WSGI and ASGI framework built on Werkzeug. A URL is handled by the file whose path
-matches it. There is no route table and there are no decorators. To add a page, add a file. To find the
-code for a URL, open the file at that path.
+Cylinder is a small web framework built on Werkzeug. A URL is handled by the file whose path matches it.
+There is no route table and there are no decorators. To add a page, add a file. To find the code for a URL,
+open the file at that path.
 
 This file holds what most tasks need. The [references](#references) at the end are the pages of the
 framework's documentation as raw Markdown. Fetch one only when a task needs that detail.
@@ -27,7 +27,7 @@ by hand.
 ## Project layout
 
 Install with `pip install cylinder waitress`. Cylinder needs Python 3.11 or newer, and runs under any WSGI
-server. For an ASGI server such as Uvicorn, see the [async reference](#references).
+server.
 
 ```text
 my_project
@@ -140,9 +140,8 @@ def main(request, response, abort, logger):
 | `request_id` | The ID that the request's log records carry, as a `str`                          |
 | extras       | Any key of the dictionary that `app_map()` returns as its third value            |
 
--   Write `main()` as a plain function. It can be an `async def`, and so can `app_map()`, but only where
-    the task needs an async library or an ASGI server: then fetch the [async reference](#references) first,
-    because async code has rules of its own for the request body, cleanup, and streamed responses.
+-   Write `main()` and `app_map()` as plain functions, and make one an `async def` only where the task
+    needs an async library or an ASGI server, after fetching the [async reference](#references).
 -   `request` and `response` are Werkzeug's own objects, with nothing wrapped. `request.args`,
     `request.form`, `request.get_json()`, `request.cookies`, `response.headers`, `response.status_code`,
     and `response.set_cookie()` work as Werkzeug documents them.
