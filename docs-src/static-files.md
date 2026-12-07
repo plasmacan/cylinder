@@ -37,13 +37,10 @@ my_webapps
     the handler files themselves, so prefer a directory that holds nothing but files for the browser.
 
 The `Content-Type` comes from the file extension, in the table of Python's standard
-[`mimetypes`](https://docs.python.org/3/library/mimetypes.html) module. What the machine adds to that table
-is left out, so a file is sent with the same type on every machine that runs the same Python: the Windows
-registry can name a type that a browser refuses, as when a program has made `.mjs` `text/plain`. An
-extension that the table does not have is sent as `application/octet-stream`. Before Python 3.14 that goes
-for fonts, `.woff2`, `.woff`, `.ttf`, and `.otf`, which a browser loads as fonts all the same. To send
-another type, see [Changing what is sent](#changing-what-is-sent). A `HEAD` request returns the same
-headers without reading the file. Where the URL is not the path of a file, the response is a `404`.
+[`mimetypes`](https://docs.python.org/3/library/mimetypes.html) module. An extension that the table does
+not have is sent as `application/octet-stream`. To send another type, see
+[Changing what is sent](#changing-what-is-sent). A `HEAD` request returns the same headers without reading
+the file. Where the URL is not the path of a file, the response is a `404`.
 
 `static_file` is an ordinary page handler, so the [rules for matching](routing.md#how-requests-are-matched)
 apply to it as they do to one you write. A page handler closer to the URL answers in its place,
