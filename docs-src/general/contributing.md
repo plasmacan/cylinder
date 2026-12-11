@@ -98,8 +98,9 @@ The documentation is the Markdown in `docs-src`. CI builds it with Sphinx and pu
 -   **The changelog lists what an upgrade asks of an app.** Each entry is a change that an existing app,
     its tests, or its clients could notice, with what to do about it, in a line or two. What a release adds
     or fixes without asking anything of an app gets one line, or none.
--   **`docs-src/_extra/SKILL.md` is published as it is** at the root of the site. When you add a page to
-    the guide, add it to the table of references in that file. A test checks that none is missing.
+-   **`docs-src/_extra/SKILL.md` is published as it is** at the root of the site, and again as `llms.txt`
+    without its frontmatter. When you add a page to the guide, add it to the table of references in that
+    file. A test checks that none is missing.
 -   **Keep the comments short too.** A comment in `src/cylinder.py` says what the code does, and gives a
     reason that fits in a line or two. A longer reason goes into the [design notes](../design.md): what was
     measured, and what was considered and not done. Read that page before you change the file.

@@ -84,9 +84,12 @@ jobs:
           pytest
 
       - name: build docs
+        # The skill file is published again as llms.txt, the name some tools look for. That file opens
+        # with its title, so sed leaves out the frontmatter that only a skill needs.
         run: |
           sphinx-build -W --keep-going -a -b dirhtml docs-src site
           cp docs-src/googledaf46947726ed284.html site
+          sed '1,/^---$/d' docs-src/_extra/SKILL.md > site/llms.txt
 
       - name: build reports and shields
         # relies on pytest having run so that the coverage database exists.

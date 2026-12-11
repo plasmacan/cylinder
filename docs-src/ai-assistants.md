@@ -4,6 +4,8 @@ Cylinder publishes a skill file that teaches an AI coding assistant how to write
 
 **<https://plasmacan.github.io/cylinder/SKILL.md>**
 
+The same text is also at <https://plasmacan.github.io/cylinder/llms.txt>, the name some tools look for.
+
 ## Why Cylinder suits coding assistants
 
 An assistant works in a limited amount of context, so what makes a project
