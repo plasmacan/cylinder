@@ -41,6 +41,7 @@ Table Of Contents
 
     general/contributing
     design
+    Discord <https://discord.gg/CWaWH3pxPG>
 
 .. toctree::
     :hidden:
