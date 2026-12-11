@@ -1,10 +1,13 @@
 # Plasma Cylinder
 
+![Cylinder logo](https://plasmacan.github.io/cylinder/_static/logo.png)
+
 [![code testing](https://github.com/plasmacan/cylinder/actions/workflows/testing.yaml/badge.svg)](https://github.com/plasmacan/cylinder/actions/workflows/testing.yaml)
 [![CodeQL](https://github.com/plasmacan/cylinder/actions/workflows/codeql.yaml/badge.svg)](https://github.com/plasmacan/cylinder/actions/workflows/codeql.yaml)
 [![code coverage](https://img.shields.io/endpoint?url=https://plasmacan.github.io/cylinder/shields/covered_shield.json)](https://plasmacan.github.io/cylinder/reports/coverage.txt)
 [![code quality](https://img.shields.io/endpoint?url=https://plasmacan.github.io/cylinder/shields/quality_shield.json)](https://plasmacan.github.io/cylinder/reports/ruff-report.txt)
 [![PyPI version](https://badge.fury.io/py/cylinder.svg)](https://badge.fury.io/py/cylinder)
+[![Discord](https://img.shields.io/badge/chat-on%20Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/CWaWH3pxPG)
 
 <!-- The home page of the documentation, docs-src/index.md, includes this file from here on. -->
 
