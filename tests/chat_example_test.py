@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,8 @@ WEBAPP = EXAMPLE / "webapps" / "chat"
 def example(tmp_path, monkeypatch):
     """The example's modules, importable as its handler files import them."""
     monkeypatch.syspath_prepend(str(EXAMPLE))
+    # the other examples have a cylinder_main of their own
+    monkeypatch.delitem(sys.modules, "cylinder_main", raising=False)
     # the module makes an app as it is imported, which is given a database of its own
     monkeypatch.setenv("CHAT_DATABASE", str(tmp_path / "imported.sqlite3"))
     import chatroom

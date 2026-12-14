@@ -77,7 +77,8 @@ waitress.serve(app, host="127.0.0.1", port=8080, threads=100, connection_limit=2
 ```
 
 -   `threads` is how many requests can be in progress at once. A waiting thread costs little, so a few
-    hundred is reasonable.
+    hundred is reasonable. One process has held thousands, though Waitress answers more slowly with each
+    thousand connections that it holds open: see [Benchmarks](benchmarks.md).
 -   `connection_limit` is how many connections Waitress holds open. It defaults to 100, and it counts the
     idle connections that browsers keep open as well as requests in progress, so set it higher than
     `threads`. Connections past the limit wait in the operating system's queue until Waitress accepts them.
@@ -91,7 +92,9 @@ and passing
 removes it.
 
 Gunicorn starts with one worker that handles one request at a time.
-`gunicorn --threads 100 cylinder_main:app` gives it 100 threads.
+`gunicorn --threads 100 cylinder_main:app` gives it 100 threads. One worker has held 30,000 requests that
+wait, with a thread for each and `--worker-connections` raised from its default of 1,000 to match: see
+[Benchmarks](benchmarks.md).
 
 ## A process for each core
 

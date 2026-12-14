@@ -13,3 +13,4 @@ cylinder.egg-info
 /site
 .repo-reports/
 /examples/chat/chat.sqlite3*
+/examples/benchmark/results

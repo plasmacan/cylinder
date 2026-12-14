@@ -67,8 +67,9 @@ def test_every_job_but_the_deploy_holds_up_a_merge():
 def test_skill_file_references_every_guide_page():
     skill = (REPO / "docs-src" / "_extra" / "SKILL.md").read_text(encoding="utf-8")
     # The skill file is for building an app. It leaves out the pages that say why to use Cylinder, what
-    # the skill file is, how the framework itself is written, and what changed between releases.
-    not_for_building_an_app = ("index", "ai-assistants", "design", "changelog")
+    # the skill file is, how the framework itself is written, how it measures against others, and what
+    # changed between releases.
+    not_for_building_an_app = ("index", "ai-assistants", "design", "benchmarks", "changelog")
     pages = [
         path.stem
         for path in sorted((REPO / "docs-src").glob("*.md"))
