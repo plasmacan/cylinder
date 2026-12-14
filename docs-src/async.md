@@ -60,9 +60,8 @@ The app runs on asyncio, which is Hypercorn's own worker class, and not its Trio
 
 This is async as any ASGI framework runs it. Every `async def` of every request runs on the server's event
 loop, and while one awaits a database or another service, the loop runs the others. Thousands of requests
-can wait at once: in a test under Uvicorn on Linux, 10,000 requests waited on an async page together, every
-one was answered, and a quick request to another page took under a millisecond, as it did with none
-waiting.
+can wait at once, and a quick request to another page is answered as fast as with none waiting: see
+[Benchmarks](benchmarks.md).
 
 ### Where the code runs
 
@@ -125,8 +124,9 @@ async def app_map(request):
 ### Threads
 
 A request keeps its thread until it has been answered, also while its async code waits. A waiting thread
-does no work and costs about 20 KB, so thousands of requests can be in progress at once, as the test above
-shows. Uvicorn sets no limit on them: give it one with `--limit-concurrency`, past which it answers `503`.
+does no work and costs little, so thousands of requests can be in progress at once, as
+[Benchmarks](benchmarks.md) shows. Uvicorn sets no limit on them: give it one with `--limit-concurrency`,
+past which it answers `503`.
 
 **Put a proxy that buffers request bodies in front of Uvicorn.** A plain page that reads the body holds its
 request until the last byte arrives. So does an async page, whether or not it reads the body, because

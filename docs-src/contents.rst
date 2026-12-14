@@ -32,6 +32,7 @@ Table Of Contents
     reference
     security
     limits
+    benchmarks
     changelog
     ai-assistants
 
