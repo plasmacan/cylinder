@@ -5,7 +5,7 @@ nothing of an app are left out. From 1.0, a change to [what is promised](referen
 comes only with a new major number. A minor release can still fix what was wrong, and its entry here says
 what that asks of an app.
 
-## Unreleased
+## 1.3.0
 
 -   **New: `cylinder check` reads the code of an app too**, and finds mistakes such as a name that nothing
     defines or that a module of Python does not have, a call with the wrong arguments, an `int()` of what a
@@ -13,7 +13,9 @@ what that asks of an app.
     takes what `abort()` raises, a call of another server with no timeout, and a `breakpoint()`.
     [What it catches](cli.md#what-it-catches) has them all. An app that keeps values of its own on
     `request` or `response` works as before and gets a warning for them: move them to
-    [`g`](composition.md#the-g-object), or leave out the code with `--ignore attribute`.
+    [`g`](composition.md#the-g-object), or leave out the code with `--ignore attribute`. What is always a
+    `500` is an error, so a build that runs `cylinder check` can fail after the upgrade for a mistake that
+    was there before.
 -   **New: `cylinder check` reads the modules of an app**, those that its script and its handlers import.
     It looks in them for the same mistakes, and for a name or an argument that a module does not take.
 -   **New: `cylinder --version`.**

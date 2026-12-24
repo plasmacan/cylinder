@@ -259,7 +259,7 @@ repository has one, which pre-commit installs with the command itself, at the re
 ```yaml
 repos:
     - repo: https://github.com/plasmacan/cylinder
-      rev: v1.2.1
+      rev: v1.3.0
       hooks:
           - id: cylinder-check
 ```
