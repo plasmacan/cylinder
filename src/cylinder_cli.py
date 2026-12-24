@@ -1,10 +1,11 @@
 """
 The cylinder command says what an app does with a request, and what is wrong in it, from its source alone.
 
-It reads the script that makes the app, the listings of directories and the source of handler files, and
-runs nothing of the app: not the script, no handler file, no hook and no app_map(). So it writes nothing,
-and cannot change what an app has stored. The files that answer a URL are found by the functions of
-cylinder.py that find them for a server, so what is said here of a request is what a server does with it.
+It reads the script that makes the app, the listings of directories, and the source of handler files and of
+the modules that they import. It runs nothing of the app: not the script, no module, no handler file, no
+hook and no app_map(). So it writes nothing, and cannot change what an app has stored. The files that
+answer a URL are found by the functions of cylinder.py that find them for a server, so what is said here of
+a request is what a server does with it.
 
 The documentation of the command: https://plasmacan.github.io/cylinder/cli/
 """
@@ -12,6 +13,7 @@ The documentation of the command: https://plasmacan.github.io/cylinder/cli/
 import argparse
 import ast
 import contextlib
+import inspect
 import json
 import os
 import re
@@ -25,6 +27,29 @@ from types import SimpleNamespace
 import werkzeug.exceptions
 
 import cylinder
+from cylinder_lint import (
+    FUNCTIONS,
+    TRIES,
+    Modules,
+    attribute_findings,
+    client_findings,
+    code_findings,
+    error,
+    from_request,
+    has_own_abort,
+    is_abort,
+    mark_what_passes,
+    matches_all,
+    misfit,
+    name_of,
+    names_in,
+    own_nodes,
+    raises,
+    remainder_findings,
+    shared_findings,
+    unused_import_findings,
+    warning,
+)
 
 # The parameters that Cylinder passes itself: the names in params when run_files() of cylinder.py looks for
 # the levels of a request. A test checks them against what a server says is available.
@@ -50,12 +75,13 @@ CONTAINERS = frozenset(("dict", "list", "set", "defaultdict", "OrderedDict", "Co
 # what makes a path, or gives back the path that it is given, in pathlib and os.path
 PATH_MAKERS = frozenset(("Path", "PurePath", "join", "str", "fspath", "abspath", "realpath", "normpath"))
 LOOPS = (ast.For, ast.AsyncFor, ast.While)
-TRIES = (ast.Try, ast.TryStar)
 # Every code that a finding can have, which --ignore takes. The documentation says what each one means.
 CODES = (
     "syntax main parameter return body redirect placeholder link app-map async abort-status error-status "
     "filename module shadowed remainder static static-root cookie answer state index inside placeholder-str "
-    "location open-redirect tree cache exception openapi openapi-unlisted openapi-parameter openapi-status"
+    "location open-redirect tree cache exception undefined attribute misuse abort-caught number injection timeout debugger "
+    "shared method no-effect condition unreachable unused complexity "
+    "openapi openapi-unlisted openapi-parameter openapi-status"
 ).split()
 
 # what a handler file names main, where it is not a def that can be read: cylinder's file server, or
@@ -81,12 +107,11 @@ Site = namedtuple("Site", "directory name given")
 # that lead to it from the site, and files is [(filename, role)] for the handler files named for it.
 Level = namedtuple("Level", "directory name listing segments files")
 # What a check is told of the site: the names of the extras and the statuses that the abort_extra of
-# get_app() gives a class, each None where they are not known, and the names of every placeholder in it. A
-# check adds to the last two: assumed counts the files that ask for a name which can only be an extra, and
-# refused holds what find_levels() has said of a placeholder so far.
-Scope = namedtuple("Scope", "site extras abort_extra placeholders assumed refused")
-# one thing that is wrong, or may be: its level is "error" or "warning"
-Finding = namedtuple("Finding", "level code path line message")
+# get_app() gives a class, each None where they are not known, the names of every placeholder in it, and as
+# checked the names that its early hooks ask for, which are taken to be checked there. A check adds to the last
+# three: assumed counts the files that ask for a name which can only be an extra, refused holds what
+# find_levels() has said of a placeholder so far, and modules is the Modules of the app.
+Scope = namedtuple("Scope", "site extras abort_extra placeholders checked assumed refused modules")
 # a handler file as it is read: its syntax tree and what it names main, or why it does not compile
 Source = namedtuple("Source", "tree main error")
 # what a server runs for a request: see route_of()
@@ -101,16 +126,6 @@ class TurnedDown(Exception):
     """Raised in place of an HTTP error by the abort() that turn_down() of cylinder.py is given here."""
 
 
-def error(code, path, message, line=None):
-    """Return the Finding for what makes a request a 500, or keeps a file from ever running."""
-    return Finding("error", code, path, line, message)
-
-
-def warning(code, path, message, line=None):
-    """Return the Finding for what is probably a mistake, and can be meant."""
-    return Finding("warning", code, path, line, message)
-
-
 def main(argv=None):
     """Run the command with the arguments of the command line, and return its exit status.
 
@@ -122,6 +137,7 @@ def main(argv=None):
         description="Say what a Cylinder app does with a request, and what is wrong in it. Reads its "
         "source, and runs none of it.",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {cylinder.__version__}")
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument(
         "app",
@@ -164,7 +180,8 @@ def main(argv=None):
     # an OSError is a file or a directory of the webapp that cannot be read, which its message names
     except (UsageError, OSError) as unusable:
         parser.error(str(unusable))
-    findings = [finding for finding in [*findings, *more] if finding.code not in args.ignore]
+    # a script that a handler imports is read twice, and says the same both times
+    findings = [each for each in dict.fromkeys([*findings, *more]) if each.code not in args.ignore]
     printed = "\n".join([*lines, *report_of(scope, findings, args.command)])
     # A name that the output cannot encode is printed with escapes, and not raised as an error: the
     # output of a pipe on windows encodes little.
@@ -211,20 +228,29 @@ def scope_of(path, extras):
     A file is that script: see app_of(). Anything else is the path of a webapp. extras is what --extras
     names, which takes the place of what the script says. Every directory of the site is listed once here.
     """
+    # an app imports its modules from the directory of its script, which is the one it is run in
+    modules = Modules(os.path.dirname(path) if os.path.isfile(path) else "", read_source)
     if os.path.isfile(path):
-        site, read, abort_extra, findings = app_of(path)
+        site, read, abort_extra, findings = app_of(path, modules)
     elif path.endswith(".py") and not os.path.exists(path):
         raise UsageError(f"there is no script {path}")
     else:
         site, read, abort_extra, findings = site_of(path), None, None, []
+    levels = [level for levels in (directories_of(site) if site else ()) for level in levels]
     placeholders = {
-        level.name[1:-1]
-        for levels in (directories_of(site) if site else ())
+        level.name[1:-1] for level in levels if level.segments and level.name in level.listing.placeholders
+    }
+    hooks = [
+        read_source(f"{level.directory}{os.sep}{entry}").main
         for level in levels
-        if level.segments and level.name in level.listing.placeholders
+        for entry, role in level.files
+        if role == ("hook", "early")
+    ]
+    checked = {
+        name for hook in hooks if isinstance(hook, ast.AST) for name in sum(parameters_of(hook), [])
     }
     extras = read if extras is None else extras
-    return Scope(site, extras, abort_extra, placeholders, Counter(), set()), findings
+    return Scope(site, extras, abort_extra, placeholders, checked, Counter(), set(), modules), findings
 
 
 def shown(site, path):
@@ -264,7 +290,7 @@ def report_of(scope, findings, command):
 # The app that a script makes
 
 
-def app_of(path):
+def app_of(path, modules):
     """Return (site, extras, abort_extra, findings) for the app that a script makes, read from its source.
 
     The app is the one that the script calls get_app() or get_asgi_app() for, and app_map() is the def that
@@ -279,8 +305,18 @@ def app_of(path):
     call, function = app_map_of(source.tree)
     if function is None:
         raise UsageError(f"{path} has no def of app_map() to read: {INSTEAD}")
-    sites, extras, findings = returned_by(path, function, source.tree)
-    findings += app_map_findings(path, function)
+    returning, tree = function, source.tree
+    if not any(isinstance(node, ast.Return) for node in own_nodes(function)):
+        # one that is closed for now, by an abort() at its top, still has the webapp after it
+        tree = read_source(path, whole=True).tree
+        returning = app_map_of(tree)[1] or function
+    sites, extras, findings = returned_by(path, returning, tree)
+    findings += [
+        *app_map_findings(path, function),
+        *shared_findings(path, source.tree),
+        *code_findings(path, source.tree, modules),
+        *unused_import_findings(path, source.tree, modules),
+    ]
     if len(sites) > 1:
         raise UsageError(f"app_map() in {path} returns more than one webapp: {INSTEAD}")
     if not sites and not any(finding.level == "error" for finding in findings):
@@ -313,8 +349,7 @@ def app_map_of(tree):
             call.args[0] if call.args else {each.arg: each.value for each in call.keywords}.get("app_map")
         )
         name = given.id if isinstance(given, ast.Name) else name
-    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
-    defs = [node for node in ast.walk(tree) if isinstance(node, functions) and node.name == name]
+    defs = [node for node in ast.walk(tree) if isinstance(node, FUNCTIONS) and node.name == name]
     return call, defs[0] if len(defs) == 1 else None
 
 
@@ -384,6 +419,7 @@ def app_map_findings(path, function):
             yield error("parameter", path, message, function.lineno)
     if "request" in required + optional:
         yield from body_findings(path, function, is_first=True)
+    yield from attribute_findings(path, function)
     end = end_of(function.body)
     if end:
         yield end_finding("app-map", path, end, "app_map()", "the webapp")
@@ -502,31 +538,6 @@ def extras_value(node, tree):
     return None
 
 
-def from_request(node, anywhere=False):
-    """Return True if a value is taken from the request: what request has, or a str that starts with it.
-
-    With anywhere, a str with it in any place counts as well.
-    """
-    match node:
-        case ast.Name(id="request"):
-            return True
-        case ast.Attribute(value=inner) | ast.Subscript(value=inner) | ast.Call(func=inner):
-            return from_request(inner, anywhere)
-        case ast.BinOp(left=left, right=right):
-            parts = [left, right] if anywhere else [left]
-        case ast.BoolOp(values=[first, *_]):
-            parts = [first]
-        case ast.JoinedStr(values=values):
-            parts = [
-                each.value
-                for each in values[: None if anywhere else 1]
-                if isinstance(each, ast.FormattedValue)
-            ]
-        case _:
-            return False
-    return any(from_request(part, anywhere) for part in parts)
-
-
 def kind_of(node):
     """Return words for what an expression gives, where its syntax alone tells, or None."""
     match node:
@@ -549,28 +560,10 @@ def kind_of(node):
     return None
 
 
-def name_of(node):
-    """Return the name that an expression ends in, as "get" for request.args.get, or None.
-
-    A call is named for what it calls.
-    """
-    match node:
-        case ast.Call(func=func):
-            return name_of(func)
-        case ast.Name(id=name) | ast.Attribute(attr=name):
-            return name
-    return None
-
-
 def is_text(node):
     """Return True if an expression is a str or bytes as it is written: a body that main() can return."""
     is_constant = isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes))
     return is_constant or isinstance(node, ast.JoinedStr)
-
-
-def is_abort(node):
-    """Return True if a node is a call of the abort() that Cylinder passes a handler."""
-    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "abort"
 
 
 def changes(root, name):
@@ -729,8 +722,12 @@ def can_be_a_segment(name):
     return name not in ("", ".", "..") and "\\" not in name
 
 
-def read_source(path):
-    """Return the Source of a handler file, compiled as get_code() of cylinder.py does, and never run."""
+def read_source(path, whole=False):
+    """Return the Source of a handler file, compiled as get_code() of cylinder.py does, and never run.
+
+    Its tree is without the code that is never reached, which no request can go wrong in, unless it is
+    asked for whole.
+    """
     with open(path, "rb") as file:
         data = file.read()
     try:
@@ -742,7 +739,40 @@ def read_source(path):
     # a RecursionError is what python has for code that is nested too deep for it
     except (SyntaxError, ValueError, RecursionError) as does_not_compile:
         return Source(None, None, does_not_compile)
+    if not whole:
+        drop_unreachable(tree)
+    mark_what_passes(tree)
     return Source(tree, main_of(tree), None)
+
+
+def drop_unreachable(tree):
+    """Take out of a syntax tree what comes after a statement that is sure to leave its block.
+
+    A statement with a yield stays, since a def with one is a generator, whether it is reached or not. The
+    blocks inside another come before it, so that a break which is never reached ends no loop, and so that
+    leaves() finds is_last on each statement inside the one that it is asked about. The tree keeps the names
+    in each part that is taken out, as {first line: names} in unreached.
+    """
+    is_own, tree.unreached = has_own_abort(tree), {}
+    for node in reversed(list(ast.walk(tree))):
+        for name in ("body", "orelse", "finalbody"):
+            block = getattr(node, name, None)
+            # the body of a lambda is an expression, and not the list of statements that a block is
+            if isinstance(block, list):
+                end = next((at for at, each in enumerate(block, 1) if each.is_last), len(block))
+                rest = block[end:]
+                block[end:] = filter(has_yield, rest)
+                gone = [each for each in rest if not has_yield(each)]
+                if gone:
+                    tree.unreached[gone[0].lineno] = names_in(ast.Module(gone, []))
+        if isinstance(node, ast.stmt):
+            # the one expression that leaves() takes to be the last is a call of abort()
+            node.is_last = leaves(node) and not (is_own and isinstance(node, ast.Expr))
+
+
+def has_yield(statement):
+    """Return True if a statement has a yield in it."""
+    return any(isinstance(node, (ast.Yield, ast.YieldFrom)) for node in ast.walk(statement))
 
 
 def main_of(tree):
@@ -806,10 +836,18 @@ def check_site(scope, document):
         for level in levels:
             count += len(level.files)
             findings += findings_at(scope, level)
+    # a module that another one imports is added to these as that one is checked
+    modules = scope.modules.sources
+    for path, source in modules:
+        if source.error:
+            findings.append(syntax_error(path, source.error))
+        else:
+            findings += code_findings(path, source.tree, scope.modules)
     if document:
         findings += openapi_findings(scope, document)
     site = shown(scope.site, f"{scope.site.directory}{os.sep}{scope.site.name}")
-    return [f"Read {count} handler file{'s' * (count != 1)} of {site}."], findings
+    beside = f", and {len(modules)} module{'s' * (len(modules) != 1)}" if modules else ""
+    return [f"Read {count} handler file{'s' * (count != 1)} of {site}{beside}."], findings
 
 
 def findings_at(scope, level, only=None):
@@ -933,12 +971,15 @@ def file_findings(scope, level, path, role, available):
     if source.error:
         yield syntax_error(path, source.error)
         return
-    if source.main is None:
+    # one that is never reached gets the warning for that
+    if source.main is None and read_source(path, whole=True).main is None:
         yield error("main", path, "has no main() for Cylinder to call")
         return
     yield from call_findings(scope, path, source.tree)
     yield from state_findings(path, source.tree)
     yield from async_findings(path, source.tree)
+    yield from code_findings(path, source.tree, scope.modules)
+    yield from unused_import_findings(path, source.tree, scope.modules)
     if source.main is STATIC:
         yield from static_findings(level, path, kind)
     if isinstance(source.main, ast.AST):
@@ -953,13 +994,18 @@ def syntax_error(path, does_not_compile):
 
 def main_findings(scope, level, path, role, source, available):
     """Yield what is wrong in the main() of a handler file, which is a def that can be read."""
-    function, (kind, _) = source.main, role
+    function, (kind, detail) = source.main, role
     asked = sum(parameters_of(function), [])
     is_early = role == ("hook", "early")
     yield from parameter_findings(scope, path, function, available, runs_at_its_own_url(level, role))
     yield from return_findings(path, function)
     yield from placeholder_findings(path, function, scope.placeholders.intersection(asked))
     yield from cache_findings(path, role, function, asked)
+    yield from attribute_findings(path, function)
+    unchecked = scope.placeholders.intersection(asked).difference(() if is_early else scope.checked)
+    # a statement that is put together in steps is found at each of them
+    yield from dict.fromkeys(client_findings(path, function, unchecked))
+    yield from remainder_findings(path, function)
     # a file whose main() is not passed the request has another thing by that name, if it has any
     if kind in ("hook", "status") and "request" in asked:
         yield from body_findings(path, source.tree, is_first=is_early)
@@ -967,6 +1013,8 @@ def main_findings(scope, level, path, role, source, available):
         yield from answer_findings(path, function)
     if kind == "tree":
         yield from tree_findings(path, function, source.tree, asked)
+    if kind in ("page", "tree") and detail != "default":
+        yield from method_findings(path, function, detail)
     if kind == "page" and "remainder" in asked:
         message = (
             "asks for remainder, which is always empty in a .page. file: name it .tree. to serve more"
@@ -1072,16 +1120,6 @@ def end_finding(code, path, end, who, what):
     return error(code, path, f"{who} can end here without returning {what}", end.lineno)
 
 
-def own_nodes(function):
-    """Yield the nodes of a def that are its own, and not those of a def, a lambda or a class inside it."""
-    todo = list(function.body)
-    while todo:
-        node = todo.pop()
-        yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-            todo.extend(ast.iter_child_nodes(node))
-
-
 def statements_after_a_call(nodes):
     """Yield each statement that comes right after a call in a block of one of the nodes.
 
@@ -1132,37 +1170,37 @@ def loop_end(loop):
     A loop finishes when what it goes through runs out, or its test is false, and then its else runs, which
     can end too. A break goes past the else, and while True ends only by a break.
     """
-    if breaks(loop):
-        return loop
-    if isinstance(loop, ast.While) and isinstance(loop.test, ast.Constant) and loop.test.value:
+    if is_endless(loop):
         return None
-    return loop if not loop.orelse or end_of(loop.orelse) else None
+    return loop if breaks(loop) or not loop.orelse or end_of(loop.orelse) else None
+
+
+def is_endless(loop):
+    """Return True if a loop is a while True that no break ends."""
+    is_always = (
+        isinstance(loop, ast.While) and isinstance(loop.test, ast.Constant) and bool(loop.test.value)
+    )
+    return is_always and not breaks(loop)
 
 
 def breaks(loop):
-    """Return True if a loop's body has a break of its own, and not of a loop or a def inside it."""
+    """Return True if a loop's body has a break of its own, and not of a loop inside it.
+
+    One in the else of a loop inside it is its own, since the inner loop is over by then. One in a def is
+    always in a loop of that def.
+    """
     todo = list(loop.body)
     while todo:
         node = todo.pop()
         if isinstance(node, ast.Break):
             return True
-        inner = (
-            ast.For,
-            ast.AsyncFor,
-            ast.While,
-            ast.FunctionDef,
-            ast.AsyncFunctionDef,
-            ast.Lambda,
-            ast.ClassDef,
-        )
-        if not isinstance(node, inner):
-            todo.extend(ast.iter_child_nodes(node))
+        todo.extend(node.orelse if isinstance(node, LOOPS) else ast.iter_child_nodes(node))
     return False
 
 
 def try_end(statement):
     """Return where a try can end: its body, then its else, or a handler. A finally that leaves ends none."""
-    if statement.finalbody and leaves(statement.finalbody[-1]):
+    if statement.finalbody and statement.finalbody[-1].is_last:
         return None
     body = end_of(statement.body)
     if body and statement.orelse:
@@ -1179,17 +1217,29 @@ def surest(*ends):
 
 
 def leaves(statement):
-    """Return True if a statement is sure to leave its function: a return, a raise, or a call of abort()."""
-    return (
-        isinstance(statement, (ast.Return, ast.Raise))
-        or isinstance(statement, ast.Expr)
-        and is_abort(statement.value)
-    )
+    """Return True if a statement is sure never to go on to the one after it in its block.
 
+    A with is not one, whatever is in it, since it can take the error that its body raises and go on. The
+    statements inside it have their is_last from drop_unreachable(), which asks about them first: a chain of
+    elif is an if in an if, and as deep as it is long.
+    """
 
-def matches_all(case):
-    """Return True if a case of a match takes whatever is matched: case _, or a name with no guard."""
-    return case.guard is None and isinstance(case.pattern, ast.MatchAs) and case.pattern.pattern is None
+    def leaves_in(block):
+        return any(each.is_last for each in block)
+
+    match statement:
+        case ast.Return() | ast.Raise() | ast.Break() | ast.Continue():
+            return True
+        case ast.Expr(value=value):
+            return is_abort(value)
+        case ast.If(body=body, orelse=orelse):
+            return leaves_in(body) and leaves_in(orelse)
+        case ast.Match(cases=cases):
+            return any(map(matches_all, cases)) and all(leaves_in(case.body) for case in cases)
+        case ast.Try(body=body, handlers=handlers, orelse=orelse, finalbody=finalbody):
+            is_left = leaves_in(body) or leaves_in(orelse)
+            return leaves_in(finalbody) or is_left and all(leaves_in(each.body) for each in handlers)
+    return is_endless(statement)
 
 
 def returns_to_caller(call):
@@ -1228,10 +1278,11 @@ def body_findings(path, root, is_first):
 
 def call_findings(scope, path, tree):
     """Yield what is wrong in the calls of abort() and set_cookie() in a file, as their arguments read."""
+    is_own = has_own_abort(tree)
     for node in ast.walk(tree):
         match node:
             case ast.Call(func=ast.Name(id="abort"), args=[ast.Constant(value=int() as status), *rest]):
-                yield from abort_findings(scope, path, node, status, rest)
+                yield from () if is_own else abort_findings(scope, path, node, status, rest)
             case ast.Call(func=ast.Attribute(attr="set_cookie")):
                 given = {*COOKIE_PARAMETERS[: len(node.args)], *(keyword.arg for keyword in node.keywords)}
                 missing = [name for name in COOKIE_PROTECTIONS if name not in given]
@@ -1247,10 +1298,20 @@ def abort_findings(scope, path, node, status, rest):
     location = (
         rest[0] if rest else next((each.value for each in node.keywords if each.arg == "location"), None)
     )
+    if rest[1:]:
+        message = f"misuses abort({status}): it takes one argument after the status"
+        yield raises("misuse", path, message, node)
     if status not in cylinder.redirects:
-        if status in werkzeug.exceptions.default_exceptions or status in (scope.abort_extra or ()):
+        if status in (scope.abort_extra or ()):
             return
-        if scope.abort_extra is None:
+        if status in werkzeug.exceptions.default_exceptions:
+            # the class is given the description by name, and never by its place
+            takes = inspect.signature(werkzeug.exceptions.default_exceptions[status])
+            reason = misfit(takes.bind, [], node.keywords)
+            # an abort_extra that is not known can give the status another class
+            if reason and scope.abort_extra is not None:
+                yield raises("misuse", path, f"misuses abort({status}): {reason}", node)
+        elif scope.abort_extra is None:
             message = f"abort({status}) is a 500 unless the abort_extra of get_app() gives it a class"
             yield warning("abort-status", path, message, node.lineno)
         else:
@@ -1297,9 +1358,7 @@ def answer_findings(path, function):
 
 def state_findings(path, tree):
     """Yield a finding for what the top of a handler file keeps, which starts again on every request."""
-    functions = [
-        node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    ]
+    functions = [node for node in ast.walk(tree) if isinstance(node, FUNCTIONS)]
     again = "which starts again on every request: keep it in a module"
     for node in ast.walk(tree):
         if isinstance(node, ast.Global):
@@ -1411,6 +1470,15 @@ def tree_findings(path, function, tree, asked):
                     return
     message = "answers every path beneath it alike: ask for remainder, and abort(404) for the ones it does not serve"
     yield warning("tree", path, message, function.lineno)
+
+
+def method_findings(path, function, method):
+    """Yield a finding for each if in a handler that asks for a method which its file does not serve."""
+    served = ("GET", "HEAD") if method == "get" else (method.upper(),)
+    for node in own_nodes(function):
+        if isinstance(node, ast.If) and not any(branches_for(node.test, each)[0] for each in served):
+            message = f"asks for a method that this file is not run for: it serves {' and '.join(served)}"
+            yield warning("method", path, message, node.lineno)
 
 
 def cache_findings(path, role, function, asked):

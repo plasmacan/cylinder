@@ -3,7 +3,7 @@ import pathlib
 
 import pytest
 
-# the framework, and the cylinder command beside it
+# the framework, and the two files of the cylinder command beside it
 SOURCES = sorted((pathlib.Path(__file__).parent.parent / "src").glob("*.py"))
 MAX_EXECUTABLE_LINES = 1000
 
@@ -24,8 +24,8 @@ def test_executable_lines_are_counted_once_for_each_statement_and_not_for_docstr
     assert executable_lines(source) == {3, 7, 9}
 
 
-def test_both_source_files_are_held_to_the_limit():
-    assert [path.name for path in SOURCES] == ["cylinder.py", "cylinder_cli.py"]
+def test_every_source_file_is_held_to_the_limit():
+    assert [path.name for path in SOURCES] == ["cylinder.py", "cylinder_cli.py", "cylinder_lint.py"]
 
 
 @pytest.mark.parametrize("source", SOURCES, ids=lambda path: path.name)

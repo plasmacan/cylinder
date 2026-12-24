@@ -8,10 +8,11 @@ cylinder explain GET /users/123
 cylinder check
 ```
 
-It reads the script that makes the app, the webapp's directories, and its handler files. It imports none of
-them, runs none of them, writes nothing, and sends no request, so it is safe to run at any time, by a
-person or by an [AI assistant](ai-assistants.md), even where the app's own packages are not installed. It
-finds a request's files with the functions that find them for a server, so it answers as a server would.
+It reads the script that makes the app, the webapp's directories, its handler files, and the modules of the
+app that they import. It imports none of them, runs none of them, writes nothing, and sends no request, so
+it is safe to run at any time, by a person or by an [AI assistant](ai-assistants.md), even where the
+packages that the app needs are not installed. It finds a request's files with the functions that find them
+for a server, so it answers as a server would. `cylinder --version` prints the release it belongs to.
 
 ## How it finds the app
 
@@ -25,6 +26,10 @@ and name its extras instead:
 ```bash
 cylinder check my_webapps/webapp1 --extras config,db
 ```
+
+The app's modules are looked for in the script's own directory, where Python finds them for the app. Given
+a webapp's path, they are looked for in the directory that the command is run in. Packages that pip has
+installed there are left out.
 
 Given a path and no `--extras`, the command lists the names that it took to be extras. `--extras ""` says
 that there are none.
@@ -63,7 +68,8 @@ Windows path.
 
 ## What is wrong in an app
 
-`cylinder check` reads `app_map()` and every handler file that a URL can reach:
+`cylinder check` reads `app_map()`, every handler file that a URL can reach, and each module of the app
+that one of them imports:
 
 ```text
 $ cylinder check
@@ -106,8 +112,59 @@ that is meant can be left out with `--ignore`.
 -   **`async`**, an error. An `async def` is given to `call_on_close()`, or streamed as the body, where a
     plain function is needed.
 
+### Code
+
+These are looked for in the script that makes the app too, and in the app's modules.
+
+-   **`undefined`**. A name that nothing in the file defines or imports: a misspelling, or a missing
+    `import`. Also a variable that a function adds to, as `count += 1`, and never gives a value.
+-   **`attribute`**. A name that `request`, `response`, a module of the app, the `cylinder` module, or a
+    common module of Python does not have, such as `request.params` for `request.args`, `response.body` for
+    `response.data`, or `json.parse()` for `json.loads()`. The modules of Python are those of the one that
+    runs the command. A value of your own that is kept on `request` or `response` is reported too:
+    [`g`](composition.md#the-g-object) is the place for it.
+-   **`misuse`**. Something used as what it is not: `request.json()`, which is a value, or
+    `request.get_json["name"]`, which is a method; `response.json`, which can only be read, given a value;
+    a `response.status_code` or `response.data` given a tuple, a list, or a dict; arguments that a method
+    of the two, `abort()`, a function at the top of the same file, or one of those modules does not take; a
+    function that is tested and not called, as `if is_admin:`, which is always true; a `str` and a number
+    put together, as in `"Total: " + len(items)` or `request.args.get("page", 1) + 1`; a text and values
+    that do not fit it, as `"{} {}".format(name)`; or `items = items.sort()`, which is `None`. The keywords
+    of `abort()` are looked at only where the script shows `abort_extra`.
+-   **`abort-caught`**, a warning. An `except Exception:` around a call of `abort()`, which takes its `404`
+    as well. Name the errors that are expected, call `abort()` after the `try`, or put
+    `except HTTPException: raise` first. Also a `return` in a `finally`, which drops an `abort()` and any
+    error.
+-   **`no-effect`**, a warning. A line that does nothing: a comparison on its own, as
+    `response.status_code == 404`, an error that is made and not raised, or a function that another of the
+    same name replaces further down.
+-   **`condition`**, a warning. A test that can only go one way, as `kind != "a" or kind != "b"`, one that
+    an `if` above its `elif` has taken already, `is` with a text or a number, which can be false for an
+    equal one, or a key that a dict has twice.
+-   **`unreachable`**, a warning. Code that never runs, as it comes after a `return`, a `raise`, or an
+    `abort()`. The other checks leave it out.
+-   **`unused`**, a warning. A function sets a variable and never reads it, or a handler file or the script
+    imports a name and never uses it. A name that starts with an underscore is left out, and so is a module
+    of the app, which can be imported for what it does.
+-   **`debugger`**, a warning. A `breakpoint()` or `pdb.set_trace()` that is left in, where the request
+    stops until someone answers at the terminal of the server.
+-   **`complexity`**, a warning. A function has a McCabe complexity of more than 15: one, and one more for
+    each `if`, loop, `except`, and `case`. Its parts go into functions of a
+    [module](large-applications.md#keep-handlers-thin).
+
 ### Requests and responses
 
+-   **`number`**, a warning. `int()` or `float()` of a placeholder, or of a value from the query, a form, a
+    cookie, or a header, where nothing takes the `ValueError` of one that is not a number. For a query,
+    `request.args.get("page", 1, int)` does. A placeholder that an early hook asks for is taken to be
+    checked there.
+-   **`injection`**, a warning. A value from the request put into an SQL statement, a shell command, the
+    path of a file, or `eval()`. One that is looked up with `in` first, or tested with a method such as
+    `isdigit()` or `startswith()`, is left out.
+-   **`timeout`**, a warning. A call of `urlopen()` or of `requests` with no `timeout`. When the other
+    server does not answer, the request waits, and so does its thread.
+-   **`method`**, a warning. An `if` for a method that the file is not run for, such as `POST` in a
+    `.page.get.py`.
 -   **`body`**. Code that runs before the page reads the request body without
     [opting in](handlers.md#when-a-hook-or-an-error-handler-needs-the-body). An error in `app_map()` and an
     early hook, and a warning in a late hook or an error handler.
@@ -135,7 +192,8 @@ that is meant can be left out with `--ignore`.
     that URL a `404`.
 -   **`tree`**, a warning. A `.tree.` handler that reads neither `remainder` nor the path of `request`, and
     passes `request` to nothing, so it answers every path beneath it alike.
--   **`remainder`**, a warning. A `.page.` handler asks for `remainder`, which is always empty there.
+-   **`remainder`**. A `.page.` handler asks for `remainder`, which is always empty there, or a `.tree.`
+    handler uses it as a `str`: it is a list of names, for `"/".join(remainder)`.
 -   **`index`**, a warning. A page named `index`, which serves `/docs/index` and not `/docs`: Cylinder has
     [no index files](routing.md#why-there-are-no-index-files).
 -   **`inside`**, a warning. A handler file in the directory that it is named for, as
@@ -159,6 +217,10 @@ that is meant can be left out with `--ignore`.
     on a loop or a `match` as for `return`, or returns what a server cannot use: not two or three values, a
     directory or a webapp that is not there, an extra with the name of a parameter, or a webapp taken from
     the request.
+-   **`shared`**, a warning. The script makes one `SimpleNamespace()` or SQLite connection at its top and
+    gives it to every request as an extra. What one request sets on the first is there for the next, and
+    the second works only in the thread that made it. Make it in `app_map()`. A namespace that the script
+    fills itself, as with the settings of the app, is left out.
 
 ## An OpenAPI document
 
@@ -213,11 +275,12 @@ app requires, from v1.2.1 on, since the check finds files as that release does.
 
 ## What it leaves to the tests
 
-The command reads source, so values, modules that a handler imports, and a `main()` that is not a plain
-`def` are for the [tests](testing.md). Together they cover both Cylinder's rules and what the app does.
+The command reads source, so values, packages that are installed, and a `main()` that is not a plain `def`
+are for the [tests](testing.md). Together they cover both Cylinder's rules and what the app does. A linter
+such as [Ruff](https://docs.astral.sh/ruff/) looks for more in any Python file than the command does.
 
 ## What is promised
 
 The commands, their options, the exit statuses, and the codes are part of
 [what Cylinder promises](reference.md#what-is-promised), and the sentences are not. A release with a new
-minor number can add a finding, as a warning.
+minor number can add a finding.

@@ -5,6 +5,21 @@ nothing of an app are left out. From 1.0, a change to [what is promised](referen
 comes only with a new major number. A minor release can still fix what was wrong, and its entry here says
 what that asks of an app.
 
+## Unreleased
+
+-   **New: `cylinder check` reads the code of an app too**, and finds mistakes such as a name that nothing
+    defines or that a module of Python does not have, a call with the wrong arguments, an `int()` of what a
+    client sends with nothing to take its error, a request's value in an SQL statement, an `except` that
+    takes what `abort()` raises, a call of another server with no timeout, and a `breakpoint()`.
+    [What it catches](cli.md#what-it-catches) has them all. An app that keeps values of its own on
+    `request` or `response` works as before and gets a warning for them: move them to
+    [`g`](composition.md#the-g-object), or leave out the code with `--ignore attribute`.
+-   **New: `cylinder check` reads the modules of an app**, those that its script and its handlers import.
+    It looks in them for the same mistakes, and for a name or an argument that a module does not take.
+-   **New: `cylinder --version`.**
+-   **`cylinder check` gives one warning for code that is never reached**, such as what comes after a
+    `return`, and judges it no further. It gave errors there for pages that work.
+
 ## 1.2.1
 
 -   **New: a pre-commit hook for `cylinder check`.** A project names Cylinder's repository and the hook
