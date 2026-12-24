@@ -43,7 +43,7 @@ Changelog = "https://plasmacan.github.io/cylinder/changelog/"
 Issues = "https://github.com/plasmacan/cylinder/issues"
 
 [tool.setuptools]
-py-modules = ["cylinder", "cylinder_cli"]
+py-modules = ["cylinder", "cylinder_cli", "cylinder_lint"]
 package-dir = {"" = "src"}
 
 [tool.setuptools.dynamic]
@@ -84,7 +84,7 @@ ignore = [
 ]
 dummy-variable-rgx = "_$|dummy"
 
-# The limits on complexity, for both files in src. Cognitive complexity is checked by complexipy (see
+# The limits on complexity, for the files in src. Cognitive complexity is checked by complexipy (see
 # .pre-commit-config.yaml), and executable lines by tests/complexity_test.py.
 [tool.ruff.lint.mccabe]
 max-complexity = 15

@@ -383,8 +383,8 @@ answer a `500` for every file. The bound is raised in a release of Cylinder with
 
 ## The cylinder command
 
-[The command](cli.md) is `src/cylinder_cli.py`, a second module in the same package. The framework never
-imports it.
+[The command](cli.md) is `src/cylinder_cli.py`, a second module in the same package, with what it says of
+the code of any file in `src/cylinder_lint.py`. The framework never imports either.
 
 -   **It reads the script, and does not import it.** A reference such as `cylinder_main:app` has to be
     imported, and importing an app runs it: the chat example creates its database as it is imported, and
@@ -405,9 +405,9 @@ imports it.
     by the rules of the Cylinder that serves the app.
 -   **Those names are now used twice.** `cylinder_cli.py` uses `request_state`, `find_levels`,
     `get_processors`, `turn_down`, `find_files`, `get_url_segments`, `load_directory`, `handler_suffix`,
-    `handler_source`, and `redirects`. A change to one of them is a change to the command, and its tests
-    fail if they stop agreeing. It also lists the parameters that Cylinder passes, which a test checks
-    against what a server says is available.
+    `handler_source`, `redirects`, and `__version__`. A change to one of them is a change to the command,
+    and its tests fail if they stop agreeing. It also lists the parameters that Cylinder passes, which a
+    test checks against what a server says is available.
 -   **An error is what is sure to be one.** A finding is an error only where the source leaves no doubt,
     and where it could be meant it is a warning or nothing: a `main()` that ends in a call is not said to
     return `None`, since the call may be `abort()`. A read of the body is looked for only where a plain
@@ -418,6 +418,36 @@ imports it.
 -   **A warning may steer, and not only warn.** Some warnings are of what does no harm yet, such as a
     module among the pages that no file server sends, or a class at the top of a handler file. Each is a
     rule that the guide gives, and a person or an assistant who runs the command learns the layout from it.
+-   **Code that is never reached is taken out first.** `read_source()` drops what comes after a `return` or
+    an `abort()` before any check reads the file, and one warning says where it was. A mistake there is in
+    no request, and each check would otherwise have to know that.
+-   **It has a few of a linter's checks, and runs no linter.** An assistant writes names that do not exist,
+    each a `500` that the command said nothing of. The checks need only the standard library, where a
+    linter would be a second dependency of the framework, with rules and output that change under the codes
+    that Cylinder promises. They know what a linter cannot: what `request`, `response`, and `cylinder`
+    have, that `abort()` raises, and which values a client sends. What a Go compiler refuses and what
+    Pylint reports were the measure of what else to add, without the rules of style.
+-   **It imports a few modules of Python to look names up in.** A list of their names would be out of date
+    with the next Python. They are the ones in `MODULES`, and none is of the app. Those whose names differ
+    between systems, such as `os` and `socket`, are left out, so that Windows and Linux report the same.
+-   **The app's own modules are read, and not imported.** Handlers are kept thin, so most of an app is in
+    its modules, and a name that a handler and a module do not agree on is a `500` for one URL alone.
+    `Modules` finds a module as Python does, from the directory of the script, and `module_of()` makes a
+    stand-in for it from its source: a module with the same names, and functions with the same parameters.
+    So a name is looked up there as it is in a module of Python. Only modules that something imports are
+    read, which leaves out the tests and a virtual environment beside the script. Where the source does not
+    tell every name, as with `globals()`, the stand-in has any. A name that a file sets in a module, as
+    `store.db = connect()`, is there for the files read after it, and the script is read first.
+-   **A test of what a client sends is trusted, and not followed.** `number` and `injection` say nothing of
+    a function that tests a value in a way they know, or of a placeholder that an early hook asks for.
+    Whether the test is a good one is for a person to say.
+-   **It stops where a type checker starts.** Types are followed no further than one expression. A name
+    counts as defined if anything in the file could define it, in any scope. That misses a variable that is
+    read before it is set, and in the 2,700 files of the packages that Cylinder is developed with it
+    reported no name that Ruff does not. A module that is not installed is not reported, since pre-commit
+    runs the command where the app's packages are not. An attribute that an app sets on `request` itself is
+    reported wherever it is used. Where it is set is not followed, so the command could not tell it from a
+    misspelling, and an extra is the place for such a value.
 -   **Headers are left to a scanner.** Whether a response has its security headers is only known from a
     response, and sending requests is what the command promises not to do.
 
@@ -433,6 +463,6 @@ imports it.
     macOS installs the newest Werkzeug each time it runs, and is where such a call fails first.
 -   **Complexity has upper limits.** Ruff holds each function to a McCabe complexity of 15, 20 branches, 70
     statements, 8 arguments, and 5 nested blocks, and complexipy to a cognitive complexity of 25.
-    `tests/complexity_test.py` holds each of the two files in `src` to 1,000 executable lines.
+    `tests/complexity_test.py` holds each file in `src` to 1,000 executable lines.
 
 The [contributing guide](general/contributing.md) has the rest.

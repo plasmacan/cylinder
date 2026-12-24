@@ -1,14 +1,18 @@
 """The cylinder command: what it says of a request and of a webapp, held against what a server does with them."""
 
 import ast
+import builtins
+import concurrent.futures
 import importlib.util
 import io
 import json
 import os
 import pathlib
+import pdb
 import re
 import sys
 import tomllib
+import warnings
 
 import pytest
 
@@ -63,8 +67,8 @@ class Webapp:
         """Return the status that a server answers a request with."""
         return self.client(extras).open(url, method=method, **kwargs).status_code
 
-    def served(self, script, url, method="GET", **kwargs):
-        """Return the status that the app which a script makes answers a request with. The script is run.
+    def made_by(self, script):
+        """Return a client for the app that a script makes. The script is run.
 
         It is run as a module with a loader, as an imported script is: a traceback through one with none
         warns on python 3.15, and a warning fails a test.
@@ -72,7 +76,11 @@ class Webapp:
         spec = importlib.util.spec_from_file_location("script", self.directory / script)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module.app.test_client().open(url, method=method, **kwargs).status_code
+        return module.app.test_client()
+
+    def served(self, script, url, method="GET", **kwargs):
+        """Return the status that the app which a script makes answers a request with."""
+        return self.made_by(script).open(url, method=method, **kwargs).status_code
 
 
 def app_script(define, options=""):
@@ -440,7 +448,8 @@ def test_script_that_does_not_compile_is_an_error(site):
     ],
 )
 def test_directory_of_the_webapp_is_one_from_the_directory_of_the_script(site, monkeypatch, written):
-    define = f'import os\n\nSHOP = "shop"\n\n\ndef app_map(request):\n    return {written}'
+    imports = "import os\n" if "os." in written else ""
+    define = f'{imports}\nSHOP = "shop"\n\n\ndef app_map(request):\n    return {written}'
     site.write({"project/webapps/shop.page.get.py": RETURNS, "project/main.py": app_script(define)})
 
     assert site.command("check", "project/main.py") == (0, "Read 1 handler file of project/webapps/shop.\nFound nothing wrong.\n")
@@ -458,7 +467,8 @@ def test_directory_of_the_webapp_is_one_from_the_directory_of_the_script(site, m
     ],
 )
 def test_directory_of_the_webapp_can_be_above_the_directory_of_the_script(site, written):
-    define = f"import os\n\n\ndef app_map(request):\n    return {written}"
+    imports = "import os\n" if "os." in written else ""
+    define = f"{imports}\n\ndef app_map(request):\n    return {written}"
     site.write({"project/webapps/shop.page.get.py": RETURNS, "project/src/main.py": app_script(define)})
 
     assert site.command("check", "project/src/main.py") == (0, "Read 1 handler file of project/webapps/shop.\nFound nothing wrong.\n")
@@ -491,6 +501,28 @@ def test_app_map_that_get_app_is_given_by_name_is_the_one_read(site):
 
     assert site.check(app="main.py") == (0, [])
     assert site.served("main.py", "/") == 200
+
+
+@pytest.mark.parametrize(("closed", "status"), [("abort(503)", 503), ("raise RuntimeError('closed')", 500)])
+def test_app_that_is_closed_at_the_top_of_app_map_is_still_read(site, closed, status):
+    app_map = f'def app_map(request, abort):\n    {closed}\n    return HERE, "site"  # pragma: no cover'
+    site.write({"cylinder_main.py": app_script(app_map)})
+    site.write({"site.page.get.py": "def main(response):  # pragma: no cover\n    return 5\n"})
+
+    assert site.check(app=None) == (
+        1,
+        [("cylinder_main.py", 10, "warning", "unreachable"), ("site.page.get.py", 2, "error", "return")],
+    )
+    assert site.served("cylinder_main.py", "/") == status
+
+
+def test_return_of_app_map_that_is_never_reached_names_no_webapp(site):
+    app_map = 'def app_map(request):\n    return HERE, "site"\n    return HERE, "other"  # pragma: no cover'
+    site.write({"cylinder_main.py": app_script(app_map)})
+    site.write(["site.page.get.py"])
+
+    assert site.check(app=None) == (0, [("cylinder_main.py", 10, "warning", "unreachable")])
+    assert site.served("cylinder_main.py", "/") == 200
 
 
 def test_app_map_that_can_end_once_its_loop_runs_out_is_a_warning(site):
@@ -756,7 +788,7 @@ RETURN_MISTAKES = {
     "def main(request, response):\n    if request.args:\n        return response\n": 2,
     "def main(request, response):\n    if request.args:\n        return response\n    else:\n        response.data = 'x'\n": 5,
     "def main(response):\n    with open(__file__):\n        response.data = 'x'\n": 3,
-    "async def main(response):\n    async with lock:\n        pass\n": 3,
+    "async def main(response, lock):\n    async with lock:\n        pass\n": 3,
     'def main(response):\n    """Says what it does, and does nothing."""\n': 2,
     "def main(response): yield response\n": 1,
     "def main(response): yield from ()\n": 1,
@@ -854,22 +886,137 @@ def test_loop_that_raises_on_its_last_turn_is_no_error(site):
         "        return response\n",
         "def main(response, abort, logger):\n    try:\n        logger.info('x')\n    finally:\n        abort(500)\n",
         "def main(response, handlers):\n    handlers['done'](response)\n",
-        "def main(response):\n    try:\n        number = int('1')\n    except ValueError:\n        return 'no'\n"
+        "def main(response):\n    try:\n        _number = int('1')\n    except ValueError:\n        return 'no'\n"
         "    else:\n        return response\n",
         "def main(response):\n    def helper():\n        return None\n    helper()\n    return response\n",
         "def main(response):\n    helper = lambda: None\n    return helper() or response\n",
         "async def main(response, pool):\n    await pool.close()\n",
-        "def main(request, response, abort):\n    if not request.args:\n        abort(400)\n"
-        "        return  # pragma: no cover\n    return response\n",
-        "def main(response, abort):\n    try:\n        abort(404)\n        return None\n    finally:\n        pass\n",
     ],
 )
 def test_main_that_may_always_leave_some_other_way_is_not_said_to_return_none(site, source):
     site.write({"site.page.get.py": source})
 
     assert site.check() == (0, [])
-    if "request.args" in source:
-        assert (site.status("/"), site.status("/?x=1")) == (400, 200)
+
+
+@pytest.mark.parametrize(
+    ("source", "status"),
+    [
+        (
+            "def main(request, response, abort):\n    if not request.args:\n        abort(400)\n"
+            "        return  # pragma: no cover\n    return response\n",
+            200,
+        ),
+        (
+            "def main(response, abort):\n    try:\n        abort(400)\n        return None  # pragma: no cover\n"
+            "    finally:\n        print('done')\n",
+            400,
+        ),
+    ],
+)
+def test_return_that_an_abort_comes_before_is_never_reached_and_not_said_to_return_none(site, source, status):
+    site.write({"site.page.get.py": source})
+
+    assert site.check() == (0, [("site.page.get.py", 4, "warning", "unreachable")])
+    assert (site.status("/"), site.status("/?x=1")) == (400, status)
+
+
+# Each has code that no request can reach, from these lines on, which would be an error if one could.
+NEVER_REACHED = {
+    "def main(response):\n    return response\n    response.data = 'x'\n": [3],
+    "def main(response):\n    return response\n    return 5\n": [3],
+    "def main(response, abort):\n    return response\n    abort(302)\n": [3],
+    "def main(request, response):\n    if request.args:\n        return response\n    else:\n        return 'x'\n"
+    "    print('done')\n": [6],
+    "def main(response):\n    while True:\n        return response\n        break\n    print('done')\n": [4, 5],
+    "def main(request, response):\n    try:\n        return str(int(request.args['x']))\n"
+    "    except (KeyError, ValueError):\n        return response\n    print('done')\n": [6],
+    "def main(request, response):\n    try:\n        request.args['x']\n    except KeyError:\n        return 'x'\n"
+    "    else:\n        return response\n    print('done')\n": [8],
+    "def main(response):\n    try:\n        print('x')\n    finally:\n        return response\n    print('done')\n": [6],
+    "def main(request, response):\n    match request.args.get('x'):\n        case '1':\n            return 'one'\n"
+    "        case _:\n            return response\n    print('done')\n": [7],
+    "def main(response):\n    for each in (1, 2):\n        continue\n        return 5\n    return response\n": [4],
+}
+
+
+@pytest.mark.parametrize("source", NEVER_REACHED)
+def test_code_that_is_never_reached_is_a_warning_and_is_not_judged(site, source):
+    # with no request to run it, coverage is told not to wait for it, and python warns of a return in a finally
+    site.write({"site.page.get.py": "# pragma: no cover\n" + source.replace(":\n", ":  # pragma: no cover\n")})
+
+    # a return in a finally has a warning of its own
+    assert site.check("--ignore", "abort-caught") == (
+        0,
+        [("site.page.get.py", line + 1, "warning", "unreachable") for line in NEVER_REACHED[source]],
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        assert (site.status("/"), site.status("/?x=1")) == (200, 200)
+
+
+def test_code_after_a_with_or_a_loop_that_can_end_is_judged(site):
+    # the with takes the error that its body raises, and goes on
+    goes_on = (
+        "import contextlib\n\n\ndef main(request, response):\n    with contextlib.suppress(KeyError):\n"
+        "        return request.args['x']\n    while True:\n        break\n    response.data = 'x'\n"
+    )
+    site.write({"site.page.get.py": goes_on})
+
+    assert site.check() == (1, [("site.page.get.py", 9, "error", "return")])
+    assert (site.status("/"), site.status("/?x=1")) == (500, 200)
+
+
+# a break in the else of the inner loop ends the outer one
+BREAKS_OUT = "while True:\n    for each in ():  # pragma: no cover\n        pass\n    else:\n        break\n"
+
+
+def test_code_after_a_loop_that_ends_in_the_else_of_an_inner_one_is_judged(site):
+    inside = "".join(f"    {line}\n" for line in BREAKS_OUT.splitlines())
+    site.write({"site.page.get.py": f"def main(response):\n{inside}    response.data = 'x'\n"})
+    site.write({"site/top.page.get.py": f"{BREAKS_OUT}\n\n{RETURNS}"})
+    site.write({"site/read.page.get.py": f"def main():\n    total = 'x'\n{inside}    return total\n"})
+
+    assert site.check() == (1, [("site.page.get.py", 7, "error", "return")])
+    assert [site.status(url) for url in ("/", "/top", "/read")] == [500, 200, 200]
+
+
+def test_code_after_an_abort_that_the_file_defines_itself_is_judged(site):
+    own = "def abort(response, text):\n    response.data = text\n\n\ndef main(response):\n    total = 3\n"
+    site.write({"site.page.get.py": f"{own}    abort(response, 'stop')\n    response.status_code = 200 + total\n"})
+    site.write({"site/read.page.get.py": f"{own}    abort(response, 'stop')\n    return str(total)\n"})
+    caught = "    try:\n        abort(response, 'stop')\n    except Exception:  # pragma: no cover\n        pass\n"
+    site.write({"site/caught.page.get.py": f"{own}{caught}    return str(total)\n"})
+
+    assert site.check() == (1, [("site.page.get.py", 8, "error", "return")])
+    assert [site.status(url) for url in ("/", "/read", "/caught")] == [500, 200, 200]
+
+
+def test_long_chain_of_elif_is_read_to_its_end(site):
+    # a def for each branch would be as long, and one that calls itself for each elif runs out of stack
+    branches = "".join(f"    elif name == '{n}':  # pragma: no cover\n        return '{n}'\n" for n in range(600))
+    chain = f"def main(request, response):\n    name = request.args.get('x')\n    if name:\n        return name\n{branches}"
+    site.write({"site.page.get.py": f"{chain}    else:\n        return response\n"})
+
+    assert site.check("--ignore", "complexity") == (0, [])
+    assert (site.status("/"), site.status("/?x=1")) == (200, 200)
+
+
+@pytest.mark.parametrize("value", ["a" + " + a" * 600, "a" + ".strip()" * 600, "'x'" + " + 'x'" * 600])
+def test_long_expression_is_read_to_its_end(site, value):
+    # each + and each call is one step deeper in the tree
+    source = f"def main(request):\n    a = request.args.get('x', 'y')\n    if {value}:  # pragma: no branch\n        return a\n"
+    site.write({"site.page.get.py": f"{source}    return {value}  # pragma: no cover\n"})
+
+    assert site.check() == (0, [])
+    assert site.status("/") == 200
+
+
+def test_yield_that_is_never_reached_still_makes_a_generator_of_main(site):
+    site.write({"site.page.get.py": "def main(response):  # pragma: no cover\n    return response\n    yield\n"})
+
+    assert site.check() == (1, [("site.page.get.py", 1, "error", "return")])
+    assert site.status("/") == 500
 
 
 BODY_READS = {
@@ -1254,9 +1401,13 @@ def test_placeholder_used_as_a_number_is_a_warning_since_it_is_a_str(site):
 
     assert site.check() == (
         0,
-        [("site/pages/{page}.page.get.py", 2, "warning", "placeholder-str"), ("site/users/{user_id}.page.get.py", 2, "warning", "placeholder-str")],
+        [
+            ("site/items/{item_id}.page.get.py", 2, "warning", "number"),
+            ("site/pages/{page}.page.get.py", 2, "warning", "placeholder-str"),
+            ("site/users/{user_id}.page.get.py", 2, "warning", "placeholder-str"),
+        ],
     )
-    assert [site.status(url) for url in ("/users/7", "/pages/1", "/items/1")] == [200, 500, 200]
+    assert [site.status(url) for url in ("/users/7", "/pages/1", "/items/1", "/items/a")] == [200, 500, 200, 500]
 
 
 def test_redirect_to_a_url_with_escapes_is_held_against_the_page_that_it_names(site):
@@ -1587,6 +1738,882 @@ def test_every_site_of_the_test_suite_can_be_checked(site, monkeypatch, name):
     assert re.search(r"^Read \d+ handler files? of test_sites/", printed)
 
 
+# What is wrong in the code of a file, whatever it is served for
+
+
+def _fails_at(source, line):
+    """Return the source of a file that fails at a line, with coverage told that what follows is not run."""
+    lines = source.splitlines(keepends=True)
+    after = [each.replace("\n", "  # pragma: no cover\n") if each.strip() else each for each in lines[line:]]
+    return "".join([*lines[:line], *after])
+
+
+# Each has one name that nothing defines, and is a 500.
+UNDEFINED = {
+    "def main(response):\n    response.data = json.dumps({})\n    return response\n": (2, "json"),
+    "def main(request):\n    return f'hello {usr}'\n": (2, "usr"),
+    "def main(response):\n    def helper():\n        return totl\n\n    return helper() or response\n": (3, "totl"),
+    "def main(request):\n    try:\n        return missing\n    except KeyError:\n"
+    "        return 'x'\n": (3, "missing"),
+    "@cached\ndef helper():\n    pass\n\n\n" + RETURNS: (1, "cached"),
+}
+
+
+@pytest.mark.parametrize("source", UNDEFINED)
+def test_name_that_nothing_in_the_file_defines_is_an_error(site, source):
+    line, name = UNDEFINED[source]
+    site.write({"site.page.get.py": _fails_at(source, line)})
+
+    status, printed = site.command("check", "site")
+
+    assert (status, [m.groups() for m in FINDING.finditer(printed)]) == (
+        1,
+        [("site.page.get.py", str(line), "error", "undefined")],
+    )
+    assert f" {name}," in printed
+    assert site.status("/") == 500
+
+
+def test_name_that_nothing_defines_is_one_error_however_often_it_is_used(site):
+    site.write({"site.page.get.py": "def main(response):\n    return usr or usr\n"})
+
+    assert site.check() == (1, [("site.page.get.py", 2, "error", "undefined")])
+
+
+# Every name is defined in some way that python has, or may be.
+DEFINED = (
+    "import os.path\nimport json as codec\nfrom pathlib import Path\n\nHERE = Path(__file__).parent\n\n\n"
+    "class Mark:\n    where = __qualname__\n\n\n"
+    "def helper(first, /, second=1, *rest, third=2, **more):\n"
+    "    global count\n    count = 1\n    return first, second, rest, third, more, __class__ if rest else None\n\n\n"
+    "def main(request, response):\n    with open(HERE / 'site.page.get.py') as file:\n        first, *others = file\n"
+    "    for number, line in enumerate(others):\n        size = number + len(line)\n"
+    "    try:\n        int(first)\n    except ValueError as error:\n        codec.dumps(str(error))\n"
+    "    match [size, {'a': 1, 'b': 2}]:\n        case [int() as whole, {'a': one, **left}]:  # pragma: no branch\n"
+    "            whole, one, left\n    match others:\n        case [head, *tail]:  # pragma: no branch\n            head, tail\n"
+    "    if (found := [each for each in tail if each]):  # pragma: no branch\n        found, helper(1), count, os.path, Mark.where\n"
+    "    try:\n        unicode\n    except (NameError, AttributeError):\n        pass\n"
+    "    return (lambda given: given)(response)\n"
+)
+
+
+def test_name_that_is_defined_in_any_way_is_no_warning(site):
+    site.write({"site.page.get.py": DEFINED})
+
+    assert site.check("--ignore", "state") == (0, [])
+    # helper() asks for the __class__ that only a method has, in a branch that is not run
+    assert site.status("/") == 200
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from os.path import *\n\n\ndef main():\n    return join('a', 'b')\n",
+        "globals()['greeting'] = 'hello'\n\n\ndef main():\n    return greeting\n",
+        "exec('greeting = 1')\n\n\ndef main():\n    return str(greeting)\n",
+    ],
+)
+def test_name_that_only_running_the_file_would_define_is_no_warning(site, source):
+    site.write({"site.page.get.py": source})
+
+    assert site.check() == (0, [])
+    assert site.status("/") == 200
+
+
+def test_name_that_gettext_installs_for_every_file_is_no_warning(site, monkeypatch):
+    # as gettext.install() does
+    monkeypatch.setattr(builtins, "_", str, raising=False)
+    site.write({"site.page.get.py": "def main():\n    return _('hello')\n"})
+
+    assert site.check() == (0, [])
+    assert site.status("/") == 200
+
+
+def test_type_parameter_is_a_name_that_is_defined(site):
+    if sys.version_info < (3, 12):
+        pytest.skip("python has had this syntax since 3.12")
+    site.write({"site.page.get.py": "def same[T](value: T) -> T:\n    return value\n\n\ndef main(response):\n    return same(response)\n"})
+
+    assert site.check() == (0, [])
+    assert site.status("/") == 200
+
+
+# Each asks request or response for a name that Werkzeug does not have, and that something else may have set.
+NO_SUCH_ATTRIBUTE = {
+    "def main(request, response):\n    response.data = request.params['q']\n    return response\n": (2, 500),
+    "def main(request):\n    return request.arguments['q']\n": (2, 500),
+    "def main(request, response):\n    request.count += 1\n    return response\n": (2, 500),
+    "def main(request, response):\n    request.user = 'me'\n    return response\n": (2, 200),
+    "def main(request):\n    return request.user if hasattr(request, 'user') else 'nobody'\n": (2, 200),
+    "def main(response):\n    response.set_header('X-A', 'b')\n    return response\n": (2, 500),
+    "def main(response):\n    response.body = 'hello'\n    return response\n": (2, 200),
+}
+
+
+@pytest.mark.parametrize("source", NO_SUCH_ATTRIBUTE)
+def test_attribute_that_werkzeug_does_not_have_is_a_warning(site, source):
+    line, status = NO_SUCH_ATTRIBUTE[source]
+    site.write({"site.page.get.py": _fails_at(source, line)})
+
+    assert site.check() == (0, [("site.page.get.py", line, "warning", "attribute")])
+    assert site.status("/") == status
+
+
+def test_value_that_a_hook_keeps_on_the_request_is_a_warning_that_names_the_place_for_it(site):
+    site.write({"cylinder_main.py": app_script(SITE_MAP), "site/b.page.get.py": RETURNS})
+    site.write({"site.hook.early.py": "def main(request, response):\n    request.user = 'me'\n    return response\n"})
+
+    status, printed = site.command("check")
+
+    assert (status, [m.groups() for m in FINDING.finditer(printed)]) == (
+        0,
+        [("site.hook.early.py", "2", "warning", "attribute")],
+    )
+    assert "request.user" in printed and "an extra from app_map()" in printed
+    # it is the same whichever files are read
+    assert FINDING.findall(site.command("explain", "GET", "/b")[1]) == FINDING.findall(printed)
+    assert site.served("cylinder_main.py", "/b") == 200
+
+
+def test_attribute_that_app_map_asks_the_request_for_is_held_to_what_it_has(site):
+    site.write({"cylinder_main.py": app_script('def app_map(request):\n    return HERE, "site", {"g": request.hostname}')})
+    site.write(["site.page.get.py"])
+
+    assert site.check(app=None) == (0, [("cylinder_main.py", 9, "warning", "attribute")])
+    assert site.served("cylinder_main.py", "/") == 500
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # another response than the one of the request
+        "from types import SimpleNamespace\n\n\ndef main(response):\n    response = SimpleNamespace(ok='yes')\n"
+        "    return response.ok\n",
+        "from os import path as request\n\n\ndef main():\n    return request.join('a', 'b')\n",
+        "from types import SimpleNamespace as cylinder\n\n\ndef main():\n    return cylinder(size='1').size\n",
+        "import cylinder\n\ncylinder = cylinder.__class__('x')\ncylinder.size = '1'\n\n\n"
+        "def main():\n    return cylinder.size\n",
+        "from cylinder import *\n\n\ndef main():\n    return static_file.__name__\n",
+        "import cylinder\n\n\ndef main():\n    return cylinder.__version__\n",
+        "def main(request):\n    return getattr(request, 'user', 'nobody')\n",
+        "def main(key=lambda response: response.size):\n    return 'x'\n",
+        # a name that only some releases of Cylinder have
+        "try:\n    from cylinder import new_name\nexcept ImportError:\n    new_name = None\n\n\n"
+        "def main():\n    return str(new_name)\n",
+        "try:\n    from cylinder import new_name as name\nexcept ImportError:\n    name = None\n\n\n"
+        "def main():\n    return str(name)\n",
+        "import cylinder\n\n\ndef main():\n    try:\n        return cylinder.new_name\n"
+        "    except AttributeError:\n        return 'x'\n",
+        "import cylinder\n\n\ndef main():\n    return cylinder.new_name if hasattr(cylinder, 'new_name') else 'x'\n",
+    ],
+)
+def test_attribute_of_anything_else_is_no_warning(site, source):
+    site.write({"site.page.get.py": source})
+
+    assert site.check() == (0, [])
+    assert site.status("/") == 200
+
+
+# Each except takes the 404 that abort() raises in its try, so that the client gets something else.
+ABORT_CAUGHT = {
+    "    except Exception:\n        response.data = 'x'\n": 200,
+    "    except:\n        response.data = 'x'\n": 200,
+    "    except (KeyError, BaseException):\n        response.data = 'x'\n": 200,
+    "    except Exception as error:\n        raise RuntimeError('failed') from error\n": 500,
+    "    except KeyError:  # pragma: no cover\n        pass\n    except Exception:\n        abort(500)\n": 500,
+    # one that raises an error of HTTP does not take one
+    "    except KeyError:  # pragma: no cover\n        raise NotFound()\n    except Exception:\n        abort(500)\n": 500,
+}
+IN_A_TRY = "def main(request, response, abort):\n    try:\n        if not request.args:\n            abort(404)\n"
+
+
+@pytest.mark.parametrize("handler", ABORT_CAUGHT)
+def test_except_that_takes_what_abort_raises_is_a_warning(site, handler):
+    source = f"from werkzeug.exceptions import NotFound\n\n\n{IN_A_TRY}{handler}    return response\n"
+    site.write({"site.page.get.py": source})
+    line = max(number for number, text in enumerate(source.splitlines(), 1) if text.startswith("    except"))
+
+    assert site.check("--ignore", "unused") == (0, [("site.page.get.py", line, "warning", "abort-caught")])
+    assert (site.status("/"), site.status("/?x=1")) == (ABORT_CAUGHT[handler], 200)
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        "    except KeyError:  # pragma: no cover\n        pass\n",
+        "    except Exception:\n        print('failed')\n        raise\n",
+        "    except Exception as error:\n        raise error\n",
+        "    except HTTPException:\n        raise\n    except Exception:  # pragma: no cover\n        pass\n",
+        "    except NotFound:\n        raise\n    except Exception:  # pragma: no cover\n        pass\n",
+        "    except (KeyError, exceptions.NotFound):\n        raise\n    except Exception:  # pragma: no cover\n        pass\n",
+        "    except HTTPRedirect:  # pragma: no cover\n        raise\n    except HTTPException:\n        raise\n",
+        "    except Exception as error:\n        if isinstance(error, HTTPException):  # pragma: no branch\n"
+        "            abort(error.code)\n",
+        "    finally:\n        print('done')\n",
+    ],
+)
+def test_except_that_lets_an_abort_through_or_means_to_take_it_is_no_warning(site, handler):
+    imports = "from cylinder import HTTPRedirect\nfrom werkzeug import exceptions\nfrom werkzeug.exceptions import HTTPException, NotFound\n"
+    source = f"{imports}\n\n{IN_A_TRY}{handler}    return response\n"
+    site.write({"site.page.get.py": source})
+
+    assert site.check("--ignore", "unused") == (0, [])
+    assert (site.status("/"), site.status("/?x=1")) == (404, 200)
+
+
+@pytest.mark.parametrize(
+    ("inner", "lines", "status"),
+    [
+        ("except HTTPException:\n            response.data = 'x'\n", [], 200),
+        ("except Exception:\n            response.data = 'x'\n", [8], 200),
+        ("except HTTPException:\n            raise\n", [10], 500),
+        ("finally:\n            response.data = 'x'\n", [10], 500),
+    ],
+)
+def test_abort_counts_for_the_except_that_it_reaches_and_for_no_other(site, inner, lines, status):
+    source = (
+        "from werkzeug.exceptions import HTTPException\n\n\ndef main(response, abort):\n    try:\n        try:\n"
+        f"            abort(404)\n        {inner}    except Exception:  # pragma: no cover\n        abort(500)\n"
+        "    return response  # pragma: no cover\n"
+    )
+    site.write({"site.page.get.py": source})
+
+    options = ("--ignore", "unused,unreachable")
+    assert site.check(*options) == (0, [("site.page.get.py", line, "warning", "abort-caught") for line in lines])
+    assert site.status("/") == status
+
+
+def test_except_around_code_that_does_not_abort_is_no_warning(site):
+    quiet = (
+        "def main(request, response, abort):\n    try:\n        number = int(request.args.get('x', ''))\n"
+        "    except Exception:\n        abort(404)\n    return str(number)\n"
+    )
+    site.write({"site.page.get.py": quiet})
+
+    assert site.check() == (0, [])
+    assert (site.status("/"), site.status("/?x=1")) == (404, 200)
+
+
+@pytest.mark.parametrize(
+    ("body", "line"),
+    [
+        ("    total = 3\n", 2),
+        ("    total: int = 3\n", 2),
+        ("    total = 3\n    total = 4\n", 2),
+        ("    if response:  # pragma: no branch\n        total = 3\n", 3),
+        ("    def helper():\n        total = 3\n\n    helper()\n", 3),
+    ],
+)
+def test_variable_that_is_set_and_never_read_is_a_warning(site, body, line):
+    site.write({"site.page.get.py": f"def main(response):\n{body}    return response\n"})
+
+    assert site.check() == (0, [("site.page.get.py", line, "warning", "unused")])
+    assert site.status("/") == 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # for a reader, read by a def inside, by a name of the outer one, by all of the names, and by code in a str
+        "    _total = 3\n",
+        "    total = 3\n    (lambda: total)()\n",
+        "    total = 3\n    del total\n",
+        "    total = 3\n\n    def helper():\n        nonlocal total\n        total = 4\n\n    helper()\n",
+        "    total = 3\n    print(locals())\n",
+        "    total = 3\n    eval('total')\n",
+        "    total: int\n",
+        "    first, second = 1, 2\n    print(first)\n",
+        "    for each in (1, 2):\n        pass\n",
+    ],
+)
+def test_variable_that_may_be_read_or_is_not_only_set_is_no_warning(site, body):
+    site.write({"site.page.get.py": f"def main(response):\n{body}    return response\n"})
+
+    assert site.check() == (0, [])
+    assert site.status("/") == 200
+
+
+def branches(count, name="main"):
+    """Return a def with a complexity of count: one, and one more for each if."""
+    ifs = "".join(f"    if request.args.get('a{number}'):  # pragma: no cover\n        pass\n" for number in range(count - 1))
+    return f"def {name}(request, response):\n{ifs}    return response\n"
+
+
+def test_function_that_is_over_the_limit_of_complexity_is_a_warning(site):
+    site.write({"site.page.get.py": branches(15), "site.hook.early.py": f"{branches(16, 'helper')}\n\nmain = helper\n"})
+
+    status, printed = site.command("check", "site")
+
+    assert (status, [m.groups() for m in FINDING.finditer(printed)]) == (
+        0,
+        [("site.hook.early.py", "1", "warning", "complexity")],
+    )
+    assert "helper() has a complexity of 16" in printed
+    assert site.status("/") == 200
+
+
+def test_complexity_counts_each_way_that_code_can_go_and_not_the_defs_inside(site):
+    # 14 of the ways are an if, and the def inside has 14 of its own
+    more = (
+        "    for each in ():  # pragma: no cover\n        pass\n",
+        "    while request.args:  # pragma: no cover\n        break\n",
+        "    try:\n        pass\n    except KeyError:  # pragma: no cover\n        pass\n",
+        "    match request.args:\n        case None:  # pragma: no cover\n            pass\n        case _:\n            pass\n",
+    )
+    helper = branches(15, "helper").replace(":\n", ":  # pragma: no cover\n", 1)
+    inside = "".join(f"    {line}\n" for line in helper.splitlines())
+    for number, way in enumerate(more):
+        site.write({f"site/{number}.page.get.py": branches(15).replace("    return", f"{way}{inside}    return")})
+
+    assert site.check() == (0, [(f"site/{number}.page.get.py", 1, "warning", "complexity") for number in range(4)])
+    assert [site.status(f"/{number}") for number in range(4)] == [200] * 4
+
+
+def test_code_of_the_script_that_makes_the_app_is_held_to_the_same(site):
+    site.write({"cylinder_main.py": app_script('def app_map(request):\n    total = 3\n    return HERE, "site"')})
+    site.write(["site.page.get.py"])
+
+    assert site.check(app=None) == (0, [("cylinder_main.py", 9, "warning", "unused")])
+    assert site.served("cylinder_main.py", "/") == 200
+
+
+PAGE = "site.page.get.py"
+LABEL = "def label(name, count, *, mark='-'):\n    return f'{name}{mark}{count}'\n\n\n"
+# the def of a call that never gets into it
+UNCALLED = LABEL.replace(":\n", ":  # pragma: no cover\n", 1)
+IS_ADMIN = "def is_admin(request):  # pragma: no cover\n    return 'admin' in request.args\n\n\n"
+RUN = "def run(command, shell):\n    return str(command and shell)\n\n\n"
+
+# (file, source, line, level, code, {url: the status that a server answers with}): each line is a mistake
+MISTAKES = [
+    # what the request, the response, abort() and a def of the file cannot take
+    (PAGE, "def main(request):\n    return request.args('q')\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main(request):\n    return request.get_json['a']\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main(request):\n    return request.get_data.decode()\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main(response):\n    response.freeze\n    return response\n", 2, "warning", "misuse", {"/": 200}),
+    (PAGE, "def main(response):\n    response.json = {'a': 1}\n    return response\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main(response):\n    response.status_code = 404,\n    return response\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main(response):\n    response.delete_cookie('a', age=5)\n    return response\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main(abort):\n    abort(401, 'Sign in', 'Basic')\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, f"{UNCALLED}def main():\n    return label('a')\n", 6, "error", "misuse", {"/": 500}),
+    (PAGE, f"{UNCALLED}def main():\n    return label('a', 1, '+')\n", 6, "error", "misuse", {"/": 500}),
+    (PAGE, f"{UNCALLED}def main():\n    return label('a', total=1)\n", 6, "error", "misuse", {"/": 500}),
+    # a str beside a number
+    (PAGE, "def main():\n    return 'Total: ' + len([1])\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main(request):\n    return request.path + ': ' + 5\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main(request):\n    return str(request.args.get('n', 1) + 1)\n", 2, "warning", "misuse", {"/": 200, "/?n=2": 500}),
+    (PAGE, "def main(request):\n    return str(request.args['n'] > 5)\n", 2, "error", "misuse", {"/?n=2": 500}),
+    (PAGE, "import secrets\n\n\ndef main():\n    return secrets.token_hex(length=8)\n", 5, "error", "misuse", {"/": 500}),
+    (PAGE, "from cylinder import get_app\n\n\ndef main():\n    return str(get_app(map='site'))\n", 5, "error", "misuse", {"/": 500}),
+    (PAGE, "def main(request):\n    names = request.args.getlist('n')\n    names = names.sort()\n    return ', '.join(names)\n", 3, "warning", "misuse", {"/": 500}),
+    # a function that is not called, which is always true
+    (PAGE, f"{IS_ADMIN}def main(request, abort):\n    if is_admin:  # pragma: no branch\n        return 'secret'\n    abort(403)  # pragma: no cover\n", 6, "warning", "misuse", {"/": 200}),
+    (PAGE, f"{IS_ADMIN}def main(request, abort):\n    if request.args or not is_admin:  # pragma: no cover\n        abort(403)\n    return 'secret'\n", 6, "warning", "misuse", {"/": 200}),
+    (PAGE, "def main(request):\n    if request.get_json:  # pragma: no branch\n        return 'json'\n    return 'none'  # pragma: no cover\n", 2, "warning", "misuse", {"/": 200}),
+    # a text and the values that it is given
+    (PAGE, "def main():\n    return '{} {}'.format('a')\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main():\n    return '{name}'.format(title='a')\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main():\n    return '{'.format('a')\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main():\n    return '%s %s' % ('a',)\n", 2, "error", "misuse", {"/": 500}),
+    (PAGE, "def main():\n    return '%s' % ('a', 'b')\n", 2, "error", "misuse", {"/": 500}),
+    # what a module of Python or cylinder does not have
+    (PAGE, "from cylinder import render_template\n\n\ndef main():\n    return render_template('a')\n", 1, "error", "attribute", {"/": 500}),
+    (PAGE, "import cylinder\n\n\ndef main():\n    return cylinder.render_template('a')\n", 5, "error", "attribute", {"/": 500}),
+    (PAGE, "import json\n\n\ndef main():\n    return json.parse('{}')\n", 5, "error", "attribute", {"/": 500}),
+    (PAGE, "import datetime as dt\n\n\ndef main():\n    return str(dt.datetime.today_utc())\n", 5, "error", "attribute", {"/": 500}),
+    (PAGE, "import os\n\n\ndef main():\n    return str(os.path.exist('x'))\n", 5, "error", "attribute", {"/": 500}),
+    (PAGE, "import urllib.parse\n\n\ndef main():\n    return urllib.parse.encode('x')\n", 5, "error", "attribute", {"/": 500}),
+    (PAGE, "from datetime import now\n\n\ndef main():  # pragma: no cover\n    return str(now())\n", 1, "error", "attribute", {"/": 500}),
+    # a method that has the name of a function of Python, and an except that is there for something else
+    (PAGE, "def rows(session):  # pragma: no cover\n    return session.exec('select 1')\n\n\ndef main():\n    return nothing\n", 6, "error", "undefined", {"/": 500}),
+    (PAGE, "try:\n    shown = profile\nexcept Exception:\n    shown = 'x'\n\n\ndef main():\n    return shown\n", 2, "warning", "undefined", {"/": 200}),
+    # an except that takes the error, and an annotation, which may never be run: the first line that is sure is the one given
+    (PAGE, "def main():\n    try:\n        return 'Total: ' + 5\n    except TypeError:\n        return 'x'\n", 3, "warning", "misuse", {"/": 200}),
+    (PAGE, "def main():\n    try:\n        return '{name}'.format(title='a')\n    except KeyError:\n        return 'x'\n", 3, "warning", "misuse", {"/": 200}),
+    (PAGE, "import json\n\n\ndef main():\n    try:\n        return json.parse('1')\n    except ValueError:\n        return 'x'\n", 6, "error", "attribute", {"/": 500}),
+    (PAGE, "from __future__ import annotations\n\n\ndef main(request: Request) -> str:\n    return 'x'\n", 4, "warning", "undefined", {"/": 200}),
+    (PAGE, "from __future__ import annotations\n\n\ndef main(request: Request):\n    return Request\n", 5, "error", "undefined", {"/": 500}),
+    # a part that another version of Python runs, or that is run where a name is missing
+    (PAGE, "import sys\n\n\ndef main():\n    if sys.version_info < (3, 0):  # pragma: no cover\n        return unicode('x')\n    return 'x'\n", 6, "warning", "undefined", {"/": 200}),
+    (PAGE, "import sys\n\n\ndef main():\n    if sys.version_info >= (3, 0):  # pragma: no branch\n        return 'x'\n    else:  # pragma: no cover\n        return 'x' + 5\n", 8, "warning", "misuse", {"/": 200}),
+    (PAGE, "import json\n\n\ndef main():\n    if hasattr(json, 'loads'):  # pragma: no branch\n        return 'x'\n    else:  # pragma: no cover\n        return json.parse('1')\n", 8, "warning", "attribute", {"/": 200}),
+    # a body that is no text gets as far as the server
+    (PAGE, "def main(response):\n    response.data = {'a': 1}\n    return response\n", 2, "warning", "misuse", {"/": 200}),
+    # a file that never gets to its main()
+    (PAGE, "raise RuntimeError('closed')\n\n\ndef main():  # pragma: no cover\n    return 'x'\n", 4, "warning", "unreachable", {"/": 500}),
+    # a finally that has the last word
+    (PAGE, "def main(abort):\n    try:\n        abort(404)\n    finally:\n        return 'found'\n", 5, "warning", "abort-caught", {"/": 200}),
+    (PAGE, "def main(abort):\n    try:\n        abort(404)\n    finally:\n        try:\n            print('x')\n        finally:\n            return 'found'\n", 8, "warning", "abort-caught", {"/": 200}),
+    # another server that may never answer
+    (PAGE, "from urllib.request import urlopen\n\n\ndef main():\n    with urlopen('data:,x') as answer:\n        return answer.read()\n", 5, "warning", "timeout", {"/": 200}),
+    (PAGE, "import requests\n\n\ndef main():  # pragma: no cover\n    return requests.get('data:,x').text\n", 5, "warning", "timeout", {"/": 500}),
+    # a number that the client may not have sent
+    ("site/{n}.page.get.py", "def main(n):\n    return str(int(n))\n", 2, "warning", "number", {"/5": 200, "/abc": 500}),
+    ("site/{n}.page.get.py", "def main(n):\n    n = float(n)\n    return str(n)\n", 2, "warning", "number", {"/5": 200, "/abc": 500}),
+    (PAGE, "def main(request):\n    return str(int(request.args.get('n', 1)))\n", 2, "warning", "number", {"/": 200, "/?n=abc": 500}),
+    (PAGE, "def main(request):\n    n = request.args.get('n') or 1\n    return str(int(n))\n", 3, "warning", "number", {"/": 200, "/?n=abc": 500}),
+    # what the client sends, in a statement, a command and a path
+    (PAGE, "def main(request, db):\n    return db.execute(f\"select '{request.args['q']}' from a\")\n", 2, "warning", "injection", {"/?q=1": 200}),
+    (PAGE, "def main(request, db):\n    q = request.args['q']\n    return db.execute(\"select '%s' from a\" % (q,))\n", 3, "warning", "injection", {"/?q=1": 200}),
+    (PAGE, "def main(request, db):\n    return db.execute('delete from a where b = {}'.format(request.args['q']))\n", 2, "warning", "injection", {"/?q=1": 200}),
+    ("site/{n}.page.get.py", "def main(n, db):\n    return db.execute('update a set b = ' + n)\n", 2, "warning", "injection", {"/5": 200}),
+    (PAGE, "def main(request, db):\n    q = request.args['q']\n    sql = 'select ' + q + ' from a'\n    return db.execute(sql)\n", 3, "warning", "injection", {"/?q=1": 200}),
+    (PAGE, "def main(request, db):\n    names = request.args['q'].split(',')\n    return db.execute(f\"\"\"\n        SELECT {', '.join(names)} FROM a\"\"\")\n", 3, "warning", "injection", {"/?q=1": 200}),
+    (PAGE, f"{RUN}def main(request):\n    return run('echo ' + request.args['q'], shell=True)\n", 6, "warning", "injection", {"/?q=1": 200}),
+    ("site/{n}.page.get.py", f"{RUN}def main(n):\n    command = ' '.join(['echo', n])\n    return run(command, shell=True)\n", 7, "warning", "injection", {"/5": 200}),
+    ("site/a.page.get.py", "def main(request):\n    name = 'site/' + request.args['f']\n    with open(name) as file:\n        return file.name\n", 3, "warning", "injection", {"/a?f=../site/a.page.get.py": 200}),
+    (PAGE, "def main(request):\n    file = request.files.get('f') or request.args\n    file.save('files/' + file.filename)\n", 3, "warning", "injection", {"/": 500}),
+    ("site/a.page.get.py", "def main(request):\n    with open('site/' + request.args['f']) as file:\n        return file.name\n", 2, "warning", "injection", {"/a?f=../site/a.page.get.py": 200}),
+    ("site/a.page.get.py", "def main(request, abort):\n    name = 'site/' + request.args['f']\n    if not name:  # pragma: no cover\n        abort(404)\n    with open(name) as file:\n        return file.name\n", 5, "warning", "injection", {"/a?f=../site/a.page.get.py": 200}),
+    (PAGE, "def main(request):\n    return str(eval(request.args['q']))\n", 2, "warning", "injection", {"/?q=len('ab')": 200}),
+    (PAGE, "def main(request):\n    q = request.args['q']\n    exec(q)\n    return 'x'\n", 3, "warning", "injection", {"/?q=len('ab')": 200}),
+    # what does nothing
+    (PAGE, "def main(response):\n    response.status_code == 404\n    return response\n", 2, "warning", "no-effect", {"/": 200}),
+    (PAGE, "def main(response):\n    ValueError('x')\n    return response\n", 2, "warning", "no-effect", {"/": 200}),
+    (PAGE, f"from werkzeug import exceptions\n\n\ndef main(response):\n    exceptions.NotFound()\n    return response\n", 5, "warning", "no-effect", {"/": 200}),
+    (PAGE, f"def main():  # pragma: no cover\n    return 'first'\n\n\n{RETURNS}", 1, "warning", "no-effect", {"/": 200}),
+    # a test that can only go one way
+    (PAGE, "def main(request):\n    n = request.args.get('n')\n    if n == '1':  # pragma: no cover\n        return 'a'\n"
+     "    elif n == '2':  # pragma: no cover\n        return 'b'\n    elif n == '1':  # pragma: no cover\n        return 'c'\n    return 'd'\n", 7, "warning", "condition", {"/": 200}),
+    (PAGE, "def main(request, abort):\n    n = request.args.get('n', 'a')\n    if n != 'a' or n != 'b':  # pragma: no branch\n        abort(400)\n    return n  # pragma: no cover\n", 3, "warning", "condition", {"/": 400, "/?n=b": 400}),
+    (PAGE, "def main(request):\n    n = request.args.get('n')\n    return str(n == 'a' and n == 'b')\n", 3, "warning", "condition", {"/": 200}),
+    (PAGE, "def main():\n    return {'a': 'one', 'b': 'two', 'a': 'three'}['a']\n", 2, "warning", "condition", {"/": 200}),
+    (PAGE, "def main(request, abort):\n    if request.args.get('n') is not 'a-b':  # pragma: no branch\n        abort(404)\n    return 'a'  # pragma: no cover\n", 2, "warning", "condition", {"/?n=a-b": 404}),
+    # a method that the file does not serve
+    (PAGE, "def main(request):\n    if request.method == 'POST':  # pragma: no cover\n        return 'saved'\n    return 'form'\n", 2, "warning", "method", {"/": 200}),
+    ("site/a.tree.post.py", "def main(request, remainder):\n    if request.method in ('GET', 'HEAD') and remainder:  # pragma: no cover\n        return 'a'\n    return 'b'\n", 2, "warning", "method", {"/a": 405}),
+    # the remainder is a list
+    ("site/a.tree.get.py", "def main(remainder):\n    return remainder.split('/')[0]\n", 2, "error", "remainder", {"/a/b": 500}),
+    ("site/a.tree.get.py", "def main(remainder):\n    return str(remainder == 'b')\n", 2, "warning", "remainder", {"/a/b": 200}),
+    ("site/a.tree.get.py", "def main(remainder):\n    return f'files/{remainder}'\n", 2, "warning", "remainder", {"/a/b": 200}),
+    # what is imported and not used, and what is added to with nothing to add to
+    (PAGE, f"import json\n\n\n{RETURNS}", 1, "warning", "unused", {"/": 200}),
+    (PAGE, f"from os import path, sep\n\n\ndef main():\n    return sep\n", 1, "warning", "unused", {"/": 200}),
+    (PAGE, "count = 0\n\n\ndef main():\n    count += 1\n    return str(count)\n", 5, "error", "undefined", {"/": 500}),
+]
+
+
+class _Database:
+    def execute(self, statement, values=()):
+        return f"{statement}{values}"
+
+    def save(self, value):
+        return str(value)
+
+
+@pytest.mark.parametrize(("file", "source", "line", "level", "code", "answers"), MISTAKES)
+def test_mistake_is_one_finding_at_its_line_and_an_error_only_where_it_is_always_a_500(
+    site, file, source, line, level, code, answers
+):
+    site.write({file: _fails_at(source, line) if 500 in answers.values() and 200 not in answers.values() else source})
+
+    assert level == "warning" or set(answers.values()) == {500}
+    assert site.check() == (int(level == "error"), [(file, line, level, code)])
+    with warnings.catch_warnings():
+        # python has a warning of its own for some of these
+        warnings.simplefilter("ignore", SyntaxWarning)
+        assert {url: site.status(url, extras={"db": _Database()}) for url in answers} == answers
+
+
+# (file, source, url): each is close to a mistake, and is none
+MEANT = [
+    (PAGE, f"{LABEL}def main():\n    both = ['a', 1]\n    return label(*both) + label(**{{'name': 'b', 'count': 2}}) + label('c', count=3, mark='+')\n", "/"),
+    (PAGE, "def label(name, /, *more, **rest):\n    return name\n\n\ndef main():\n    return label('a', 1, 2, mark=3)\n", "/"),
+    (PAGE, "def label():  # pragma: no cover\n    return 'a'\n\n\ndef main():\n    label = str\n    return label(5)\n", "/"),
+    (PAGE, "def round(number):\n    return str(number)\n\n\ndef main():\n    return 'about ' + round(5)\n", "/"),
+    (PAGE, "import functools\n\n\n@functools.partial\ndef label(name='a'):\n    return name\n\n\ndef main():\n    return label()\n", "/"),
+    (PAGE, "def main(request, response):\n    response.call_on_close(response.close)\n    response.data = request.__class__.__name__\n    return response\n", "/"),
+    (PAGE, "def main(response, abort):\n    if not response:  # pragma: no cover\n        abort(405, 'no', valid_methods=['GET'])\n    response.data = 'a' + str(1) + 'b' * len('cd')\n    return response\n", "/"),
+    (PAGE, "def main(request):\n    n = request.args.get('n', 1, int)\n    return str(n + 1 + len(request.args) + request.args.get('m', 1, type=int))\n", "/?n=5"),
+    (PAGE, "def main(request, abort):\n    try:\n        return str(int(request.args['n']))\n    except ValueError:  # pragma: no cover\n        abort(400)\n", "/?n=5"),
+    (PAGE, "def main(request):\n    try:\n        return str(int(request.args['n']))\n    except:  # pragma: no cover\n        return 'none'\n", "/?n=5"),
+    ("site/{n}.page.get.py", "def main(n, abort):\n    if not n.isdecimal():  # pragma: no cover\n        abort(404)\n    return str(int(n) + int('5') + int())\n", "/5"),
+    (PAGE, "def main(request, db):\n    return db.execute('select ?', (request.args['q'],)) + db.execute('select a from b limit ' + str(len(request.args)))\n", "/?q=1"),
+    (PAGE, "def main(request, db):\n    query = request.args['q']\n    return db.execute(query) + db.execute(f'Select one from {query}') + f'delete {query}'\n", "/?q=1"),
+    (PAGE, "def main(request, db):\n    n, m = request.args.get('n', 1, int), 2\n    first = request.args.get('m', type=int)\n    return db.execute(f'select {n} from a limit {m}, {first}') + str(float(first or 1))\n", "/?n=5"),
+    (PAGE, "def main(request, abort, db):\n    order = request.args.get('order', 'name')\n    if order not in ('name', 'age'):  # pragma: no cover\n        abort(400)\n    return db.execute(f'select a from b order by {order}')\n", "/"),
+    (PAGE, "def main(request, abort, db):\n    if request.args['by'] not in ('name', 'age'):  # pragma: no cover\n        abort(400)\n    return db.execute(f\"select a from b order by {request.args['by']}\")\n", "/?by=age"),
+    (PAGE, "import pathlib\n\nHERE = pathlib.Path(__file__).resolve().parent\n\n\ndef main(request, abort):\n    path = (HERE / request.args['f']).resolve()\n    if HERE not in path.parents:  # pragma: no cover\n        abort(404)\n    with open(path) as file:\n        return file.name\n", "/?f=site.page.get.py"),
+    (PAGE, "import os\n\nHERE = os.path.realpath(os.path.dirname(__file__))\n\n\ndef main(request, abort):\n    path = os.path.join(HERE, request.args['f'])\n    if os.path.commonpath([HERE, os.path.realpath(path)]) != HERE:  # pragma: no cover\n        abort(404)\n    with open(path) as file:\n        return file.name\n", "/?f=site.page.get.py"),
+    (PAGE, "import os\n\nHERE = os.path.realpath(os.path.dirname(__file__))\n\n\ndef main(request, abort):\n    path = os.path.join(HERE, request.args['f'])\n    if not os.path.realpath(path).startswith(HERE + os.sep):  # pragma: no cover\n        abort(404)\n    with open(path) as file:\n        return file.name\n", "/?f=site.page.get.py"),
+    # what of a request is a number, or has one
+    (PAGE, "def main(request):\n    since = request.if_modified_since\n    size = int(request.content_length or 0) + int(request.environ['SERVER_PORT'])\n    return str(size + float(request.accept_languages.quality('en')) + int(since.timestamp() if since else 0))\n", "/"),
+    (PAGE, "from contextlib import suppress\n\n\ndef main(request):\n    with suppress(ValueError):\n        return str(int(request.args['n']))\n    return 'none'\n", "/?n=a"),
+    (PAGE, "def main(request, db):\n    return db.save(request.args)\n", "/"),
+    (PAGE, "from werkzeug.utils import secure_filename\n\n\ndef main(request):\n    name = request.args['f']\n    name = secure_filename(name)\n    with open(name) as file:\n        return file.name\n", "/?f=site.page.get.py"),
+    ("site/{n}.page.get.py", "def main(n):\n    with open('site/{n}.page.' + n + '.py') as file:\n        return file.name\n", "/get"),
+    (PAGE, f"{RUN}def main(request):\n    return run(['echo', request.args['q']], shell=False) + run('ls', shell=True)\n", "/?q=1"),
+    (PAGE, "def main(response):\n    error = ValueError('x')\n    response.data = str(error)\n    print('x') == None or response\n    return response\n", "/"),
+    (PAGE, "if __file__:\n\n    def label():\n        return 'a'\nelse:  # pragma: no cover\n\n    def label():\n        return 'b'\n\n\ndef main():\n    return label()\n", "/"),
+    (PAGE, "def main(request):\n    a, b = request.args.get('a'), request.args.get('b')\n    return str(a == '1' or a == '2' or a != '1' or b != '2' != a)\n", "/"),
+    (PAGE, "def main(request):\n    if request.method == 'HEAD' or request.method == 'GET':  # pragma: no branch\n        return 'a'\n    return 'b'  # pragma: no cover\n", "/"),
+    ("site/a.page.default.py", "def main(request):\n    if request.method == 'POST':  # pragma: no cover\n        return 'saved'\n    return 'form'\n", "/a"),
+    ("site/a.tree.get.py", "def main(remainder):\n    print(f'{remainder!r}', remainder == ['b'], remainder.count('b'))\n    remainder = '/'.join(remainder)\n    return remainder.upper() + f'{remainder}'\n", "/a/b"),
+    (PAGE, "from __future__ import annotations\n\nimport json as _json\nfrom typing import Any\n\nif Any:  # pragma: no branch\n    import csv\n\n\ndef main(request: 'Any'):\n    return 'x'\n", "/"),
+    (PAGE, "from datetime import date\n\n\ndef main(request):\n    first = '{0.path} {{}} {1!r:>5} {2[0]:%Y} {3:{4}}'.format(request, 2, [date(2026, 1, 1)], 1, 5)\n    return first + '{}{}'.format(*'ab') + '{a}'.format(**{'a': 1})\n", "/"),
+    (PAGE, "def main(request):\n    return '%s%s' % (*'ab',) + '%s' % request.path + '%5.1f%%%*d%c' % (1, 3, 5, 65) + '%(a)s' % {'a': 1}\n", "/"),
+    (PAGE, "import datetime\nimport json as codec\nimport os\nfrom datetime import datetime as moment\nfrom html import parser\n\n\ndef main():\n    now = datetime.datetime.now(datetime.timezone.utc), moment.fromisoformat('2026-01-01')\n    return codec.dumps([os.getpid(), os.path.join('a', *'bc'), str(now), parser.__name__], indent=2, default=str)\n", "/"),
+    (PAGE, "import json\nimport urllib.parse\nimport urllib.request\nfrom types import SimpleNamespace\n\n\ndef parse(json):\n    return json.parse\n\n\ndef main():\n    return parse(SimpleNamespace(parse=urllib.parse.quote(json.dumps(urllib.request.__name__))))\n", "/"),
+    (PAGE, "import logging\n\nlogging.TRACE = 5\n\n\ndef main():\n    return str(logging.TRACE)\n", "/"),
+    (PAGE, "import sys\n\nif sys.version_info >= (3, 99):  # pragma: no cover\n    from itertools import later\nelse:\n    later = None\n\n\ndef main():\n    return str(later)\n", "/"),
+    (PAGE, "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:  # pragma: no cover\n    from hashlib import _Hash\n\n\ndef main():\n    done: '_Hash | None' = None\n    return str(done)\n", "/"),
+    (PAGE, "from decimal import Decimal\n\n\ndef total(prices: 'list[Decimal] | None' = None):\n    return str(prices)\n\n\ndef main():\n    return total()\n", "/"),
+    (PAGE, "from fractions import Fraction\n\n\ndef total() -> 'Fraction | None':\n    return None\n\n\ndef main():\n    return str(total())\n", "/"),
+    (PAGE, "import json\n\ntry:\n    from datetime import later\nexcept ImportError:\n    later = None\n\n\ndef main():\n    return json.parse('1') if hasattr(json, 'parse') else str(later)\n", "/"),
+    (PAGE, f"{LABEL}def main(request):\n    make = request.args.get('make') or label\n    return make('a', 1) if make else 'x'\n", "/"),
+    (PAGE, "import ast\n\n\ndef main(request):\n    q = request.args['q']\n    return str(ast.literal_eval(q) + eval('1') + (q is None) + (q is not True))\n", "/?q=1"),
+    (PAGE, "from urllib.request import urlopen\n\nrequests = ('a',)\n\n\ndef main():\n    with urlopen('data:,x', timeout=5) as one, urlopen('data:,x', None, 5) as two:\n        return one.read() + two.read() + bytes(requests.count('a'))\n", "/"),
+    (PAGE, "def main(request, response):\n    names = request.args.getlist('n')\n    try:\n        names.sort()\n        names = sorted(names)\n    finally:\n        response.call_on_close(lambda: names)\n\n        def done():  # pragma: no cover\n            return names\n\n        response.call_on_close(done)\n    return response\n", "/"),
+    (PAGE, "from types import SimpleNamespace\n\n\ndef main():\n    table = SimpleNamespace(sort=lambda by: [by])\n    rows = table.sort(by='name')\n    return rows[0]\n", "/"),
+    (PAGE, "def main():\n    count = 0\n\n    def add():\n        nonlocal count\n        count += 1\n\n    add()\n    return str(count)\n", "/"),
+]
+
+
+@pytest.mark.parametrize(("file", "source", "url"), MEANT)
+def test_code_that_is_close_to_a_mistake_is_no_warning(site, file, source, url):
+    site.write({file: source})
+
+    assert site.check() == (0, [])
+    assert site.status(url, extras={"db": _Database()}) == 200
+
+
+@pytest.mark.parametrize(
+    ("options", "findings", "status"),
+    [
+        ("", [("site.page.get.py", 2, "error", "misuse")], 500),
+        # what the script does not write out may have the status
+        (", abort_extra=dict([(404, Missing)])", [], 404),
+    ],
+)
+def test_keyword_of_abort_is_held_against_the_class_that_the_status_has(site, options, findings, status):
+    missing = (
+        "from werkzeug.exceptions import NotFound\n\n\nclass Missing(NotFound):\n"
+        "    def __init__(self, description=None, message=None):  # pragma: no cover\n"
+        "        super().__init__(message)\n\n\nprint(Missing)\n\n\n"
+    )
+    site.write({"cylinder_main.py": app_script(missing + SITE_MAP, options)})
+    site.write({"site.page.get.py": "def main(abort):\n    abort(404, message='no such order')\n"})
+
+    assert site.check(app=None) == (len(findings), findings)
+    assert site.served("cylinder_main.py", "/") == status
+
+
+def test_name_that_only_code_which_is_closed_for_now_uses_is_no_warning(site):
+    closed = "import json\n\n\ndef main(abort):\n    total = 3\n    abort(503)\n    return json.dumps(total)  # pragma: no cover\n"
+    site.write({"site.page.get.py": closed})
+
+    assert site.check() == (0, [("site.page.get.py", 7, "warning", "unreachable")])
+    assert site.status("/") == 503
+
+
+@pytest.mark.parametrize(
+    ("hook", "source", "findings", "statuses"),
+    [
+        ("site/{n}.hook.early.py", "def main(response, n, abort):\n    if not n.isdigit():\n        abort(404)\n    return response\n", [], [200, 404, 200]),
+        ("site.hook.early.py", "def main(request, response, abort):\n    if 'x' in request.args:\n        abort(404)\n    return response\n", ["site/{n}.page.get.py"], [200, 500, 404]),
+        # a hook that takes it for a number is as wrong as the page
+        ("site/{n}.hook.early.py", "def main(response, n, abort):\n    if int(n) > 100:\n        abort(404)\n    return response\n", ["site/{n}.hook.early.py"], [200, 500, 404]),
+    ],
+)  # fmt: skip
+def test_placeholder_that_an_early_hook_asks_for_is_taken_to_be_checked_there(site, hook, source, findings, statuses):
+    site.write({hook: source, "site/{n}.page.get.py": "def main(n):\n    return str(int(n))\n"})
+
+    assert site.check() == (0, [(path, 2, "warning", "number") for path in findings])
+    assert [site.status(url) for url in ("/5", "/abc", "/500?x=1")] == statuses
+
+
+def test_name_that_python_does_not_have_is_said_of_the_python_that_runs_the_command(site):
+    site.write({"site.page.get.py": _fails_at(_page("import json", "json.parse('1')"), 5)})
+
+    _, printed = site.command("check", "site")
+
+    assert f" json.parse, which Python {sys.version_info.major}.{sys.version_info.minor} does not have" in printed
+
+
+@pytest.mark.parametrize("stop", ["breakpoint()", "pdb.set_trace()"])
+def test_debugger_that_is_left_in_is_a_warning(site, monkeypatch, stop):
+    site.write({"site.page.get.py": f"import pdb\n\n\ndef main():\n    {stop}\n    return pdb.__name__\n"})
+    stopped = []
+    monkeypatch.setattr(sys, "breakpointhook", lambda: stopped.append(stop))
+    monkeypatch.setattr(pdb, "set_trace", lambda: stopped.append(stop))
+
+    assert site.check() == (0, [("site.page.get.py", 5, "warning", "debugger")])
+    assert (site.status("/"), stopped) == (200, [stop])
+
+
+# Modules of an app's own, beside its script
+
+STORE = "def orders():  # pragma: no cover\n    return 'tea'\n\n\ndef add(name, count):  # pragma: no cover\n    return name * count\n"
+ADDS = "from {} import add\n\n\ndef page():\n    return add('tea')\n"
+
+
+@pytest.fixture()
+def importable(site, monkeypatch):
+    """A webapp whose server can import the modules in the working directory, which are forgotten after the test."""
+    monkeypatch.syspath_prepend(site.directory)
+    before = set(sys.modules)
+    yield site
+    written = {path.stem for path in site.directory.iterdir()}
+    for name in set(sys.modules) - before:
+        if name.partition(".")[0] in written:
+            del sys.modules[name]
+
+
+def _page(imports, answer):
+    return f"{imports}\n\n\ndef main():\n    return {answer}\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "finding", "status"),
+    [
+        # what a handler asks of a module, held against the source of the module
+        ({"store.py": STORE, PAGE: _page("import store", "store.all_orders()")}, (PAGE, 5, "attribute"), 500),
+        ({"store.py": STORE, PAGE: _page("import store as shop", "shop.add('tea')")}, (PAGE, 5, "misuse"), 500),
+        ({"store.py": STORE, PAGE: _page("from store import add", "add('tea', size=2)")}, (PAGE, 5, "misuse"), 500),
+        ({"store.py": STORE, PAGE: "from store import all_orders\n\nmain = all_orders  # pragma: no cover\n"}, (PAGE, 1, "attribute"), 500),
+        ({"store.py": STORE, PAGE: _page("from store import orders", "'open' if orders else 'closed'")}, (PAGE, 5, "misuse"), 200),
+        ({"shop/__init__.py": "", PAGE: "import shop.store as store\n\nmain = store.main  # pragma: no cover\n"}, (PAGE, 1, "attribute"), 500),
+        ({"shop/__init__.py": "", "shop/api/store.py": STORE, PAGE: _page("import shop.api.store", "shop.api.store.all_orders()")}, (PAGE, 5, "attribute"), 500),
+        # a module that seems to make names, and does not
+        ({"store.py": "def show(thing):  # pragma: no cover\n    return vars(thing)\n", PAGE: _page("import store", "store.RED")}, (PAGE, 5, "attribute"), 500),
+        ({"store.py": "def fill(env):  # pragma: no cover\n    env.globals['a'] = env.modules\n", PAGE: _page("import store", "store.RED")}, (PAGE, 5, "attribute"), 500),
+        # an except that is there for something else
+        ({"shop/__init__.py": "", PAGE: "try:\n    from shop import local\nexcept KeyError:  # pragma: no cover\n    local = None\n\nmain = local  # pragma: no cover\n"}, (PAGE, 2, "attribute"), 500),
+        # what is wrong in the module itself, and in one that it imports
+        ({"store.py": "def page():\n    return json.dumps({})\n", PAGE: _page("import store", "store.page()")}, ("store.py", 2, "undefined"), 500),
+        ({"store.py": "def page(:\n", PAGE: "import store\n\nmain = store.page  # pragma: no cover\n"}, ("store.py", 1, "syntax"), 500),
+        ({"store.py": STORE, "web.py": ADDS.format("store"), PAGE: _page("import web", "web.page()")}, ("web.py", 5, "misuse"), 500),
+        ({"shop/store.py": STORE, "shop/web.py": ADDS.format("shop.store"), PAGE: _page("from shop import web", "web.page()")}, ("shop/web.py", 5, "misuse"), 500),
+        ({"shop/store.py": STORE, "shop/web.py": ADDS.format(".store"), PAGE: _page("import shop.web", "shop.web.page()")}, ("shop/web.py", 5, "misuse"), 500),
+        ({"shop/__init__.py": ADDS.format(".store"), "shop/store.py": STORE, PAGE: _page("import shop", "shop.page()")}, ("shop/__init__.py", 5, "misuse"), 500),
+        ({"shop/store.py": STORE, "shop/web/a.py": ADDS.format("..store"), PAGE: _page("import shop.web.a", "shop.web.a.page()")}, ("shop/web/a.py", 5, "misuse"), 500),
+    ],
+)  # fmt: skip
+def test_mistake_in_a_module_or_in_the_use_of_one_is_an_error_where_it_is_a_500(importable, files, finding, status):
+    importable.write(files)
+
+    path, line, code = finding
+    level = "error" if status == 500 else "warning"
+    assert importable.check() == (int(status == 500), [(path, line, level, code)])
+    assert importable.status("/") == status
+
+
+@pytest.mark.parametrize(
+    ("files", "answer"),
+    [
+        # names that a module has with no plain def or assignment of its own for them
+        ({"store.py": "from textwrap import *\n"}, "store.dedent('x')"),
+        ({"store.py": "def __getattr__(name):\n    return name\n"}, "store.anything"),
+        ({"store.py": "def __getattr__(name):\n    return str.join\n"}, "store.anything('x', 'y')"),
+        ({"store.py": "globals()['made'] = 'x'\n"}, "store.made"),
+        ({"store.py": "vars()['made'] = 'x'\n"}, "store.made"),
+        ({"store.py": "import sys\n\nsetattr(sys.modules[__name__], 'made', 'x')\n"}, "store.made"),
+        ({"store.py": "import enum\n\n\n@enum.global_enum\nclass Kind(enum.IntEnum):\n    TEA = 1\n\n\nfirst = TEA\n"}, "str(store.TEA)"),
+        ({"store.py": "import enum\nimport types\n\nenum.IntEnum._convert_('Kind', __name__, str.isupper, source=types.SimpleNamespace(TEA=1))\nfirst = TEA\n"}, "str(store.TEA)"),
+        ({"store.py": "def start():\n    global made\n    made = 'x'\n    return made\n"}, "store.start() + store.made"),
+        ({"store.py": "try:\n    import tomllib as reader\nexcept ImportError:  # pragma: no cover\n    reader = None\n"}, "store.reader.__name__"),
+        ({"store.py": "try:\n    from store_kept import kept\nexcept Exception:\n    kept = 'x'\n", "store_kept.py": "names = 'x'\n"}, "store.kept"),
+        ({"store.py": "try:\n    import package.kept as kept\nexcept ModuleNotFoundError:\n    kept = 'x'\n", "package/__init__.py": ""}, "store.kept"),
+        ({"store.py": "x = 'x'\n"}, "store.__name__ + store.__file__ + str(store.__doc__)"),
+        # a call of what a def alone does not tell
+        ({"store.py": "import functools\n\n\n@functools.partial\ndef made(x):\n    return x\n"}, "store.made('x')"),
+        ({"store.py": "class Made(str):\n    pass\n"}, "store.Made('x') + store.Made.__str__('x')"),
+        ({"store.py": "def made():\n    return 'x'\n\n\nmade.calls = 'y'\n"}, "store.made() + store.made.calls"),
+        # a class with the name of its module, which windows takes for the file of the module
+        ({"store/__init__.py": "from .order import Order\n", "store/order.py": "class Order:\n    name = 'x'\n"}, "store.Order.name"),
+        # a package, which has its modules and passes on what it imports
+        ({"store/__init__.py": "from .names import first\n", "store/names.py": "first = 'x'\n"}, "store.first + store.names.first"),
+        ({"store.py": "from . import names  # pragma: no cover\n", "store/__init__.py": "first = 'x'\n"}, "store.first"),
+        ({"store/__init__.py": "from .names import first\n\nlabel = names.first + first\n", "store/names.py": "first = 'x'\n"}, "store.label"),
+        ({"store/__init__.py": "from .api import names\n", "store/api/names.py": "first = 'x'\n"}, "store.api.names.first + store.names.first"),
+        # what a module imports is there for others, or for what it does
+        ({"store.py": "from store_names import first\n", "store_names.py": "first = 'x'\n"}, "store.first"),
+        ({"store.py": "TABLES = ['x']\n\nimport store_tables\n", "store_tables.py": "import store\n\nstore.TABLES.append('y')\n"}, "store.TABLES[1]"),
+    ],
+)  # fmt: skip
+def test_module_that_is_used_as_it_is_meant_is_no_warning(importable, files, answer):
+    importable.write({**files, "site.page.get.py": _page("import store", answer)})
+
+    assert importable.check() == (0, [])
+    assert importable.status("/") == 200
+
+
+def test_package_that_imports_a_name_for_others_is_no_warning(importable):
+    importable.write({
+        "shop/__init__.py": "from .store import orders\n",
+        "shop/store.py": STORE,
+        "site.page.get.py": "from shop import *\n\n\ndef main():\n    return orders()\n",
+    })
+
+    assert importable.check() == (0, [])
+    assert importable.status("/") == 200
+
+
+@pytest.mark.parametrize("imports", ["import tables", "import shop.tables", "from shop import tables"])
+def test_module_of_the_app_that_is_imported_for_what_it_does_is_no_warning(importable, imports):
+    importable.write({"tables.py": "", "shop/__init__.py": "", "shop/tables.py": ""})
+    importable.write({"site.page.get.py": _page(imports, "'x'")})
+
+    assert importable.check() == (0, [])
+    assert importable.status("/") == 200
+
+
+def test_abort_that_a_file_imports_is_not_held_against_the_one_of_cylinder(importable):
+    importable.write({
+        "problems.py": "from werkzeug.exceptions import NotFound\n\n\ndef abort(status, message):\n    raise NotFound(f'{status}{message}')\n",
+        "site.page.get.py": "from problems import abort\n\n\ndef main():\n    abort(404, message='no such order')\n",
+    })
+
+    assert importable.check() == (0, [])
+    assert importable.status("/") == 404
+
+
+def test_name_that_the_script_sets_in_a_module_is_there_for_the_handlers(importable):
+    script = app_script(SITE_MAP).replace("import cylinder\n", "import cylinder\nimport store\n\nstore.db = 'x'\n")
+    importable.write({"store.py": "name = 'x'\n", "cylinder_main.py": script})
+    importable.write({"site.page.get.py": _page("import store", "store.db.upper()")})
+
+    assert importable.check(app=None) == (0, [])
+    assert importable.served("cylinder_main.py", "/") == 200
+    # with no script that sets it, it is not there
+    assert importable.check() == (1, [("site.page.get.py", 5, "error", "attribute")])
+
+
+@pytest.mark.parametrize("can_be_imported", [False, True])
+def test_package_that_sets_its_own_path_is_never_run(site, monkeypatch, can_be_imported):
+    if can_be_imported:
+        monkeypatch.syspath_prepend(site.directory)
+    site.write({
+        "extended/__init__.py": "import pathlib\nfrom pkgutil import extend_path\n\n"
+        "__path__ = extend_path(__path__, __name__)\npathlib.Path('ran').touch()\n",
+        "site.page.get.py": _page("import extended", "extended.names"),
+    })
+
+    assert site.check() == (1, [("site.page.get.py", 5, "error", "attribute")])
+    assert not (site.directory / "ran").exists()
+
+
+def test_package_that_pip_put_beside_the_script_is_not_of_the_app(importable):
+    unused = "def page():\n    total = 3\n    return 'x'\n"
+    importable.write({
+        "vendored/__init__.py": "",
+        "vendored/names.py": unused,
+        "vendored_too.py": unused,
+        "vendored-1.0.dist-info/RECORD": "vendored/__init__.py,,\nvendored/names.py,sha256=x,41\nvendored_too.py,,\n",
+        "site.page.get.py": _page("import vendored.names\nimport vendored_too", "vendored.names.page() + vendored_too.page()"),
+    })
+
+    status, printed = importable.command("check", "site")
+
+    assert (status, printed.splitlines()[:2]) == (0, ["Read 1 handler file of site.", "Found nothing wrong."])
+    assert importable.status("/") == 200
+
+
+def test_python_that_is_built_without_one_of_its_modules_can_run_the_command(site, monkeypatch):
+    # as import has it for a module that cannot be there
+    monkeypatch.setitem(sys.modules, "sqlite3", None)
+    site.write({"site.page.get.py": _fails_at(_page("import sqlite3", "sqlite3.sqlite_version"), 1)})
+
+    assert site.check() == (0, [])
+    assert site.status("/") == 500
+
+
+def test_modules_are_read_beside_the_script_and_never_run(site):
+    script = app_script(SITE_MAP).replace("import cylinder\n", "import cylinder\nimport jobs\n") + "jobs.start(1)\n"
+    site.write({
+        "app/cylinder_main.py": script,
+        "app/jobs.py": "import pathlib\n\npathlib.Path('ran').touch()\n\n\ndef start():\n    breakpoint()\n",
+        "app/site.page.get.py": "import cylinder_main\nimport installed\n\n\ndef main():\n    return installed.name + cylinder_main.HERE.name\n",
+        # the command is run here, and the app is not
+        "installed.py": "names = 'x'\n",
+    })
+
+    status, printed = site.command("check", "app/cylinder_main.py")
+
+    assert (status, [match.group("path", "line", "code") for match in FINDING.finditer(printed)]) == (
+        1,
+        [("app/cylinder_main.py", "14", "misuse"), ("app/jobs.py", "7", "debugger")],
+    )
+    assert printed.startswith("Read 1 handler file of app/site, and 2 modules.\n")
+    assert "jobs" not in sys.modules
+    assert not (site.directory / "ran").exists()
+
+
+def test_explain_says_what_a_handler_asks_of_a_module_and_nothing_of_the_module_itself(site):
+    site.write({"store.py": "def page():\n    return missing\n", "site.page.get.py": _page("import store", "store.pages()")})
+
+    _, printed = site.command("explain", "site", "GET", "/")
+
+    assert [match["code"] for match in FINDING.finditer(printed)] == ["attribute"]
+
+
+def test_version_is_the_one_of_the_framework(site):
+    with pytest.raises(SystemExit) as stopped:
+        cylinder_cli.main(["--version"])
+
+    assert stopped.value.code == 0
+    assert site.capsys.readouterr().out == f"cylinder {cylinder.__version__}\n"
+
+
+def _shared(line, given="given", first="pass"):
+    """Return a script that makes something at its top, on line 11, and gives it to every request as an extra.
+
+    first is what app_map() does before that.
+    """
+    define = f'{line}\n\n\ndef app_map(request):\n    {first}\n    return HERE, "site", {{"given": {given}}}'
+    return f"import sqlite3\nfrom types import SimpleNamespace\n\n{app_script(define)}"
+
+
+def test_namespace_that_every_request_shares_is_a_warning(site):
+    site.write({"cylinder_main.py": _shared("given = SimpleNamespace()\nprint(sqlite3)")})
+    site.write({"site.page.get.py": "def main(request, given):\n    given.__dict__.update(request.args)\n    return str(given)\n"})
+
+    assert site.check(app=None) == (0, [("cylinder_main.py", 11, "warning", "shared")])
+    client = site.made_by("cylinder_main.py")
+    assert client.get("/?user=alice").text == client.get("/").text == "namespace(user='alice')"
+
+
+def test_namespace_that_app_map_sets_for_one_request_and_every_other_shares_is_a_warning(site):
+    script = _shared("given = SimpleNamespace()\nprint(sqlite3)", first="given.host = request.host")
+    site.write({"cylinder_main.py": script, "site.page.get.py": "def main(given):\n    return given.host\n"})
+
+    assert site.check(app=None) == (0, [("cylinder_main.py", 11, "warning", "shared")])
+    assert site.served("cylinder_main.py", "/") == 200
+
+
+def test_sqlite_connection_that_every_thread_shares_is_a_warning(site):
+    site.write({"cylinder_main.py": _shared('given = sqlite3.connect(":memory:")\nprint(SimpleNamespace)')})
+    # python warns of a connection that is never closed
+    page = "def main(request, given):\n    if request.args:\n        given.close()\n        return 'closed'\n    return str(given.execute('select 1').fetchall())\n"
+    site.write({"site.page.get.py": page})
+
+    assert site.check(app=None) == (0, [("cylinder_main.py", 11, "warning", "shared")])
+    client = site.made_by("cylinder_main.py")
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        # it works in the thread that made it, as in a test, and in no thread of a server
+        assert (client.get("/").status_code, pool.submit(client.get, "/").result().status_code) == (200, 500)
+    assert client.get("/?close=1").text == "closed"
+
+
+@pytest.mark.parametrize(
+    ("line", "given", "first"),
+    [
+        ("given = SimpleNamespace(debug=True)", "given", "pass"),
+        ("given = SimpleNamespace()", "vars(given)", "pass"),
+        ("given = None", "SimpleNamespace()", "pass"),
+        ('given = sqlite3.connect(":memory:", check_same_thread=False)', "given", "pass"),
+        # the settings of the app, and a name that app_map() gives another thing
+        ("given = SimpleNamespace()\ngiven.debug = True", "given", "pass"),
+        ('given = sqlite3.connect(":memory:")', "given", 'given = sqlite3.connect(":memory:")'),
+    ],
+)
+def test_what_is_made_for_each_request_or_meant_to_be_shared_is_no_warning(site, line, given, first):
+    site.write({"cylinder_main.py": _shared(f"{line}\nprint(sqlite3, SimpleNamespace, given)", given, first)})
+    site.write(["site.page.get.py"])
+
+    assert site.check(app=None) == (0, [])
+
+
 # An OpenAPI document beside the site
 
 API = dict.fromkeys(
@@ -1715,7 +2742,8 @@ def test_status_that_a_page_or_a_hook_above_it_answers_with_is_a_warning_where_t
     site.write(API).write({
         "site.hook.early.py": 'def main(response, abort):\n    abort(308, "/")\n',
         "site/api.hook.early.py": "def main(response, abort):\n    abort(401)\n",
-        "site/api/users.page.post.py": "def main(response, abort):\n    abort(409)\n    abort(303, '/')\n"
+        "site/api/users.page.post.py": "def main(request, response, abort):\n    if request.args:\n        abort(409)\n"
+        "    if not request.is_json:\n        abort(303, '/')\n"
         "    response.status_code = 201\n    return response\n",
     })
     listed = {"201": {}, "303": {}, "401": {}, "409": {}}
@@ -1744,9 +2772,9 @@ def test_status_of_a_hook_counts_only_for_the_methods_that_reach_it(site):
         "site/api.hook.early.py": 'METHODS = ("PATCH",)\n\n\ndef main(request, response, abort):\n'
         '    if request.method in ("POST", "PUT") and not request.is_json:\n        abort(415)\n'
         '    if request.method == "DELETE":\n        abort(403)\n'
-        '    if request.method not in ("GET", "HEAD"):\n        abort(405)\n    else:\n        abort(406)\n'
         "    if request.method in METHODS:\n        abort(409)\n"
-        "    if request.args:\n        abort(400)\n    return response\n",
+        "    if request.args:\n        abort(400)\n"
+        '    if request.method not in ("GET", "HEAD"):\n        abort(405)\n    else:\n        abort(406)\n',
     })
     document = {"/api/users": {"get": {}, "post": {}}, "/api/users/{user_id}": {"get": {}, "delete": {}}}
 
@@ -1785,17 +2813,17 @@ def test_chat_example_and_its_document_have_nothing_wrong(site, monkeypatch):
     # its extras and its webapp are read from the script, and its app_map() is in another function there
     status, printed = site.command("check", "examples/chat/cylinder_main.py", "--openapi", f"{CHAT}/api/openapi.json")
 
-    assert (status, printed) == (0, f"Read 24 handler files of {CHAT}.\nFound nothing wrong.\n")
+    assert (status, printed) == (0, f"Read 24 handler files of {CHAT}, and 1 module.\nFound nothing wrong.\n")
 
 
 # What the package and the documentation say of the command
 
 
-def test_package_has_the_command_and_the_module_that_it_runs():
+def test_package_has_the_command_and_the_modules_that_it_runs():
     project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
 
     assert project["project"]["scripts"] == {"cylinder": "cylinder_cli:main"}
-    assert sorted(project["tool"]["setuptools"]["py-modules"]) == ["cylinder", "cylinder_cli"]
+    assert sorted(project["tool"]["setuptools"]["py-modules"]) == ["cylinder", "cylinder_cli", "cylinder_lint"]
 
 
 def test_pre_commit_hook_runs_the_command_that_the_package_installs_and_the_documentation_shows_it():
@@ -1821,10 +2849,10 @@ def test_pre_commit_hook_runs_the_command_that_the_package_installs_and_the_docu
 
 
 def test_every_code_of_a_finding_is_one_that_can_be_ignored_and_that_the_documentation_explains():
-    source = (REPO / "src" / "cylinder_cli.py").read_text(encoding="utf-8")
+    source = "".join(path.read_text(encoding="utf-8") for path in (REPO / "src").glob("cylinder_*.py"))
     documentation = (REPO / "docs-src" / "cli.md").read_text(encoding="utf-8")
 
-    assert set(re.findall(r'\b(?:error|warning)\(\s*"([a-z-]+)"', source)) == set(cylinder_cli.CODES)
+    assert set(re.findall(r'\b(?:error|warning|raises)\(\s*"([a-z-]+)"', source)) == set(cylinder_cli.CODES)
     # each code is explained once, in an entry of its own that starts with its name
     explained = re.findall(r"^-   \*\*`([a-z-]+)`\*\*", documentation, re.M)
     assert sorted(explained) == sorted(cylinder_cli.CODES)
