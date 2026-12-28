@@ -10,6 +10,12 @@ a request is what a server does with it.
 The documentation of the command: https://plasmacan.github.io/cylinder/cli/
 """
 
+import sys
+
+# "python -m" puts the working directory first, where a module of the app would be run in place of one of Python's
+if __name__ == "__main__" and not sys.flags.safe_path:
+    del sys.path[0]
+
 import argparse
 import ast
 import contextlib
@@ -17,7 +23,6 @@ import inspect
 import json
 import os
 import re
-import sys
 import urllib.parse
 import warnings
 from collections import Counter, namedtuple
@@ -1872,3 +1877,7 @@ def statuses_in(path):
             ):
                 assigned.add(status)
     return aborted, assigned
+
+
+if __name__ == "__main__":
+    sys.exit(main())

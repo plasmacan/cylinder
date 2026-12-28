@@ -10,6 +10,7 @@ import os
 import pathlib
 import pdb
 import re
+import runpy
 import sys
 import tomllib
 import warnings
@@ -2553,6 +2554,20 @@ def test_version_is_the_one_of_the_framework(site):
 
     assert stopped.value.code == 0
     assert site.capsys.readouterr().out == f"cylinder {cylinder.__version__}\n"
+
+
+def test_command_runs_as_a_module_too_and_not_the_modules_of_the_app(site, monkeypatch):
+    site.write({"site/broken.page.get.py": "def main(response):\n    return missing\n", "argparse.py": "1 / 0\n"})
+    monkeypatch.setattr(sys, "argv", ["cylinder_cli", "check", "site"])
+    # as "python -m" starts: with the working directory first, and argparse not imported yet
+    monkeypatch.setattr(sys, "path", [str(site.directory), *sys.path])
+    monkeypatch.delitem(sys.modules, "argparse")
+
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_module("cylinder_cli", run_name="__main__")
+
+    assert stopped.value.code == 1
+    assert "[undefined]" in site.capsys.readouterr().out
 
 
 def _shared(line, given="given", first="pass"):
