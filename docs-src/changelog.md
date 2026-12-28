@@ -5,6 +5,11 @@ nothing of an app are left out. From 1.0, a change to [what is promised](referen
 comes only with a new major number. A minor release can still fix what was wrong, and its entry here says
 what that asks of an app.
 
+## Unreleased
+
+-   **`python -m cylinder_cli` runs the command.** It printed nothing and exited with `0`, whatever was
+    wrong in the app.
+
 ## 1.3.0
 
 -   **New: `cylinder check` reads the code of an app too**, and finds mistakes such as a name that nothing
